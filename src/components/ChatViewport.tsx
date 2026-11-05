@@ -3427,6 +3427,29 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
     [chat, chatDetails]
   )
 
+  // Message Shield & Local Vault: Count and purge deleted messages for current chat
+  const localDeletedCount = useMemo(() => messages.filter((m) => m.isDeletedLocally).length, [messages])
+
+  const handlePurgeChatDeleted = useCallback(async () => {
+    if (!chat?.accountId || !chat?.id) return
+    const count = messages.filter((m) => m.isDeletedLocally).length
+    if (count === 0) return
+    const confirmMsg = isFa
+      ? `آیا از حذف ${count} پیام دیلیت‌شده از حافظه محلی این چت اطمینان دارید؟`
+      : `Purge ${count} deleted message${count > 1 ? 's' : ''} from local memory of this chat?`
+    if (!window.confirm(confirmMsg)) return
+
+    try {
+      if (window.guidegram?.purgeChatDeletedMessages) {
+        await window.guidegram.purgeChatDeletedMessages(chat.accountId, chat.id)
+      }
+      setMessages((prev) => prev.filter((m) => !m.isDeletedLocally))
+      showToast(isFa ? `${count} پیام دیلیت‌شده از این چت پاکسازی شد` : `Purged ${count} deleted messages from local view`)
+    } catch {
+      showToast('Failed to purge deleted messages')
+    }
+  }, [chat?.accountId, chat?.id, messages, isFa])
+
   // Message Multi-Selection Handlers (Telegram Desktop Pattern)
   const toggleSelectMessage = useCallback((msgId: number) => {
     setSelectedMessageIds((prev) => {
@@ -6561,6 +6584,21 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
           >
             <Info className="w-4 h-4" />
           </button>
+
+          {/* Purge Local Deleted Messages in this Chat Button */}
+          {localDeletedCount > 0 && (
+            <button
+              type="button"
+              onClick={handlePurgeChatDeleted}
+              title={isFa ? `پاکسازی ${localDeletedCount} پیام دیلیت‌شده از حافظه این چت` : `Purge ${localDeletedCount} deleted message${localDeletedCount > 1 ? 's' : ''} from local vault`}
+              className="px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/30 transition-all cursor-pointer touch-hit-slop min-w-[36px] min-h-[36px] flex items-center justify-center gap-1.5 group animate-in fade-in"
+            >
+              <Trash2 className="w-3.5 h-3.5 text-rose-400 group-hover:scale-110 transition-transform shrink-0" />
+              <span className="text-[11px] font-bold font-mono text-rose-300">
+                {localDeletedCount}
+              </span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -10294,6 +10332,25 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                   </div>
                 )}
 
+              {/* Purge Chat Deleted Messages Action Card */}
+              {localDeletedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handlePurgeChatDeleted()
+                  }}
+                  className="w-full p-3.5 rounded-2xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 font-semibold text-xs flex items-center justify-between transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Trash2 className="w-4 h-4 text-rose-400" />
+                    <span>{isFa ? 'پاکسازی پیام‌های دیلیت‌شده این چت' : 'Purge Deleted Messages in Chat'}</span>
+                  </div>
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-200 font-mono font-bold">
+                    {localDeletedCount}
+                  </span>
+                </button>
+              )}
+
               {/* Group Statistics Action Card */}
               {chat.isGroup && (
                 <button
@@ -11533,33 +11590,52 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
 
           <div className="h-px bg-white/5 my-1" />
 
-          {/* Delete Message (Permission Checked) */}
-          {onDeleteMessage && canDeleteMessage(contextMenu.message) && (
+          {/* Delete Message (Permission Checked) or Remove from Local Vault */}
+          {contextMenu.message.isDeletedLocally ? (
             <button
               type="button"
               onClick={async () => {
                 const msg = contextMenu.message
                 setContextMenu(null)
-                const isSaved = Boolean(chat?.isSavedMessages || chat?.id === 'saved_messages')
-                const confirmMsg = isSaved
-                  ? `Delete message #${msg.id} from Saved Messages?`
-                  : alwaysDeleteBoth
-                  ? `Delete message #${msg.id} for both sides?`
-                  : `Delete message #${msg.id}?`
-                if (window.confirm(confirmMsg)) {
-                  const ok = await handleDeleteWithThanos(msg)
-                  if (ok !== false) {
-                    showToast(`Deleted message #${msg.id}`)
-                  } else {
-                    showToast('Failed to delete message')
-                  }
+                if (chat?.accountId && chat?.id && window.guidegram?.purgeSingleAuditMessage) {
+                  await window.guidegram.purgeSingleAuditMessage(chat.accountId, chat.id, msg.id)
                 }
+                setMessages((prev) => prev.filter((m) => m.id !== msg.id))
+                showToast(isFa ? `پیام #${msg.id} از حافظه محلی حذف شد` : `Removed message #${msg.id} from local vault`)
               }}
               className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-accent-rose hover:bg-accent-rose/15 transition-colors text-left cursor-pointer"
             >
-              <Trash2 className="w-3.5 h-3.5 shrink-0" />
-              <span>{chat?.isSavedMessages || chat?.id === 'saved_messages' ? 'Delete from Saved Messages' : alwaysDeleteBoth ? 'Delete for Everyone' : 'Delete Message'}</span>
+              <Trash2 className="w-3.5 h-3.5 shrink-0 text-accent-rose" />
+              <span>{isFa ? 'حذف از حافظه محلی' : 'Remove from Local Vault'}</span>
             </button>
+          ) : (
+            onDeleteMessage && canDeleteMessage(contextMenu.message) && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const msg = contextMenu.message
+                  setContextMenu(null)
+                  const isSaved = Boolean(chat?.isSavedMessages || chat?.id === 'saved_messages')
+                  const confirmMsg = isSaved
+                    ? `Delete message #${msg.id} from Saved Messages?`
+                    : alwaysDeleteBoth
+                    ? `Delete message #${msg.id} for both sides?`
+                    : `Delete message #${msg.id}?`
+                  if (window.confirm(confirmMsg)) {
+                    const ok = await handleDeleteWithThanos(msg)
+                    if (ok !== false) {
+                      showToast(`Deleted message #${msg.id}`)
+                    } else {
+                      showToast('Failed to delete message')
+                    }
+                  }
+                }}
+                className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-accent-rose hover:bg-accent-rose/15 transition-colors text-left cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                <span>{chat?.isSavedMessages || chat?.id === 'saved_messages' ? 'Delete from Saved Messages' : alwaysDeleteBoth ? 'Delete for Everyone' : 'Delete Message'}</span>
+              </button>
+            )
           )}
         </SmartContextMenu>
       </>

@@ -81,7 +81,7 @@ testAssert(accountMgrSrc.includes('this.store.recordMessageEdit'), 'accountManag
 testAssert(accountMgrSrc.includes('telegram:message-edited'), 'accountManager.ts dispatches telegram:message-edited IPC event')
 
 testAssert(accountMgrSrc.includes('this.store.recordMessage(accountId, chatId, item)'), 'accountManager.ts records incoming new messages')
-testAssert(accountMgrSrc.includes('this.store.mergeAuditLogIntoMessages(accountId, chatId, items, keepDeleted)'), 'accountManager.ts hydrates audit messages into getMessages')
+testAssert(accountMgrSrc.includes('this.store.mergeAuditLogIntoMessages(accountId, chatId, finalItems, keepDeleted)') || accountMgrSrc.includes('this.store.mergeAuditLogIntoMessages(accountId, chatId, items, keepDeleted)'), 'accountManager.ts hydrates audit messages into getMessages')
 
 // ----------------------------------------------------
 // SUITE 4: Renderer Event Wiring (App.tsx)

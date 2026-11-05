@@ -95,6 +95,7 @@ import {
   AccountOnlineTimelineData,
   PreparedExportResult,
   ExportedAccountPayload,
+  ShieldAuditStats,
 } from './telegram/types'
 
 const guidegramAPI = {
@@ -3697,6 +3698,16 @@ const guidegramAPI = {
     ipcRenderer.invoke('telegram:register-ephemeral-media', { token, filePath, ttlSeconds, viewOnce }),
   selectDownloadDirectory: (): Promise<string | null> =>
     ipcRenderer.invoke('telegram:select-download-directory'),
+
+  // Message Shield & Local Vault Management
+  getShieldAuditStats: (accountId: string, chatId?: string): Promise<ShieldAuditStats> =>
+    ipcRenderer.invoke('telegram:get-shield-audit-stats', { accountId, chatId }),
+  purgeChatDeletedMessages: (accountId: string, chatId: string): Promise<{ purgedCount: number }> =>
+    ipcRenderer.invoke('telegram:purge-chat-deleted-messages', { accountId, chatId }),
+  purgeSingleAuditMessage: (accountId: string, chatId: string, messageId: number): Promise<boolean> =>
+    ipcRenderer.invoke('telegram:purge-single-audit-message', { accountId, chatId, messageId }),
+  purgeAllShieldVault: (accountId: string): Promise<boolean> =>
+    ipcRenderer.invoke('telegram:purge-all-shield-vault', { accountId }),
 
   // Software Updates
   getAppVersion: (): Promise<string> =>

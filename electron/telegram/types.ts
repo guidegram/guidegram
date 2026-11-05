@@ -1900,4 +1900,11 @@ export interface ExportedAccountPayload {
   proxy?: ProxyConfig
 }
 
+export interface ShieldAuditStats {
+  totalDeleted: number
+  totalEdits: number
+  totalChats: number
+  diskSizeBytes: number
+}
+
 

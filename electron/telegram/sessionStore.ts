@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import { AppConfig, AccountInfo, ProxyConfig, CacheStats, MessageItem, MessageEntityItem, MessageEditRevision, DialogItem, ContactItem } from './types'
+import { AppConfig, AccountInfo, ProxyConfig, CacheStats, MessageItem, MessageEntityItem, MessageEditRevision, DialogItem, ContactItem, ShieldAuditStats } from './types'
 import { SecureStorage } from './secureStorage'
 import { MediaCacheManager, QuotaEnforcementResult } from '../mediaCacheManager'
 
@@ -1304,6 +1304,110 @@ export class SessionStore {
     const result = Array.from(map.values())
     result.sort((a, b) => (a.date - b.date) || (a.id - b.id))
     return result
+  }
+
+  /**
+   * Get live storage and message counts for Message Shield & Local Vault
+   */
+  public getAuditStats(accountId: string, chatId?: string): ShieldAuditStats {
+    if (!accountId) {
+      return { totalDeleted: 0, totalEdits: 0, totalChats: 0, diskSizeBytes: 0 }
+    }
+    const audit = this.loadAccountAudit(accountId)
+    let totalDeleted = 0
+    let totalEdits = 0
+    let totalChats = 0
+
+    if (chatId) {
+      const msgs = audit[chatId] || {}
+      if (Object.keys(msgs).length > 0) totalChats = 1
+      for (const m of Object.values(msgs)) {
+        if (m.isDeletedLocally) totalDeleted++
+        if (m.editHistory && m.editHistory.length > 0) totalEdits += m.editHistory.length
+      }
+    } else {
+      const chatEntries = Object.entries(audit)
+      totalChats = chatEntries.length
+      for (const [, msgs] of chatEntries) {
+        for (const m of Object.values(msgs)) {
+          if (m.isDeletedLocally) totalDeleted++
+          if (m.editHistory && m.editHistory.length > 0) totalEdits += m.editHistory.length
+        }
+      }
+    }
+
+    let diskSizeBytes = 0
+    const filePath = this.getAuditFilePath(accountId)
+    if (fs.existsSync(filePath)) {
+      try {
+        diskSizeBytes = fs.statSync(filePath).size
+      } catch (_) {}
+    }
+
+    return { totalDeleted, totalEdits, totalChats, diskSizeBytes }
+  }
+
+  /**
+   * Purge deleted messages from a specific chat from the local audit vault
+   */
+  public purgeChatDeletedMessages(accountId: string, chatId: string): { purgedCount: number } {
+    if (!accountId || !chatId) return { purgedCount: 0 }
+    const audit = this.loadAccountAudit(accountId)
+    const msgs = audit[chatId]
+    if (!msgs) return { purgedCount: 0 }
+
+    let purgedCount = 0
+    for (const [idStr, m] of Object.entries(msgs)) {
+      if (m.isDeletedLocally) {
+        // If it only had deleted status and no edit history, delete entire record
+        if (!m.editHistory || m.editHistory.length === 0) {
+          delete msgs[Number(idStr)]
+        } else {
+          // If it had edit history, retain edits but clear deleted flag
+          delete m.isDeletedLocally
+          delete m.deletedAt
+        }
+        purgedCount++
+      }
+    }
+
+    if (Object.keys(msgs).length === 0) {
+      delete audit[chatId]
+    }
+
+    if (purgedCount > 0) {
+      this.saveAccountAudit(accountId, audit, true)
+    }
+
+    return { purgedCount }
+  }
+
+  /**
+   * Purge a single message from the local audit vault
+   */
+  public purgeSingleAuditMessage(accountId: string, chatId: string, messageId: number): boolean {
+    if (!accountId || !chatId || !messageId) return false
+    const audit = this.loadAccountAudit(accountId)
+    const msgs = audit[chatId]
+    if (!msgs || !msgs[messageId]) return false
+
+    delete msgs[messageId]
+    if (Object.keys(msgs).length === 0) {
+      delete audit[chatId]
+    }
+    this.saveAccountAudit(accountId, audit, true)
+    return true
+  }
+
+  /**
+   * Purge the entire audit vault (both deleted messages and edit histories) for an account
+   */
+  public purgeAllShieldVault(accountId: string): boolean {
+    if (!accountId) return false
+    const audit: Record<string, Record<number, MessageItem>> = {}
+    this.auditCache.set(accountId, audit)
+    this.flushSaveAccountAuditSync(accountId)
+    return true
   }
 
   /**

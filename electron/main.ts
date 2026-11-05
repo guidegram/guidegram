@@ -12086,6 +12086,43 @@ function setupIpcHandlers() {
     }
   })
 
+  // Message Shield & Local Vault IPC Handlers
+  ipcMain.handle('telegram:get-shield-audit-stats', async (_event, { accountId, chatId }: { accountId: string; chatId?: string }) => {
+    try {
+      return sessionStore.getAuditStats(accountId, chatId)
+    } catch (err: any) {
+      Logger.warn('[IPC] get-shield-audit-stats error:', err)
+      return { totalDeleted: 0, totalEdits: 0, totalChats: 0, diskSizeBytes: 0 }
+    }
+  })
+
+  ipcMain.handle('telegram:purge-chat-deleted-messages', async (_event, { accountId, chatId }: { accountId: string; chatId: string }) => {
+    try {
+      return sessionStore.purgeChatDeletedMessages(accountId, chatId)
+    } catch (err: any) {
+      Logger.error('[IPC] purge-chat-deleted-messages error:', err)
+      return { purgedCount: 0 }
+    }
+  })
+
+  ipcMain.handle('telegram:purge-single-audit-message', async (_event, { accountId, chatId, messageId }: { accountId: string; chatId: string; messageId: number }) => {
+    try {
+      return sessionStore.purgeSingleAuditMessage(accountId, chatId, messageId)
+    } catch (err: any) {
+      Logger.error('[IPC] purge-single-audit-message error:', err)
+      return false
+    }
+  })
+
+  ipcMain.handle('telegram:purge-all-shield-vault', async (_event, { accountId }: { accountId: string }) => {
+    try {
+      return sessionStore.purgeAllShieldVault(accountId)
+    } catch (err: any) {
+      Logger.error('[IPC] purge-all-shield-vault error:', err)
+      return false
+    }
+  })
+
   ipcMain.handle('telegram:mark-ephemeral-played', async (_event, { token }: { token: string }) => {
     try {
       if (typeof token === 'string') {
