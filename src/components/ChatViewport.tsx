@@ -143,6 +143,7 @@ import { parseTelegramUrl, normalizeExternalUrl, safeOpenExternalUrl } from '../
 import { remuxWebmOpusToOgg, isWebmBuffer } from '../utils/webmOpusToOgg'
 import { ThanosDisintegrationOverlay } from './effects/ThanosDisintegrationOverlay'
 import { GroupedMediaAlbum } from './chat/GroupedMediaAlbum'
+import { computeMediaBoxDimensions } from '../utils/mediaDimensions'
 import { isAnimationMedia, partitionMediaIntoTelegramAlbums } from '../utils/telegramMediaGroupEngine'
 import { triggerReactionBurst } from '../utils/triggerReactionBurst'
 import { TelegramReactionEngine } from '../services/telegramReactionEngine'
@@ -3443,7 +3444,9 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
       if (window.guidegram?.purgeChatDeletedMessages) {
         await window.guidegram.purgeChatDeletedMessages(chat.accountId, chat.id)
       }
-      setMessages((prev) => prev.filter((m) => !m.isDeletedLocally))
+      if (onMergeHistoricalMessages) {
+        onMergeHistoricalMessages(messages.filter((m) => !m.isDeletedLocally))
+      }
       showToast(isFa ? `${count} پیام دیلیت‌شده از این چت پاکسازی شد` : `Purged ${count} deleted messages from local view`)
     } catch {
       showToast('Failed to purge deleted messages')
@@ -5536,60 +5539,86 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
         }, 50)
       }
 
+      const { style: photoBoxStyle } = computeMediaBoxDimensions(
+        msg.mediaWidth,
+        msg.mediaHeight,
+        msg.strippedThumb,
+        380,
+        380,
+        0.6,
+        2.0
+      )
+
       return (
-        <div className="mb-2 rounded-2xl overflow-hidden max-w-sm border border-white/10 bg-dark-900/50">
-          {mediaUrl ? (
-            <div className="relative group cursor-pointer" onClick={() => handleOpenMediaViewer(msg, mediaUrl)}>
-              <img
-                src={mediaUrl}
-                alt="Telegram Photo"
-                className="w-full max-h-80 object-cover rounded-2xl transition-transform duration-200 group-hover:scale-[1.01]"
-              />
-              <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center rounded-2xl">
-                <span className="p-2 bg-dark-900/80 rounded-xl text-white shadow-md">
-                  <Maximize2 className="w-4 h-4" />
-                </span>
-              </div>
+        <div
+          onClick={() => {
+            if (mediaUrl) {
+              handleOpenMediaViewer(msg, mediaUrl)
+            } else {
+              requestMediaDownload(msg, false, true)
+            }
+          }}
+          style={photoBoxStyle}
+          className="relative mb-2 rounded-2xl overflow-hidden border border-white/10 bg-dark-900/50 shadow-md group/photo cursor-pointer select-none transition-all duration-150 hover:border-white/20"
+        >
+          {/* Base Blurred Preview (matches full media dimensions exactly, eliminating layout shift) */}
+          {msg.strippedThumb && (
+            <img
+              src={msg.strippedThumb}
+              alt=""
+              aria-hidden="true"
+              onError={(e) => {
+                ;(e.currentTarget as HTMLElement).style.display = 'none'
+              }}
+              className={`absolute inset-0 w-full h-full object-cover filter blur-[10px] scale-110 pointer-events-none transition-opacity duration-300 ${
+                mediaUrl ? 'opacity-0' : 'opacity-100'
+              }`}
+            />
+          )}
+
+          {/* Full Media Image (fades in cleanly over placeholder) */}
+          {mediaUrl && (
+            <img
+              src={mediaUrl}
+              alt="Telegram Photo"
+              className="absolute inset-0 w-full h-full object-cover rounded-2xl transition-transform duration-200 group-hover/photo:scale-[1.01]"
+            />
+          )}
+
+          {/* Fullscreen Viewer Zoom Icon (when loaded) */}
+          {mediaUrl && (
+            <div className="absolute inset-0 bg-black/20 opacity-0 group-hover/photo:opacity-100 transition-opacity flex items-center justify-center rounded-2xl pointer-events-none">
+              <span className="p-2 bg-dark-900/80 backdrop-blur-md rounded-xl text-white shadow-md">
+                <Maximize2 className="w-4 h-4" />
+              </span>
             </div>
-          ) : (
-            <div
-              onClick={() => requestMediaDownload(msg, false, true)}
-              className="relative w-72 h-48 bg-dark-850 flex flex-col items-center justify-center text-gray-400 cursor-pointer overflow-hidden group"
-            >
-              {msg.strippedThumb ? (
-                <img
-                  src={msg.strippedThumb}
-                  alt="Thumbnail preview"
-                  onError={(e) => {
-                    ;(e.currentTarget as HTMLElement).style.display = 'none'
-                  }}
-                  className="absolute inset-0 w-full h-full object-cover filter blur-[10px] scale-110"
-                />
-              ) : null}
-              <div className="absolute inset-0 bg-black/35 group-hover:bg-black/45 transition-colors flex flex-col items-center justify-center gap-2">
-                {loadingMediaIds[msg.id] ? (
-                  <div className="w-10 h-10 rounded-full bg-black/60 backdrop-blur-md border border-white/20 flex items-center justify-center">
-                    <div className="w-5 h-5 border-2 border-primary-400 border-t-transparent rounded-full animate-spin" />
-                  </div>
-                ) : (
-                  <div className="w-10 h-10 rounded-full bg-black/60 backdrop-blur-md border border-white/20 text-white flex items-center justify-center shadow-lg group-hover:scale-105 transition-transform">
-                    <Download className="w-5 h-5" />
-                  </div>
-                )}
-                {msg.mediaFileSize ? (
-                  <span className="text-[10px] font-medium text-white/90 bg-black/50 px-2.5 py-0.5 rounded-full backdrop-blur-sm">
-                    {loadingMediaIds[msg.id] ? 'Loading...' : formatFileSize(msg.mediaFileSize)}
-                  </span>
-                ) : (
-                  <span className="text-[11px] font-medium text-white/90">
-                    {loadingMediaIds[msg.id]
-                      ? 'Loading image...'
-                      : failedMediaKeysRef.current.has(String(msg.id))
-                      ? 'Click to retry'
-                      : 'Click to load image'}
-                  </span>
-                )}
-              </div>
+          )}
+
+          {/* Download Overlay (when not loaded) */}
+          {!mediaUrl && (
+            <div className="absolute inset-0 bg-black/35 group-hover/photo:bg-black/45 transition-colors flex flex-col items-center justify-center gap-2">
+              {loadingMediaIds[msg.id] ? (
+                <div className="w-10 h-10 rounded-full bg-black/60 backdrop-blur-md border border-white/20 flex items-center justify-center">
+                  <div className="w-5 h-5 border-2 border-primary-400 border-t-transparent rounded-full animate-spin" />
+                </div>
+              ) : (
+                <div className="w-10 h-10 rounded-full bg-black/60 backdrop-blur-md border border-white/20 text-white flex items-center justify-center shadow-lg group-hover/photo:scale-105 transition-transform">
+                  <Download className="w-5 h-5" />
+                </div>
+              )}
+              {msg.mediaFileSize ? (
+                <span className="text-[10px] font-medium text-white/90 bg-black/50 px-2.5 py-0.5 rounded-full backdrop-blur-sm">
+                  {loadingMediaIds[msg.id] ? 'Loading...' : formatFileSize(msg.mediaFileSize)}
+                </span>
+              ) : (
+                <span className="text-[11px] font-medium text-white/90">
+                  {loadingMediaIds[msg.id]
+                    ? 'Loading image...'
+                    : failedMediaKeysRef.current.has(String(msg.id))
+                    ? 'Click to retry'
+                    : 'Click to load image'}
+                </span>
+              )}
             </div>
           )}
         </div>
@@ -5634,9 +5663,16 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
       const currentDl = downloadProgress[msg.id]
       const isDownloading = currentDl && currentDl.progress >= 0 && currentDl.progress < 100
 
-      // Compute natural Telegram aspect ratio constraints
-      const aspect = msg.mediaWidth && msg.mediaHeight ? msg.mediaWidth / msg.mediaHeight : null
-      const clampedAspect = aspect ? Math.max(0.65, Math.min(2.0, aspect)) : null
+      // Compute natural Telegram aspect ratio constraints with stripped thumbnail fallback
+      const { clampedAspect, style: videoBoxStyle } = computeMediaBoxDimensions(
+        msg.mediaWidth,
+        msg.mediaHeight,
+        msg.strippedThumb,
+        420,
+        380,
+        0.6,
+        2.0
+      )
 
       return (
         <div
@@ -5654,9 +5690,9 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
               }
             }
           }}
-          style={clampedAspect ? { aspectRatio: `${clampedAspect}` } : undefined}
-          className={`relative mb-2 w-full max-w-[420px] ${
-            !clampedAspect ? 'aspect-video min-h-[190px] max-h-[360px]' : 'max-h-[380px]'
+          style={videoBoxStyle}
+          className={`relative mb-2 w-full ${
+            !clampedAspect ? 'max-w-[420px] aspect-video min-h-[190px] max-h-[360px]' : ''
           } rounded-2xl overflow-hidden bg-dark-950/80 border border-white/10 shadow-lg group/video cursor-pointer select-none transition-all duration-200 hover:border-white/20`}
         >
           {/* Video Poster Thumbnail */}
@@ -11600,7 +11636,11 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                 if (chat?.accountId && chat?.id && window.guidegram?.purgeSingleAuditMessage) {
                   await window.guidegram.purgeSingleAuditMessage(chat.accountId, chat.id, msg.id)
                 }
-                setMessages((prev) => prev.filter((m) => m.id !== msg.id))
+                if (onDeleteMessage) {
+                  onDeleteMessage(msg)
+                } else if (onMergeHistoricalMessages) {
+                  onMergeHistoricalMessages(messages.filter((m) => m.id !== msg.id))
+                }
                 showToast(isFa ? `پیام #${msg.id} از حافظه محلی حذف شد` : `Removed message #${msg.id} from local vault`)
               }}
               className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-accent-rose hover:bg-accent-rose/15 transition-colors text-left cursor-pointer"

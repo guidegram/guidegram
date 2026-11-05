@@ -6260,6 +6260,8 @@ export class AccountManager {
         let mediaFileName: string | undefined
         let mediaFileSize: number | undefined
         let mediaDuration: number | undefined
+        let mediaWidth: number | undefined
+        let mediaHeight: number | undefined
         let mediaTitle: string | undefined
         let mediaPerformer: string | undefined
         let isVoice = false
@@ -6273,12 +6275,18 @@ export class AccountManager {
           if (mType === 'messageMediaPhoto') {
             mediaType = 'photo'
             strippedThumb = extractStrippedThumb(m.media.photo)
+            const dims = extractMediaDimensions(m.media.photo)
+            mediaWidth = dims.mediaWidth
+            mediaHeight = dims.mediaHeight
           } else if (mType === 'messageMediaDocument') {
             const doc = m.media.document
             if (doc && doc._ === 'document') {
               mediaFileSize = Number(doc.size || 0)
               mediaType = 'document'
               strippedThumb = extractStrippedThumb(doc)
+              const dims = extractMediaDimensions(doc)
+              mediaWidth = dims.mediaWidth
+              mediaHeight = dims.mediaHeight
               if (doc.attributes) {
                 for (const attr of doc.attributes) {
                   if (attr._ === 'documentAttributeFilename') mediaFileName = attr.fileName
@@ -6340,6 +6348,8 @@ export class AccountManager {
           mediaFileName,
           mediaFileSize,
           mediaDuration,
+          mediaWidth,
+          mediaHeight,
           mediaTitle,
           mediaPerformer,
           strippedThumb,
@@ -17773,6 +17783,8 @@ export class AccountManager {
         let mediaFileName: string | undefined = undefined
         let mediaFileSize: number | undefined = undefined
         let mediaDuration: number | undefined = undefined
+        let mediaWidth: number | undefined = undefined
+        let mediaHeight: number | undefined = undefined
         let mediaTitle: string | undefined = undefined
         let mediaPerformer: string | undefined = undefined
         let strippedThumb: string | undefined = undefined
@@ -17786,12 +17798,18 @@ export class AccountManager {
           if (rawM._ === 'messageMediaPhoto') {
             mediaType = 'photo'
             strippedThumb = extractStrippedThumb(rawM.photo)
+            const dims = extractMediaDimensions(rawM.photo)
+            mediaWidth = dims.mediaWidth
+            mediaHeight = dims.mediaHeight
           } else if (rawM._ === 'messageMediaDocument') {
             const doc = rawM.document
             if (doc && doc._ === 'document') {
               mediaFileSize = Number(doc.size || 0)
               mediaType = 'document'
               strippedThumb = extractStrippedThumb(doc)
+              const dims = extractMediaDimensions(doc)
+              mediaWidth = dims.mediaWidth
+              mediaHeight = dims.mediaHeight
               if (doc.attributes) {
                 for (const attr of doc.attributes) {
                   if (attr._ === 'documentAttributeFilename') mediaFileName = attr.fileName
@@ -17938,6 +17956,8 @@ export class AccountManager {
           mediaFileName,
           mediaFileSize,
           mediaDuration,
+          mediaWidth,
+          mediaHeight,
           mediaTitle,
           mediaPerformer,
           strippedThumb,
