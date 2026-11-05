@@ -6965,27 +6965,6 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
           }}
         />
 
-        {/* Telegram Desktop Sticky Floating Date Badge */}
-        <AnimatePresence>
-          {showFloatingDate && floatingScrollDate && (
-            <motion.div
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.2 }}
-              onMouseEnter={() => { isFloatingDateHoveredRef.current = true }}
-              onMouseLeave={() => {
-                isFloatingDateHoveredRef.current = false
-                setShowFloatingDate(false)
-              }}
-              onClick={() => setIsDateNavOpen((prev) => !prev)}
-              className="absolute top-3 left-1/2 -translate-x-1/2 z-25 px-3 py-1 rounded-full bg-dark-900/80 hover:bg-dark-800 text-gray-200 text-xs font-medium border border-white/10 shadow-lg backdrop-blur-md cursor-pointer select-none transition-colors"
-            >
-              {formatFloatingDate(floatingScrollDate)}
-            </motion.div>
-          )}
-        </AnimatePresence>
-
         <div
           ref={messagesContainerRef}
           role="log"
