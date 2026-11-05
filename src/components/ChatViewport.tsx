@@ -1941,8 +1941,8 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
         const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
         const isScrolledUp = distanceFromBottom > 300
         setShowScrollBottom(isScrolledUp)
-        // Telegram Desktop: Floating Sticky Date Badge calculation
-        if (messages.length > 0 && el.scrollTop > 60) {
+        // Telegram Desktop: Floating Sticky Date Badge calculation (only when scrolling up in history)
+        if (messages.length > 0 && el.scrollTop > 60 && distanceFromBottom > 150) {
           const targetTop = el.scrollTop + 60
           let low = 0
           let high = messages.length - 1
@@ -7112,14 +7112,14 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
             return (
               <React.Fragment key={msg.id}>
                 {isNewDay && (
-                  <div className="flex items-center justify-center my-3 select-none sticky top-2 z-10 pointer-events-none">
+                  <div className="flex items-center justify-center my-3 select-none pointer-events-none">
                     <div className="px-3.5 py-1 rounded-full bg-dark-900/85 backdrop-blur-md border border-white/10 text-gray-300 text-[11px] font-semibold shadow-md pointer-events-auto">
                       {formatDayDivider(msg.date)}
                     </div>
                   </div>
                 )}
                 {isFirstUnread && (
-                  <div id="unread-separator" className="flex items-center justify-center my-3 select-none sticky top-2 z-20">
+                  <div id="unread-separator" className="flex items-center justify-center my-3 select-none">
                     <button
                       type="button"
                       onClick={() => {

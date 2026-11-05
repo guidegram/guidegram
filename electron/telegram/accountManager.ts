@@ -397,6 +397,76 @@ export function extractStrippedThumb(mediaObj: any): string | undefined {
   return undefined
 }
 
+export function extractMediaDimensions(mediaObj: any): { mediaWidth?: number; mediaHeight?: number } {
+  if (!mediaObj) return {}
+  let mediaWidth: number | undefined
+  let mediaHeight: number | undefined
+
+  // 1. Check sizes array (photos)
+  if (Array.isArray(mediaObj.sizes)) {
+    let maxArea = 0
+    for (const s of mediaObj.sizes) {
+      if (typeof s?.w === 'number' && typeof s?.h === 'number' && s.w > 0 && s.h > 0) {
+        const area = s.w * s.h
+        if (area > maxArea) {
+          maxArea = area
+          mediaWidth = s.w
+          mediaHeight = s.h
+        }
+      }
+    }
+  }
+
+  // 2. Check document attributes (videos / animations)
+  if (Array.isArray(mediaObj.attributes)) {
+    for (const attr of mediaObj.attributes) {
+      if ((attr._ === 'documentAttributeVideo' || attr._ === 'documentAttributeImageSize') && attr.w && attr.h) {
+        mediaWidth = attr.w
+        mediaHeight = attr.h
+        break
+      }
+    }
+  }
+
+  // 3. Check thumbs / videoThumbs
+  if (!mediaWidth && Array.isArray(mediaObj.thumbs)) {
+    for (const t of mediaObj.thumbs) {
+      if (typeof t?.w === 'number' && typeof t?.h === 'number' && t.w > 0 && t.h > 0) {
+        mediaWidth = t.w
+        mediaHeight = t.h
+        break
+      }
+    }
+  }
+
+  // 4. Fallback to extracting from raw strippedThumb bytes (byte 1 = height, byte 2 = width)
+  if (!mediaWidth) {
+    const rawBytes = mediaObj.strippedThumb || mediaObj.stripped_thumb
+    if (rawBytes) {
+      const b = Buffer.isBuffer(rawBytes) ? rawBytes : Buffer.from(rawBytes)
+      if (b && b[0] === 0x01 && b.length > 2 && b[1] > 0 && b[2] > 0) {
+        mediaHeight = b[1]
+        mediaWidth = b[2]
+      }
+    }
+  }
+
+  if (!mediaWidth && Array.isArray(mediaObj.sizes)) {
+    for (const s of mediaObj.sizes) {
+      if ((s._ === 'photoStrippedSize' || s._ === 'photoCachedSize') && s.bytes) {
+        const b = Buffer.isBuffer(s.bytes) ? s.bytes : Buffer.from(s.bytes)
+        if (b && b[0] === 0x01 && b.length > 2 && b[1] > 0 && b[2] > 0) {
+          mediaHeight = b[1]
+          mediaWidth = b[2]
+          break
+        }
+      }
+    }
+  }
+
+  return { mediaWidth, mediaHeight }
+}
+
 export function decodeMtprotoWaveform(waveformBuffer?: any): number[] | undefined {
   if (!waveformBuffer || waveformBuffer.length === 0) return undefined
   try {
@@ -3962,13 +4032,10 @@ export class AccountManager {
           if (m.media._ === 'messageMediaPhoto') {
             mediaType = 'photo'
             strippedThumb = extractStrippedThumb(m.media.photo)
-            if (m.media.photo && Array.isArray((m.media.photo as any).sizes)) {
-              const sizes = (m.media.photo as any).sizes
-              const lastSize = sizes[sizes.length - 1]
-              if (lastSize?.w && lastSize?.h) {
-                mediaWidth = lastSize.w
-                mediaHeight = lastSize.h
-              }
+            const dims = extractMediaDimensions(m.media.photo)
+            if (dims.mediaWidth && dims.mediaHeight) {
+              mediaWidth = dims.mediaWidth
+              mediaHeight = dims.mediaHeight
             }
           } else if (m.media._ === 'messageMediaDocument') {
             const doc = m.media.document
@@ -3976,6 +4043,11 @@ export class AccountManager {
               mediaFileSize = Number(doc.size || 0)
               mediaType = 'document'
               strippedThumb = extractStrippedThumb(doc)
+              const dims = extractMediaDimensions(doc)
+              if (dims.mediaWidth && dims.mediaHeight) {
+                mediaWidth = dims.mediaWidth
+                mediaHeight = dims.mediaHeight
+              }
               if (doc.attributes) {
                 for (const attr of doc.attributes) {
                   if (attr._ === 'documentAttributeFilename') mediaFileName = attr.fileName
@@ -5783,8 +5855,11 @@ export class AccountManager {
         let mediaFileName: string | undefined
         let mediaFileSize: number | undefined
         let mediaDuration: number | undefined
+        let mediaWidth: number | undefined
+        let mediaHeight: number | undefined
         let mediaTitle: string | undefined
         let mediaPerformer: string | undefined
+        let strippedThumb: string | undefined
         let isVoice = false
         let isRoundVideo = false
 
@@ -5792,10 +5867,18 @@ export class AccountManager {
           const mType = m.media._
           if (mType === 'messageMediaPhoto') {
             mediaType = 'photo'
+            strippedThumb = extractStrippedThumb(m.media.photo)
+            const dims = extractMediaDimensions(m.media.photo)
+            mediaWidth = dims.mediaWidth
+            mediaHeight = dims.mediaHeight
           } else if (mType === 'messageMediaDocument' && m.media.document) {
             const doc = m.media.document
             mediaFileSize = Number(doc.size) || 0
             const mime = doc.mimeType || ''
+            strippedThumb = extractStrippedThumb(doc)
+            const dims = extractMediaDimensions(doc)
+            mediaWidth = dims.mediaWidth
+            mediaHeight = dims.mediaHeight
 
             for (const attr of doc.attributes || []) {
               if (attr._ === 'documentAttributeFilename') {
@@ -5849,8 +5932,11 @@ export class AccountManager {
           mediaFileName,
           mediaFileSize,
           mediaDuration,
+          mediaWidth,
+          mediaHeight,
           mediaTitle,
           mediaPerformer,
+          strippedThumb,
           isVoice,
           isRoundVideo,
         })

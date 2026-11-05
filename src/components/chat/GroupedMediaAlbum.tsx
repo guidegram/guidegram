@@ -1,6 +1,7 @@
 import React from 'react'
 import type { MessageItem } from '../../types/telegram'
 import { computeGroupedMediaLayout, MediaDimensions } from '../../utils/groupedMediaLayout'
+import { extractStrippedThumbDimensions } from '../../utils/mediaDimensions'
 
 interface GroupedMediaAlbumProps {
   messages: MessageItem[]
@@ -21,12 +22,23 @@ export const GroupedMediaAlbum: React.FC<GroupedMediaAlbumProps> = ({
 }) => {
   if (messages.length === 0) return null
 
-  const items: MediaDimensions[] = messages.map((m) => ({
-    id: m.id,
-    width: 800,
-    height: 600,
-    aspectRatio: 800 / 600,
-  }))
+  const items: MediaDimensions[] = messages.map((m) => {
+    let w = m.mediaWidth || 800
+    let h = m.mediaHeight || 600
+    if ((!m.mediaWidth || !m.mediaHeight) && m.strippedThumb) {
+      const dims = extractStrippedThumbDimensions(m.strippedThumb)
+      if (dims && dims.width > 0 && dims.height > 0) {
+        w = dims.width
+        h = dims.height
+      }
+    }
+    return {
+      id: m.id,
+      width: w,
+      height: h,
+      aspectRatio: w / h,
+    }
+  })
 
   const layoutItems = computeGroupedMediaLayout(items, containerWidth, 380, 4, 14)
 
@@ -70,6 +82,18 @@ export const GroupedMediaAlbum: React.FC<GroupedMediaAlbumProps> = ({
             }}
             title="Click to view full photo"
           >
+            {/* Blurred placeholder underneath */}
+            {msg.strippedThumb && (
+              <img
+                src={msg.strippedThumb}
+                alt=""
+                aria-hidden="true"
+                className={`absolute inset-0 w-full h-full object-cover filter blur-[8px] scale-105 pointer-events-none transition-opacity duration-300 ${
+                  mediaUrl ? 'opacity-0' : 'opacity-100'
+                }`}
+              />
+            )}
+
             {mediaUrl ? (
               <img
                 src={mediaUrl}
@@ -78,8 +102,8 @@ export const GroupedMediaAlbum: React.FC<GroupedMediaAlbumProps> = ({
                 loading="lazy"
               />
             ) : (
-              <div className="w-full h-full flex flex-col items-center justify-center bg-dark-850 text-gray-500">
-                <div className="w-5 h-5 border-2 border-white/20 border-t-accent-cyan rounded-full animate-spin" />
+              <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/30 backdrop-blur-xs text-gray-200">
+                <div className="w-6 h-6 border-2 border-white/30 border-t-accent-cyan rounded-full animate-spin" />
               </div>
             )}
             <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors pointer-events-none" />
