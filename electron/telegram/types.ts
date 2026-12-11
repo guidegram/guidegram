@@ -253,6 +253,47 @@ export interface RichBlockquoteBlock {
   collapsed?: boolean
 }
 
+export interface RichPreBlock {
+  type: 'pre'
+  text: string
+  language?: string
+}
+
+export interface RichThinkingBlock {
+  type: 'thinking'
+  text: string
+  collapsed?: boolean
+  durationSeconds?: number
+}
+
+export interface RichPhotoBlock {
+  type: 'photo'
+  url?: string
+  photoId?: string
+  caption?: string
+  spoiler?: boolean
+}
+
+export interface RichVideoBlock {
+  type: 'video'
+  url?: string
+  videoId?: string
+  caption?: string
+  spoiler?: boolean
+}
+
+export interface RichButtonsBlock {
+  type: 'buttons'
+  align?: 'left' | 'center' | 'right'
+  buttons: InlineButton[]
+}
+
+export interface RichDocumentBlock {
+  type: 'document'
+  documentId?: string
+  caption?: string
+}
+
 export type RichBlock =
   | RichTableBlock
   | RichDetailsBlock
@@ -261,6 +302,12 @@ export type RichBlock =
   | RichListBlock
   | RichDividerBlock
   | RichBlockquoteBlock
+  | RichPreBlock
+  | RichThinkingBlock
+  | RichPhotoBlock
+  | RichVideoBlock
+  | RichButtonsBlock
+  | RichDocumentBlock
 
 export interface RichMessagePayload {
   rtl?: boolean

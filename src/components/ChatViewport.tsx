@@ -90,7 +90,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
-import { DialogItem, MessageItem, ChatDetails, MessageEntityItem, WebPagePreview, InstantViewArticle, CustomEmojiPayload, ForumTopicItem, ScheduledMessageItem, MessageReactionItem, StickerItem, ChannelBoostStatus, AutoDownloadConfig, InlineBotResultsPayload, InlineBotResultItem, QuickReplyShortcutItem, StarGiftItem, SendMediaOptions } from '../types/telegram'
+import { DialogItem, MessageItem, ChatDetails, MessageEntityItem, WebPagePreview, InstantViewArticle, CustomEmojiPayload, ForumTopicItem, ScheduledMessageItem, MessageReactionItem, StickerItem, ChannelBoostStatus, AutoDownloadConfig, InlineBotResultsPayload, InlineBotResultItem, QuickReplyShortcutItem, StarGiftItem, SendMediaOptions, RichMessagePayload } from '../types/telegram'
 import lottie from 'lottie-web'
 import { Avatar } from './Avatar'
 import { VideoPlayer } from './VideoPlayer'
@@ -7935,10 +7935,18 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                             }
                             return
                           }
-                          if (btn.data !== undefined && chat && window.guidegram?.getBotCallbackAnswer) {
+                          if (btn.data !== undefined && chat && window.guidegram?.sendBotCallbackQuery) {
                             try {
-                              const res = await window.guidegram.getBotCallbackAnswer(chat.accountId, chat.id, msg.id, btn.data)
-                              if (res?.message) showToast(res.message)
+                              const res = await window.guidegram.sendBotCallbackQuery(
+                                msg.accountId,
+                                msg.chatId,
+                                msg.id,
+                                btn.data || '',
+                                0,
+                                0
+                              )
+                              if (res?.alert && res.message) alert(res.message)
+                              else if (res?.message) showToast(res.message)
                               else if (res?.url) handleSafeOpenUrl(res.url)
                             } catch (err: any) {
                               showToast(err?.message || 'Callback failed')

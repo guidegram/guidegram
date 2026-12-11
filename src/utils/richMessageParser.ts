@@ -4,7 +4,7 @@
  * message entities, and fallback markdown structures.
  */
 
-import { MessageEntityItem, RichMessagePayload, RichBlock } from '../../electron/telegram/types'
+import { MessageEntityItem, RichMessagePayload, RichBlock, InlineButton } from '../../electron/telegram/types'
 import { isRTL } from './textUtils'
 
 // --- MTProto Layer 180+ PageBlock Contract Definitions ---
@@ -156,6 +156,18 @@ export interface ThinkingBlock {
   durationSeconds?: number
 }
 
+export interface ButtonsBlock {
+  type: 'buttons'
+  align?: 'left' | 'center' | 'right'
+  buttons: InlineButton[]
+}
+
+export interface DocumentBlock {
+  type: 'document'
+  documentId?: string
+  caption?: string
+}
+
 export type ParsedPageBlock =
   | HeaderBlock
   | ParagraphBlock
@@ -170,6 +182,8 @@ export type ParsedPageBlock =
   | DetailsBlock
   | DividerBlock
   | ThinkingBlock
+  | ButtonsBlock
+  | DocumentBlock
 
 export interface ParsedRichMessage {
   rtl?: boolean
@@ -543,6 +557,21 @@ export function parsePageBlock(raw: any): ParsedPageBlock | null {
         text: parseRichText(raw.text),
         collapsed: raw.collapsed !== false,
         durationSeconds: raw.duration_seconds || raw.durationSeconds,
+      }
+
+    case 'buttons':
+      return {
+        type: 'buttons',
+        align: raw.align || 'left',
+        buttons: Array.isArray(raw.buttons) ? raw.buttons : [],
+      }
+
+    case 'pageBlockDocument':
+    case 'document':
+      return {
+        type: 'document',
+        documentId: raw.documentId ? String(raw.documentId) : undefined,
+        caption: raw.caption ? parseRichText(raw.caption?.text || raw.caption) : undefined,
       }
 
     default:

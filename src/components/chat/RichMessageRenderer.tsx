@@ -35,6 +35,7 @@ import {
   RichMessagePayload,
   CustomEmojiPayload,
   MessageItem,
+  InlineButton,
 } from '../../../electron/telegram/types'
 import { isRTL } from '../../utils/textUtils'
 import { copyTextToClipboard } from '../../utils/clipboard'
@@ -61,6 +62,8 @@ import {
   PreBlock,
   DetailsBlock,
   ThinkingBlock,
+  ButtonsBlock,
+  DocumentBlock,
 } from '../../utils/richMessageParser'
 
 // ============================================================================
@@ -1130,7 +1133,8 @@ export const PageBlockRenderer: React.FC<{
   accountId?: string
   isRtl?: boolean
   onSafeOpenUrl?: (url: string) => void
-}> = ({ block, accountId, isRtl, onSafeOpenUrl }) => {
+  onButtonClick?: (btn: InlineButton) => void
+}> = ({ block, accountId, isRtl, onSafeOpenUrl, onButtonClick }) => {
   switch (block.type) {
     case 'header':
     case 'subheader':
@@ -1181,6 +1185,63 @@ export const PageBlockRenderer: React.FC<{
       return <hr className="my-2 border-white/10" />
     case 'thinking':
       return <PageBlockThinkingView block={block} isRtl={isRtl} />
+    case 'buttons': {
+      const btnBlock = block as ButtonsBlock
+      const justifyClass =
+        btnBlock.align === 'center'
+          ? 'justify-center'
+          : btnBlock.align === 'right'
+          ? 'justify-end'
+          : 'justify-start'
+      return (
+        <div className={`flex flex-wrap gap-1.5 my-1.5 ${justifyClass}`}>
+          {btnBlock.buttons.map((btn, bIdx) => {
+            const isDisabled = btn.type === 'disabled'
+            const styleClass =
+              btn.style === 'primary'
+                ? 'bg-[#298acf] hover:bg-[#3498db] text-white border-[#298acf]/50'
+                : btn.style === 'success'
+                ? 'bg-[#4fae4e] hover:bg-[#58bd57] text-white border-[#4fae4e]/50'
+                : btn.style === 'danger'
+                ? 'bg-[#d8504e] hover:bg-[#e45a58] text-white border-[#d8504e]/50'
+                : 'bg-white/10 hover:bg-white/15 text-gray-100 border-white/15'
+            return (
+              <button
+                key={bIdx}
+                type="button"
+                disabled={isDisabled}
+                dir={isRTL(btn.text) ? 'rtl' : 'ltr'}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (isDisabled) return
+                  if (onButtonClick) {
+                    onButtonClick(btn)
+                  } else if (btn.url && onSafeOpenUrl) {
+                    onSafeOpenUrl(btn.url)
+                  }
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-all ${styleClass} ${
+                  isDisabled ? 'opacity-55 cursor-not-allowed' : 'cursor-pointer active:scale-[0.98]'
+                }`}
+              >
+                {btn.text}
+              </button>
+            )
+          })}
+        </div>
+      )
+    }
+    case 'document': {
+      const docBlock = block as DocumentBlock
+      return (
+        <div className="my-1.5 flex items-center gap-2 rounded-xl bg-black/25 border border-white/10 px-3 py-2 text-xs text-gray-200">
+          <FileText className="w-4 h-4 text-primary-400 shrink-0" />
+          <span className="truncate">
+            {docBlock.caption || (docBlock.documentId ? `Document #${docBlock.documentId}` : 'Document')}
+          </span>
+        </div>
+      )
+    }
     default:
       return null
   }
@@ -1200,6 +1261,7 @@ export interface RichMessageRendererProps {
   searchQuery?: string
   onSafeOpenUrl?: (url: string) => void
   onSelectUserOrChat?: (target: string) => void
+  onButtonClick?: (btn: InlineButton) => void
   className?: string
 }
 
@@ -1213,6 +1275,7 @@ export const RichMessageRenderer: React.FC<RichMessageRendererProps> = ({
   searchQuery = '',
   onSafeOpenUrl,
   onSelectUserOrChat,
+  onButtonClick,
   className = '',
 }) => {
   const effectiveAccountId = accountId || message?.accountId || ''
@@ -1239,6 +1302,7 @@ export const RichMessageRenderer: React.FC<RichMessageRendererProps> = ({
             accountId={effectiveAccountId}
             isRtl={globalRtl}
             onSafeOpenUrl={onSafeOpenUrl}
+            onButtonClick={onButtonClick}
           />
         ))}
       </div>
