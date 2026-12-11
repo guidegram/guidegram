@@ -241,6 +241,20 @@ export function isPeerMatch(a?: string | null, b?: string | null): boolean {
   return cleanA === cleanB
 }
 
+export function extractMessagePeerId(peer: any): string | null {
+  if (!peer || typeof peer !== 'object') return null
+  if (peer._ === 'peerUser' && peer.userId != null) {
+    return peer.userId.toString()
+  }
+  if (peer._ === 'peerChat' && peer.chatId != null) {
+    return `-${peer.chatId.toString()}`
+  }
+  if (peer._ === 'peerChannel' && peer.channelId != null) {
+    return `-100${peer.channelId.toString()}`
+  }
+  return null
+}
+
 export function formatEntityName(entity: any, fallback = 'Unknown'): string {
   if (!entity) return fallback
   if (entity.title) return entity.title
@@ -3776,7 +3790,27 @@ export class AccountManager {
         }
       }
 
-      const rawMessages = res?.messages || []
+      const targetChatId = chatId === 'me' && holder.info?.id ? String(holder.info.id) : chatId
+      const isBotNonChannel = Boolean(holder.info?.isBot && inputPeer._ !== 'inputPeerChannel')
+      const foreignMsgIds = new Set<number>()
+      // Security & Privacy Guard: In Telegram MTProto, message IDs for private chats and basic groups
+      // are account-global sequential IDs, so messages.getMessages returns messages across ALL chats.
+      // Strictly filter by m.peerId (fail-closed for bot non-channel fetches) to prevent cross-chat leakage.
+      const rawMessages = (res?.messages || []).filter((m: any) => {
+        if (!m || m._ === 'messageEmpty') return false
+        const msgPeerId = extractMessagePeerId(m.peerId)
+        if (isBotNonChannel) {
+          const belongsToChat = Boolean(msgPeerId && isPeerMatch(msgPeerId, targetChatId))
+          if (!belongsToChat && typeof m.id === 'number' && m.id > 0) {
+            foreignMsgIds.add(m.id)
+          }
+          return belongsToChat
+        }
+        if (msgPeerId && !isPeerMatch(msgPeerId, targetChatId)) {
+          return false
+        }
+        return true
+      })
       const users = new Map<number, any>()
       const chats = new Map<number, any>()
       const rawMsgMap = new Map<number, any>()
@@ -3923,6 +3957,10 @@ export class AccountManager {
           if (extraRes?.messages) {
             for (const em of extraRes.messages) {
               if (em && em.id) {
+                const emPeerId = extractMessagePeerId(em.peerId)
+                if (isBotNonChannel && (!emPeerId || !isPeerMatch(emPeerId, targetChatId))) {
+                  continue
+                }
                 rawMsgMap.set(em.id, em)
               }
             }
@@ -4296,6 +4334,9 @@ export class AccountManager {
 
       let finalItems = items
       if (holder.info?.isBot) {
+        if (foreignMsgIds.size > 0) {
+          this.store.removeBotMessages(accountId, chatId, foreignMsgIds)
+        }
         if (items.length > 0) {
           this.store.recordBotMessages(accountId, chatId, items)
         }

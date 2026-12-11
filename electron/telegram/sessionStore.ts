@@ -1002,6 +1002,21 @@ export class SessionStore {
     }
   }
 
+  public removeBotMessages(accountId: string, chatId: string, messageIds: Set<number>): void {
+    if (!accountId || !chatId || !messageIds || messageIds.size === 0) return
+    try {
+      const key = `${accountId}_${chatId}`
+      const list = this.botMessagesCache.get(key) ?? this.loadBotMessages(accountId, chatId)
+      const filtered = list.filter((m) => !messageIds.has(m.id))
+      if (filtered.length !== list.length) {
+        this.botMessagesCache.set(key, filtered)
+        this.scheduleSaveBotMessages(accountId, chatId)
+      }
+    } catch (e) {
+      console.error('[SessionStore] removeBotMessages error:', e)
+    }
+  }
+
   public loadBotMessages(accountId: string, chatId: string): MessageItem[] {
     if (!accountId || !chatId) return []
     const key = `${accountId}_${chatId}`
