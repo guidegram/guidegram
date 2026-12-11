@@ -341,6 +341,105 @@ export const BotMenuButtonConfigModal: React.FC<BotMenuButtonConfigModalProps> =
                       >
                         Save Profile Widget
                       </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setWidgetResult(await (window as any).guidegram?.botsEditProfileWidgetChatDataRaw?.(accountId, { userId: botId, chatData: widgetPublicData }))
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-white/10 text-gray-200 font-medium cursor-pointer"
+                      >
+                        Save Chat Widget
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setWidgetResult(await (window as any).guidegram?.botsGetProfileWidgetQueryAnswerRaw?.(accountId, { botId, data: widgetPublicData }))
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-white/10 text-gray-200 font-medium cursor-pointer"
+                      >
+                        Query Profile Widget
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setWidgetResult(await (window as any).guidegram?.botsGetPreviewInfoRaw?.(accountId, { bot: botId, langCode: '' }))
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-purple-500/20 text-purple-300 font-medium cursor-pointer"
+                      >
+                        Preview Info
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setWidgetResult(await (window as any).guidegram?.botsAddPreviewMediaRaw?.(accountId, { bot: botId, langCode: '', media: null }))
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-purple-500/20 text-purple-300 font-medium cursor-pointer"
+                      >
+                        Add Preview
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setWidgetResult(await (window as any).guidegram?.botsEditPreviewMediaRaw?.(accountId, { bot: botId, langCode: '', media: null, newMedia: null }))
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-purple-500/20 text-purple-300 font-medium cursor-pointer"
+                      >
+                        Edit Preview
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setWidgetResult(await (window as any).guidegram?.botsDeletePreviewMediaRaw?.(accountId, { bot: botId, langCode: '', media: [] }))
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-rose-500/20 text-rose-300 font-medium cursor-pointer"
+                      >
+                        Delete Preview
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setWidgetResult(await (window as any).guidegram?.botsReorderPreviewMediasRaw?.(accountId, { bot: botId, langCode: '', order: [] }))
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-purple-500/20 text-purple-300 font-medium cursor-pointer"
+                      >
+                        Reorder Previews
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setWidgetResult(await (window as any).guidegram?.messagesEditWidgetDataRaw?.(accountId, { widgetId: 0, publicData: widgetPublicData }))
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-cyan-500/15 text-cyan-300 font-medium cursor-pointer"
+                      >
+                        Edit Widget Data
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setWidgetResult(await (window as any).guidegram?.messagesEditMessageWidgetDataRaw?.(accountId, { peerId: botId, id: 0, publicData: widgetPublicData }))
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-cyan-500/15 text-cyan-300 font-medium cursor-pointer"
+                      >
+                        Edit Msg Widget
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setWidgetResult(await (window as any).guidegram?.messagesEditInlineBotMessageWidgetDataRaw?.(accountId, { id: null, publicData: widgetPublicData }))
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-cyan-500/15 text-cyan-300 font-medium cursor-pointer"
+                      >
+                        Edit Inline Widget
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setWidgetResult(await (window as any).guidegram?.messagesSetBotWidgetQueryAnswerRaw?.(accountId, { queryId: 0, result: widgetPublicData }))
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-cyan-500/15 text-cyan-300 font-medium cursor-pointer"
+                      >
+                        Set Widget Answer
+                      </button>
                     </div>
                     <input
                       value={widgetPublicData}

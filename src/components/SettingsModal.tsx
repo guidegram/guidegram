@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react'
+import { SystemToolsModal } from './SystemToolsModal'
 import { motion, AnimatePresence } from 'motion/react'
 import {
   X,
@@ -571,6 +572,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [aiToneExample, setAiToneExample] = useState<string | null>(null)
   const [loadingAiExample, setLoadingAiExample] = useState<boolean>(false)
   const [aiToneToast, setAiToneToast] = useState<string | null>(null)
+  const [isSystemToolsOpen, setIsSystemToolsOpen] = useState(false)
   const [aiSavingDeleting, setAiSavingDeleting] = useState<boolean>(false)
 
   const loadAiTones = useCallback(async () => {
@@ -13377,6 +13379,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       className="px-2.5 py-1 rounded-lg bg-dark-900 border border-white/10 text-[11px] text-gray-200 hover:text-white cursor-pointer"
                     >
                       {isPersian ? 'مدل‌های تماس VoIP' : 'VoIP Models'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsSystemToolsOpen(true)}
+                      className="px-2.5 py-1 rounded-lg bg-cyan-500/20 border border-cyan-500/30 text-[11px] text-cyan-300 hover:bg-cyan-500/30 cursor-pointer"
+                    >
+                      {isPersian ? 'ابزارهای سیستم، پاسپورت و بکاپ' : 'System, Passport & Takeout'}
                     </button>
                   </div>
                 </div>
@@ -32293,6 +32302,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </div>
       )}
+      <SystemToolsModal
+        isOpen={isSystemToolsOpen}
+        accountId={targetAccountId}
+        onClose={() => setIsSystemToolsOpen(false)}
+        isRtl={isPersian}
+      />
     </div>
   )
 }

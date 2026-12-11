@@ -3713,6 +3713,36 @@ const guidegramAPI = {
   feedTranslatePostsRaw: (accountId: string, posts: any[], toLang: string): Promise<any> =>
     ipcRenderer.invoke('telegram:feed:translate-posts-raw', { accountId, posts, toLang }),
 
+  // Offline Queue, Crash Reports, Temp & Direct Messaging IPCs
+  getOfflineStats: (): Promise<any> => ipcRenderer.invoke('telegram:get-offline-stats'),
+  getDeadLetters: (): Promise<any[]> => ipcRenderer.invoke('telegram:get-dead-letters'),
+  retryDeadLetter: (id: string): Promise<any> => ipcRenderer.invoke('telegram:retry-dead-letter', { id }),
+  purgeDeadLetters: (): Promise<any> => ipcRenderer.invoke('telegram:purge-dead-letters'),
+  getCrashReports: (): Promise<any[]> => ipcRenderer.invoke('system:get-crash-reports'),
+  purgeCrashReports: (): Promise<any> => ipcRenderer.invoke('system:purge-crash-reports'),
+  getChannelBoostStatusDirect: (accountId: string, channelId: string): Promise<any> =>
+    ipcRenderer.invoke('telegram:get-channel-boost-status', { accountId, channelId }),
+  messagesEditForumTopicDirect: (accountId: string, chatId: string, topicId: number, options: any): Promise<any> =>
+    ipcRenderer.invoke('telegram:messages:edit-forum-topic', { accountId, chatId, topicId, options }),
+  messagesEditMessageDirect: (accountId: string, chatId: string, messageId: number, text: string): Promise<any> =>
+    ipcRenderer.invoke('telegram:messages:edit-message', { accountId, chatId, messageId, text }),
+  messagesEditQuickReplyShortcutDirect: (accountId: string, shortcutId: number, shortcut: string): Promise<any> =>
+    ipcRenderer.invoke('telegram:messages:edit-quick-reply-shortcut', { accountId, shortcutId, shortcut }),
+  messagesExportChatInviteDirect: (accountId: string, chatId: string): Promise<any> =>
+    ipcRenderer.invoke('telegram:messages:export-chat-invite', { accountId, chatId }),
+  messagesForwardMessagesDirect: (accountId: string, fromChatId: string, toChatId: string, messageIds: number[], options?: any): Promise<any> =>
+    ipcRenderer.invoke('telegram:messages:forward-messages', { accountId, fromChatId, toChatId, messageIds, options }),
+  messagesGetAllDraftsDirect: (accountId: string): Promise<any> =>
+    ipcRenderer.invoke('telegram:messages:get-all-drafts', { accountId }),
+  messagesGetAvailableReactionsDirect: (accountId: string, hash = 0): Promise<any> =>
+    ipcRenderer.invoke('telegram:messages:get-available-reactions', { accountId, hash }),
+  messagesGetCommonChatsDirect: (accountId: string, userId: string, limit = 50): Promise<any> =>
+    ipcRenderer.invoke('telegram:messages:get-common-chats', { accountId, userId, limit }),
+  messagesGetDefaultHistoryTtlDirect: (accountId: string): Promise<any> =>
+    ipcRenderer.invoke('telegram:messages:get-default-history-ttl', { accountId }),
+  messagesGetDhConfigDirect: (accountId: string, version = 0, randomLength = 256): Promise<any> =>
+    ipcRenderer.invoke('telegram:messages:get-dh-config', { accountId, version, randomLength }),
+
   setEmojiStatus: (
     accountId: string,
     options: SetEmojiStatusOptions
