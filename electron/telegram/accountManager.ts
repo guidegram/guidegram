@@ -1251,6 +1251,9 @@ export class AccountManager {
   private avatarsDir: string
   private mediaDir: string
   private peerNotifySettings = new Map<string, { isMuted: boolean; muteUntil?: number }>()
+  private globalNotifyDefaults = new Map<string, { users: boolean; chats: boolean; broadcasts: boolean }>()
+  private catchingUpAccounts = new Set<string>()
+  private saveNotifyTimers = new Map<string, NodeJS.Timeout>()
   private avatarCache = new Map<string, string>()
   private thumbCache = new Map<string, string>()
   private mediaCache = new Map<string, string>()
@@ -1467,7 +1470,7 @@ export class AccountManager {
     } catch (_) {}
   }
 
-  public setPeerNotify(accountId: string, peerId: string, isMuted: boolean): void {
+  public setPeerNotify(accountId: string, peerId: string, isMuted: boolean, persist = false): void {
     if (!peerId) return
     const isNeg = peerId.startsWith('-')
     this.peerNotifySettings.set(`${accountId}_${peerId}`, { isMuted })
@@ -1475,6 +1478,9 @@ export class AccountManager {
       const bare = peerId.replace(/^-100/, '').replace(/^-/, '')
       this.peerNotifySettings.set(`${accountId}_-100${bare}`, { isMuted })
       this.peerNotifySettings.set(`${accountId}_-${bare}`, { isMuted })
+    }
+    if (persist) {
+      this.scheduleSaveNotifySettings(accountId)
     }
   }
 
@@ -1490,12 +1496,115 @@ export class AccountManager {
     return res
   }
 
+  private getNotifyFilePath(accountId: string): string {
+    return path.join(this.store.getSessionsDir(), `notify_settings_${accountId}.json`)
+  }
+
+  private scheduleSaveNotifySettings(accountId: string): void {
+    const existing = this.saveNotifyTimers.get(accountId)
+    if (existing) clearTimeout(existing)
+    const timer = setTimeout(() => {
+      this.saveNotifyTimers.delete(accountId)
+      try {
+        const peers: Record<string, boolean> = {}
+        const prefix = `${accountId}_`
+        for (const [key, val] of this.peerNotifySettings.entries()) {
+          if (key.startsWith(prefix)) {
+            peers[key.slice(prefix.length)] = val.isMuted
+          }
+        }
+        const defaults = this.globalNotifyDefaults.get(accountId) || { users: false, chats: false, broadcasts: true }
+        fs.writeFileSync(this.getNotifyFilePath(accountId), JSON.stringify({ defaults, peers }), 'utf8')
+      } catch (_) {}
+    }, 300)
+    this.saveNotifyTimers.set(accountId, timer)
+  }
+
+  private parseNotifyMuted(rawNotify: any): boolean | null {
+    if (!rawNotify) return null
+    const muteUntil = rawNotify.muteUntil ?? rawNotify.mute_until
+    const silent = rawNotify.silent
+    const nowSec = Math.floor(Date.now() / 1000)
+    if (
+      silent === true ||
+      (muteUntil !== undefined && muteUntil !== null && Number(muteUntil) > nowSec) ||
+      Number(muteUntil) === 2147483647
+    ) {
+      return true
+    }
+    if (muteUntil !== undefined && muteUntil !== null && Number(muteUntil) === 0) {
+      return false
+    }
+    if (silent === false) {
+      return false
+    }
+    return null
+  }
+
+  private isNotifySettingsMuted(
+    rawNotify: any,
+    peerType: 'user' | 'group' | 'channel',
+    accountId: string,
+    dIsMuted?: boolean | null
+  ): boolean {
+    if (dIsMuted === true) return true
+    const parsed = this.parseNotifyMuted(rawNotify)
+    if (parsed !== null) return parsed
+    if (dIsMuted === false) return false
+    const defaults = this.globalNotifyDefaults.get(accountId)
+    if (peerType === 'channel') return defaults ? defaults.broadcasts : true
+    if (peerType === 'group') return defaults ? defaults.chats : false
+    return defaults ? defaults.users : false
+  }
+
+  private async syncGlobalNotifySettings(accountId: string): Promise<void> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return
+    const current = this.globalNotifyDefaults.get(accountId) || { users: false, chats: false, broadcasts: true }
+    try {
+      const [usersRes, chatsRes, broadcastsRes] = await Promise.all([
+        holder.client.call({ _: 'account.getNotifySettings', peer: { _: 'inputNotifyUsers' } }).catch(() => null),
+        holder.client.call({ _: 'account.getNotifySettings', peer: { _: 'inputNotifyChats' } }).catch(() => null),
+        holder.client.call({ _: 'account.getNotifySettings', peer: { _: 'inputNotifyBroadcasts' } }).catch(() => null),
+      ])
+      const u = this.parseNotifyMuted(usersRes)
+      const c = this.parseNotifyMuted(chatsRes)
+      const b = this.parseNotifyMuted(broadcastsRes)
+      this.globalNotifyDefaults.set(accountId, {
+        users: u !== null ? u : current.users,
+        chats: c !== null ? c : current.chats,
+        broadcasts: b !== null ? b : current.broadcasts,
+      })
+      this.scheduleSaveNotifySettings(accountId)
+    } catch (err) {
+      Logger.warn(`[AccountManager] syncGlobalNotifySettings warning for ${accountId}:`, err)
+    }
+  }
+
   public hydrateNotifySettingsFromCache(accountId: string): void {
     try {
+      const notifyPath = this.getNotifyFilePath(accountId)
+      if (fs.existsSync(notifyPath)) {
+        const parsed = JSON.parse(fs.readFileSync(notifyPath, 'utf8'))
+        if (parsed?.defaults) {
+          this.globalNotifyDefaults.set(accountId, {
+            users: Boolean(parsed.defaults.users),
+            chats: Boolean(parsed.defaults.chats),
+            broadcasts: parsed.defaults.broadcasts !== undefined ? Boolean(parsed.defaults.broadcasts) : true,
+          })
+        }
+        if (parsed?.peers && typeof parsed.peers === 'object') {
+          for (const [peerId, isMuted] of Object.entries(parsed.peers)) {
+            if (typeof isMuted === 'boolean') {
+              this.peerNotifySettings.set(`${accountId}_${peerId}`, { isMuted })
+            }
+          }
+        }
+      }
       const cached = this.store.loadDialogsCache(accountId)
       if (Array.isArray(cached)) {
         for (const d of cached) {
-          if (d.id && typeof d.isMuted === 'boolean') {
+          if (d.id && typeof d.isMuted === 'boolean' && !this.peerNotifySettings.has(`${accountId}_${d.id}`)) {
             this.setPeerNotify(accountId, d.id, d.isMuted)
           }
         }
@@ -1641,6 +1750,9 @@ export class AccountManager {
         }
 
         this.clients.set(updatedInfo.id, { client, session: sessionString, info: updatedInfo })
+        this.hydrateNotifySettingsFromCache(updatedInfo.id)
+        await this.syncGlobalNotifySettings(updatedInfo.id)
+        this.catchingUpAccounts.add(updatedInfo.id)
         this.setupEventListeners(updatedInfo.id, client)
         try {
           client.startUpdatesLoop()
@@ -1648,12 +1760,25 @@ export class AccountManager {
           Logger.warn(`[AccountManager] startUpdatesLoop warning for ${updatedInfo.id}:`, updErr)
         }
 
-        // Proactively ensure offline updates catch-up is executed
+        // Proactively ensure offline updates catch-up is executed while suppressing historical notifications
         try {
           if (typeof (client as any).updates?.catchUp === 'function') {
-            (client as any).updates.catchUp()
+            Promise.resolve((client as any).updates.catchUp())
+              .catch((catchErr) => {
+                Logger.warn(`[AccountManager] updates.catchUp error for ${updatedInfo.id}:`, catchErr)
+              })
+              .finally(() => {
+                setTimeout(() => {
+                  this.catchingUpAccounts.delete(updatedInfo.id)
+                }, 2000)
+              })
+          } else {
+            setTimeout(() => {
+              this.catchingUpAccounts.delete(updatedInfo.id)
+            }, 3000)
           }
         } catch (catchErr) {
+          this.catchingUpAccounts.delete(updatedInfo.id)
           Logger.warn(`[AccountManager] updates.catchUp error for ${updatedInfo.id}:`, catchErr)
         }
 
@@ -2894,30 +3019,10 @@ export class AccountManager {
         const unreadMentionsCount = d.unreadMentionsCount || 0
         const isPinned = Boolean(d.isPinned)
 
-        // Accurate isMuted calculation (Official Telegram MTProto & TDesktop spec):
+        // Accurate isMuted calculation (Official Telegram MTProto & TDesktop spec, including global scope defaults):
         const rawNotify = (d.raw as any)?.notifySettings || (d.raw as any)?.notify_settings
-        const muteUntil = rawNotify?.muteUntil ?? (rawNotify as any)?.mute_until
-        const silent = rawNotify?.silent
-        const nowSec = Math.floor(Date.now() / 1000)
-
-        let isMuted = false
-        if (
-          d.isMuted === true ||
-          silent === true ||
-          (muteUntil !== undefined && muteUntil !== null && Number(muteUntil) > nowSec) ||
-          Number(muteUntil) === 2147483647
-        ) {
-          // Explicitly muted by user or timestamp in the future
-          isMuted = true
-        } else if (muteUntil !== undefined && muteUntil !== null && Number(muteUntil) === 0) {
-          // Explicitly unmuted by user (Telegram MTProto sends mute_until: 0 on unmute)
-          isMuted = false
-        } else if (isBroadcast) {
-          // Broadcast channels in Telegram are strictly muted by default unless explicitly unmuted (muteUntil === 0)
-          isMuted = true
-        } else {
-          isMuted = false
-        }
+        const peerType: 'user' | 'group' | 'channel' = isBroadcast ? 'channel' : (isGroup ? 'group' : 'user')
+        const isMuted = this.isNotifySettingsMuted(rawNotify, peerType, accountId, d.isMuted)
 
         this.setPeerNotify(accountId, peerId, isMuted)
 
@@ -7795,7 +7900,7 @@ export class AccountManager {
           silent: mute ? true : false,
         },
       })
-      this.setPeerNotify(accountId, chatId, mute)
+      this.setPeerNotify(accountId, chatId, mute, true)
 
       // Persist to disk dialog cache
       try {
@@ -17943,15 +18048,22 @@ export class AccountManager {
         }
 
         const isBotAccount = Boolean(this.clients.get(accountId)?.info?.isBot)
-        const isBroadcastChannel = chat?.chatType === 'channel' || (chatId.startsWith('-100') && !chat?.chatType?.includes('group'))
-        let isChatMuted = cachedNotify ? cachedNotify.isMuted : (isBroadcastChannel || isBotAccount)
+        const isGroupChat = chat?.chatType === 'group' || chat?.chatType === 'supergroup' || (chatId.startsWith('-') && !chatId.startsWith('-100'))
+        const isBroadcastChannel = chat?.chatType === 'channel' || (chatId.startsWith('-100') && !chat?.chatType?.includes('group') && !isGroupChat)
+        const defaults = this.globalNotifyDefaults.get(accountId)
+        let isChatMuted = cachedNotify
+          ? cachedNotify.isMuted
+          : (isBotAccount || isBroadcastChannel
+            ? (defaults ? defaults.broadcasts : true)
+            : isGroupChat
+              ? (defaults ? defaults.chats : false)
+              : (defaults ? defaults.users : false))
 
         if ((msg.raw as any)?.notifySettings) {
           const rawNotify = (msg.raw as any).notifySettings
-          const muteUntil = rawNotify.muteUntil ?? rawNotify.mute_until
-          const silent = Boolean(rawNotify.silent)
-          if (silent || (typeof muteUntil === 'number' && muteUntil > Date.now() / 1000) || muteUntil === 2147483647) {
-            isChatMuted = true
+          const parsed = this.parseNotifyMuted(rawNotify)
+          if (parsed !== null) {
+            isChatMuted = parsed
           }
         }
 
@@ -18106,6 +18218,7 @@ export class AccountManager {
           accountId,
           chatId,
           message: item,
+          isCatchUp: this.catchingUpAccounts.has(accountId),
           chatInfo: chat
             ? {
                 id: chatId,
@@ -18313,6 +18426,27 @@ export class AccountManager {
         }
 
         if (update._ === 'updateNotifySettings') {
+          const rawNotify = update.notifySettings || update.notify_settings
+          const scopeType = update.peer?._
+          if (
+            rawNotify &&
+            (scopeType === 'notifyUsers' ||
+              scopeType === 'inputNotifyUsers' ||
+              scopeType === 'notifyChats' ||
+              scopeType === 'inputNotifyChats' ||
+              scopeType === 'notifyBroadcasts' ||
+              scopeType === 'inputNotifyBroadcasts')
+          ) {
+            const parsed = this.parseNotifyMuted(rawNotify)
+            if (parsed !== null) {
+              const prev = this.globalNotifyDefaults.get(accountId) || { users: false, chats: false, broadcasts: true }
+              if (scopeType === 'notifyUsers' || scopeType === 'inputNotifyUsers') prev.users = parsed
+              else if (scopeType === 'notifyChats' || scopeType === 'inputNotifyChats') prev.chats = parsed
+              else prev.broadcasts = parsed
+              this.globalNotifyDefaults.set(accountId, prev)
+              this.scheduleSaveNotifySettings(accountId)
+            }
+          }
           const peer = update.peer?.peer || update.peer
           let peerId = ''
           if (peer) {
@@ -18327,24 +18461,11 @@ export class AccountManager {
               peerId = peer.id.toString()
             }
           }
-          const rawNotify = update.notifySettings || update.notify_settings
           if (peerId && rawNotify) {
-            const muteUntil = rawNotify.muteUntil ?? rawNotify.mute_until
-            const silent = rawNotify.silent
-            const nowSec = Math.floor(Date.now() / 1000)
-            const cleanId = peerId.replace(/^-100/, '').replace(/^-/, '')
             const isBroadcastChannel = peerId.startsWith('-100')
-            let isMuted = false
-            if (silent === true || (typeof muteUntil === 'number' && muteUntil > nowSec) || Number(muteUntil) === 2147483647) {
-              isMuted = true
-            } else if (typeof muteUntil === 'number' && muteUntil === 0) {
-              isMuted = false
-            } else if (isBroadcastChannel) {
-              isMuted = true
-            } else {
-              isMuted = false
-            }
-            this.setPeerNotify(accountId, peerId, isMuted)
+            const peerType: 'user' | 'group' | 'channel' = isBroadcastChannel ? 'channel' : (peerId.startsWith('-') ? 'group' : 'user')
+            const isMuted = this.isNotifySettingsMuted(rawNotify, peerType, accountId)
+            this.setPeerNotify(accountId, peerId, isMuted, true)
 
             try {
               const cached = this.store.loadDialogsCache(accountId)

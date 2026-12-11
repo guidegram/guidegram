@@ -610,8 +610,17 @@ export const App: React.FC = () => {
           (myId && message?.replyTo?.senderId && String(message.replyTo.senderId) === String(myId))
         )
 
+        const isCatchUp = Boolean((payload as any)?.isCatchUp)
+        const msgTimestampMs = message?.date ? (message.date < 1e11 ? message.date * 1000 : message.date) : Date.now()
+        const isStaleMessage = (Date.now() - msgTimestampMs) > 90_000
+        const isAlreadyRead = Boolean(
+          targetDialog?.readInboxMaxId &&
+          message?.id &&
+          Number(message.id) <= Number(targetDialog.readInboxMaxId)
+        )
+
         let shouldNotify = false
-        if (!isOutgoing && !isService && !isSilent && !isUserLookingAtChat && notifsAllowed) {
+        if (!isCatchUp && !isStaleMessage && !isAlreadyRead && !isOutgoing && !isService && !isSilent && !isUserLookingAtChat && notifsAllowed) {
           if (isChatMuted) {
             // Muted chats in Telegram ONLY notify on direct mentions/replies
             // For bot accounts, incoming bot traffic never notifies unless explicitly unmuted
@@ -645,7 +654,7 @@ export const App: React.FC = () => {
               avatarUrl: targetDialog?.avatarUrl,
               text: summaryText,
               mediaType: message?.mediaType,
-              date: Date.now(),
+              date: msgTimestampMs,
               isRead: false,
               isGroup,
               isChannel,
@@ -683,7 +692,7 @@ export const App: React.FC = () => {
                 ...old,
                 text: summaryText,
                 messageId: message?.id,
-                date: Date.now(),
+                date: msgTimestampMs,
                 batchCount: (old.batchCount || 1) + 1,
               }
               return updated
@@ -698,7 +707,7 @@ export const App: React.FC = () => {
                 avatarUrl: targetDialog?.avatarUrl,
                 text: summaryText,
                 mediaType: message?.mediaType,
-                date: Date.now(),
+                date: msgTimestampMs,
                 isGroup,
                 isChannel,
                 batchCount: 1,
@@ -845,7 +854,7 @@ export const App: React.FC = () => {
                 const shouldIncrement = !isSaved && chatId !== activeChatId && !message?.isOutgoing
                 return {
                   ...d,
-                  isMuted: (payload as any)?.chatInfo?.isMuted !== undefined ? (payload as any).chatInfo.isMuted : d.isMuted,
+                  isMuted: d.isMuted !== undefined ? (d.isMuted || Boolean((payload as any)?.chatInfo?.isMuted)) : (payload as any)?.chatInfo?.isMuted,
                   isSavedMessages: d.isSavedMessages || isSaved,
                   isContact: Boolean(d.isContact || (payload as any)?.chatInfo?.isContact || (payload as any)?.message?.sender?.isContact),
                   avatarUrl: d.avatarUrl || (payload as any)?.chatInfo?.avatarUrl || (!message?.isOutgoing ? (payload as any)?.message?.senderAvatarUrl : undefined) || d.avatarUrl,
