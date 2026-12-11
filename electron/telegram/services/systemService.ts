@@ -3828,4 +3828,252 @@ export class SystemService {
       return null
     }
   }
+
+  public async wallet_getStakingInfo(holder: RpcClientHolder): Promise<any> {
+    try {
+      return await holder.client.call({ _: 'wallet.getStakingInfo' })
+    } catch (err) {
+      Logger.warn('[SystemService] wallet.getStakingInfo error:', err)
+      return null
+    }
+  }
+
+  public async wallet_stake(holder: RpcClientHolder, params: { stakeAll?: boolean; amount?: bigint | number } = {}): Promise<any> {
+    try {
+      return await holder.client.call({
+        _: 'wallet.stake',
+        ...(params.stakeAll ? { stakeAll: true } : {}),
+        amount: params.amount ?? 0n,
+      })
+    } catch (err) {
+      Logger.warn('[SystemService] wallet.stake error:', err)
+      throw err
+    }
+  }
+
+  public async wallet_unstake(holder: RpcClientHolder, params: { withdrawAll?: boolean; amount?: bigint | number } = {}): Promise<any> {
+    try {
+      return await holder.client.call({
+        _: 'wallet.unstake',
+        ...(params.withdrawAll ? { withdrawAll: true } : {}),
+        amount: params.amount ?? 0n,
+      })
+    } catch (err) {
+      Logger.warn('[SystemService] wallet.unstake error:', err)
+      throw err
+    }
+  }
+
+  public async aicompose_setChatStyle(holder: RpcClientHolder, accountId: string, peerId: string, style?: any): Promise<boolean> {
+    try {
+      const peer = await this.resolveInputPeer(accountId, peerId)
+      const res = await holder.client.call({
+        _: 'aicompose.setChatStyle',
+        peer,
+        ...(style !== undefined ? { style } : {}),
+      })
+      return Boolean(res)
+    } catch (err) {
+      Logger.warn('[SystemService] aicompose.setChatStyle error:', err)
+      return false
+    }
+  }
+
+  public async feed_getFeed(
+    holder: RpcClientHolder,
+    params: {
+      offsetToMaxRead?: boolean
+      filterId?: number
+      settings?: any
+      offsetPosition?: any
+      addOffset?: number
+      limit?: number
+      maxPosition?: any
+      minPosition?: any
+      hash?: bigint | number
+    } = {}
+  ): Promise<any> {
+    try {
+      return await holder.client.call({
+        _: 'feed.getFeed',
+        ...(params.offsetToMaxRead ? { offsetToMaxRead: true } : {}),
+        filterId: params.filterId ?? 0,
+        ...(params.settings ? { settings: params.settings } : {}),
+        ...(params.offsetPosition ? { offsetPosition: params.offsetPosition } : {}),
+        addOffset: params.addOffset ?? 0,
+        limit: params.limit ?? 30,
+        ...(params.maxPosition ? { maxPosition: params.maxPosition } : {}),
+        ...(params.minPosition ? { minPosition: params.minPosition } : {}),
+        hash: params.hash ?? 0n,
+      })
+    } catch (err) {
+      Logger.warn('[SystemService] feed.getFeed error:', err)
+      return null
+    }
+  }
+
+  public async feed_getForYou(
+    holder: RpcClientHolder,
+    params: { refresh?: boolean; query?: string; limit?: number } = {}
+  ): Promise<any> {
+    try {
+      return await holder.client.call({
+        _: 'feed.getForYou',
+        ...(params.refresh ? { refresh: true } : {}),
+        ...(params.query !== undefined ? { query: params.query } : {}),
+        limit: params.limit ?? 30,
+      })
+    } catch (err) {
+      Logger.warn('[SystemService] feed.getForYou error:', err)
+      return null
+    }
+  }
+
+  public async feed_getHiddenChannels(
+    holder: RpcClientHolder,
+    params: { query?: string; offset?: string; limit?: number } = {}
+  ): Promise<any> {
+    try {
+      return await holder.client.call({
+        _: 'feed.getHiddenChannels',
+        ...(params.query !== undefined ? { query: params.query } : {}),
+        offset: params.offset || '',
+        limit: params.limit ?? 50,
+      })
+    } catch (err) {
+      Logger.warn('[SystemService] feed.getHiddenChannels error:', err)
+      return null
+    }
+  }
+
+  public async feed_getInterestCategories(holder: RpcClientHolder, hash: bigint | number = 0n): Promise<any> {
+    try {
+      return await holder.client.call({
+        _: 'feed.getInterestCategories',
+        hash,
+      })
+    } catch (err) {
+      Logger.warn('[SystemService] feed.getInterestCategories error:', err)
+      return null
+    }
+  }
+
+  public async feed_getSettings(holder: RpcClientHolder): Promise<any> {
+    try {
+      return await holder.client.call({ _: 'feed.getSettings' })
+    } catch (err) {
+      Logger.warn('[SystemService] feed.getSettings error:', err)
+      return null
+    }
+  }
+
+  public async feed_getSponsoredMessages(holder: RpcClientHolder, forYou?: boolean): Promise<any> {
+    try {
+      return await holder.client.call({
+        _: 'feed.getSponsoredMessages',
+        ...(forYou ? { forYou: true } : {}),
+      })
+    } catch (err) {
+      Logger.warn('[SystemService] feed.getSponsoredMessages error:', err)
+      return null
+    }
+  }
+
+  public async feed_likePost(holder: RpcClientHolder, accountId: string, peerId: string, msgId: number): Promise<boolean> {
+    try {
+      const peer = await this.resolveInputPeer(accountId, peerId)
+      const res = await holder.client.call({ _: 'feed.likePost', peer, msgId })
+      return Boolean(res)
+    } catch (err) {
+      Logger.warn('[SystemService] feed.likePost error:', err)
+      return false
+    }
+  }
+
+  public async feed_dislikePost(holder: RpcClientHolder, accountId: string, peerId: string, msgId: number): Promise<boolean> {
+    try {
+      const peer = await this.resolveInputPeer(accountId, peerId)
+      const res = await holder.client.call({ _: 'feed.dislikePost', peer, msgId })
+      return Boolean(res)
+    } catch (err) {
+      Logger.warn('[SystemService] feed.dislikePost error:', err)
+      return false
+    }
+  }
+
+  public async feed_readFeed(holder: RpcClientHolder, filterId: number, maxPosition: any): Promise<any> {
+    try {
+      return await holder.client.call({ _: 'feed.readFeed', filterId, maxPosition })
+    } catch (err) {
+      Logger.warn('[SystemService] feed.readFeed error:', err)
+      return null
+    }
+  }
+
+  public async feed_setChannelHidden(holder: RpcClientHolder, accountId: string, channelId: string, hidden: boolean): Promise<boolean> {
+    try {
+      const peer = await this.resolveInputPeer(accountId, channelId)
+      const channel = peer._ === 'inputPeerChannel'
+        ? { _: 'inputChannel', channelId: peer.channelId, accessHash: peer.accessHash }
+        : { _: 'inputChannelEmpty' }
+      const res = await holder.client.call({ _: 'feed.setChannelHidden', channel, hidden })
+      return Boolean(res)
+    } catch (err) {
+      Logger.warn('[SystemService] feed.setChannelHidden error:', err)
+      return false
+    }
+  }
+
+  public async feed_setExpandedView(holder: RpcClientHolder, expandedView: boolean): Promise<any> {
+    try {
+      return await holder.client.call({ _: 'feed.setExpandedView', expandedView })
+    } catch (err) {
+      Logger.warn('[SystemService] feed.setExpandedView error:', err)
+      return null
+    }
+  }
+
+  public async feed_setForYouSettings(
+    holder: RpcClientHolder,
+    params: { translateToLang?: string; doNotTranslateLangs?: string[] } = {}
+  ): Promise<any> {
+    try {
+      return await holder.client.call({
+        _: 'feed.setForYouSettings',
+        ...(params.translateToLang !== undefined ? { translateToLang: params.translateToLang } : {}),
+        ...(params.doNotTranslateLangs !== undefined ? { doNotTranslateLangs: params.doNotTranslateLangs } : {}),
+      })
+    } catch (err) {
+      Logger.warn('[SystemService] feed.setForYouSettings error:', err)
+      return null
+    }
+  }
+
+  public async feed_setInterestCategories(holder: RpcClientHolder, categoryIds: number[]): Promise<boolean> {
+    try {
+      const res = await holder.client.call({ _: 'feed.setInterestCategories', categoryIds })
+      return Boolean(res)
+    } catch (err) {
+      Logger.warn('[SystemService] feed.setInterestCategories error:', err)
+      return false
+    }
+  }
+
+  public async feed_setSelectedTab(holder: RpcClientHolder, openAdded: boolean): Promise<any> {
+    try {
+      return await holder.client.call({ _: 'feed.setSelectedTab', openAdded })
+    } catch (err) {
+      Logger.warn('[SystemService] feed.setSelectedTab error:', err)
+      return null
+    }
+  }
+
+  public async feed_translatePosts(holder: RpcClientHolder, posts: any[], toLang: string): Promise<any> {
+    try {
+      return await holder.client.call({ _: 'feed.translatePosts', posts, toLang })
+    } catch (err) {
+      Logger.warn('[SystemService] feed.translatePosts error:', err)
+      return null
+    }
+  }
 }

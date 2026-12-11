@@ -69,7 +69,7 @@ export const TonWalletModal: React.FC<TonWalletModalProps> = ({
   const [showQr, setShowQr] = useState(false)
 
   // --- Microphases 133-137: Toncenter & Wallet Protocol RPCs (28 Methods) ---
-  const [protocolSubdomain, setProtocolSubdomain] = useState<'toncenter' | 'state' | 'backup' | 'transfers' | 'tonconnect_raw'>('toncenter')
+  const [protocolSubdomain, setProtocolSubdomain] = useState<'toncenter' | 'state' | 'backup' | 'transfers' | 'tonconnect_raw' | 'staking'>('toncenter')
   const [protocolLoading, setProtocolLoading] = useState(false)
   const [protocolError, setProtocolError] = useState<string | null>(null)
   const [protocolSuccess, setProtocolSuccess] = useState<string | null>(null)
@@ -88,6 +88,8 @@ export const TonWalletModal: React.FC<TonWalletModalProps> = ({
   const [backupPassword, setBackupPassword] = useState('')
   const [tonConnectSessionKey, setTonConnectSessionKey] = useState('')
   const [tonConnectRequestId, setTonConnectRequestId] = useState('')
+  const [stakeAmountNano, setStakeAmountNano] = useState('1000000000')
+  const [starsWithdrawAmount, setStarsWithdrawAmount] = useState('1000')
   const [tonConnectResponseData, setTonConnectResponseData] = useState('{"result":"ok"}')
 
   // --- Microphase 098: Onramp, Limits, Quotes, Payment Form, Receipt, Gift Options ---
@@ -1570,6 +1572,17 @@ export const TonWalletModal: React.FC<TonWalletModalProps> = ({
                 >
                   TonConnect Engine (9)
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setProtocolSubdomain('staking')}
+                  className={`px-3 py-1.5 rounded-lg font-medium transition-all cursor-pointer whitespace-nowrap ${
+                    protocolSubdomain === 'staking'
+                      ? 'bg-[#0098ea]/20 text-[#00c2ff] border border-[#0098ea]/40'
+                      : 'text-gray-400 hover:text-white'
+                  }`}
+                >
+                  Staking &amp; Stars Withdraw
+                </button>
               </div>
 
               {/* Subdomain 1: Toncenter (2 RPCs) */}
@@ -1937,6 +1950,92 @@ export const TonWalletModal: React.FC<TonWalletModalProps> = ({
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Close Session</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Subdomain 6: Wallet Staking & Stars Revenue Withdrawal */}
+              {protocolSubdomain === 'staking' && (
+                <div className="p-4 rounded-2xl bg-dark-850 border border-white/5 space-y-4">
+                  <div className="flex items-center gap-2">
+                    <Coins className="w-4 h-4 text-[#00c2ff]" />
+                    <span className="text-xs font-bold text-white">TON Staking &amp; Stars Revenue Withdrawal</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[11px] text-gray-400 block mb-1">Stake / Unstake Amount (nanoTON)</label>
+                      <input
+                        value={stakeAmountNano}
+                        onChange={(e) => setStakeAmountNano(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-dark-900 border border-white/10 text-xs text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-gray-400 block mb-1">Withdraw Stars Amount</label>
+                      <input
+                        value={starsWithdrawAmount}
+                        onChange={(e) => setStarsWithdrawAmount(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-dark-900 border border-white/10 text-xs text-white font-mono"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={protocolLoading}
+                      onClick={async () => {
+                        setProtocolLoading(true); setProtocolError(null)
+                        try {
+                          const res = await (window as any).guidegram?.walletGetStakingInfoRaw?.(accountId)
+                          setProtocolResult(res); setProtocolSuccess('Staking info fetched')
+                        } catch (e: any) { setProtocolError(e?.message || 'Error') } finally { setProtocolLoading(false) }
+                      }}
+                      className="px-3.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-gray-200 text-xs font-medium cursor-pointer"
+                    >
+                      Get Staking Info
+                    </button>
+                    <button
+                      type="button"
+                      disabled={protocolLoading}
+                      onClick={async () => {
+                        setProtocolLoading(true); setProtocolError(null)
+                        try {
+                          const res = await (window as any).guidegram?.walletStakeRaw?.(accountId, { amount: Number(stakeAmountNano || 0) })
+                          setProtocolResult(res); setProtocolSuccess('Stake prepared')
+                        } catch (e: any) { setProtocolError(e?.message || 'Error') } finally { setProtocolLoading(false) }
+                      }}
+                      className="px-3.5 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-xs font-medium cursor-pointer"
+                    >
+                      Stake TON
+                    </button>
+                    <button
+                      type="button"
+                      disabled={protocolLoading}
+                      onClick={async () => {
+                        setProtocolLoading(true); setProtocolError(null)
+                        try {
+                          const res = await (window as any).guidegram?.walletUnstakeRaw?.(accountId, { amount: Number(stakeAmountNano || 0) })
+                          setProtocolResult(res); setProtocolSuccess('Unstake prepared')
+                        } catch (e: any) { setProtocolError(e?.message || 'Error') } finally { setProtocolLoading(false) }
+                      }}
+                      className="px-3.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 text-xs font-medium cursor-pointer"
+                    >
+                      Unstake TON
+                    </button>
+                    <button
+                      type="button"
+                      disabled={protocolLoading}
+                      onClick={async () => {
+                        setProtocolLoading(true); setProtocolError(null)
+                        try {
+                          const res = await (window as any).guidegram?.paymentsWithdrawStarsRevenueToWalletRaw?.(accountId, { ton: true, amount: Number(starsWithdrawAmount || 0) })
+                          setProtocolResult(res); setProtocolSuccess('Stars withdrawal submitted')
+                        } catch (e: any) { setProtocolError(e?.message || 'Error') } finally { setProtocolLoading(false) }
+                      }}
+                      className="px-3.5 py-1.5 rounded-xl bg-[#0098ea]/20 hover:bg-[#0098ea]/30 text-[#00c2ff] text-xs font-medium cursor-pointer"
+                    >
+                      Withdraw Stars to Wallet
                     </button>
                   </div>
                 </div>

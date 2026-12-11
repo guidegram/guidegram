@@ -25,12 +25,14 @@ import {
   History,
   Smartphone,
   Wallet,
+  Compass,
 } from 'lucide-react'
 import { AccountInfo } from '../types/telegram'
 import { Avatar } from './Avatar'
 import { StarGiftsModal } from './StarGiftsModal'
 import { ActiveSessionsModal } from './ActiveSessionsModal'
 import { EmojiStatusModal } from './EmojiStatusModal'
+import { FeedModal } from './FeedModal'
 import { useI18n } from '../i18n'
 import { motion, AnimatePresence } from 'motion/react'
 import logoImg from '../assets/logo.png'
@@ -97,6 +99,7 @@ export const MainMenuDrawer: React.FC<MainMenuDrawerProps> = ({
   const { t, isRTL, formatNumber } = useI18n()
   const [isAccountsExpanded, setIsAccountsExpanded] = useState(true)
   const [isStarGiftsOpen, setIsStarGiftsOpen] = useState(false)
+  const [isFeedOpen, setIsFeedOpen] = useState(false)
   const [isActiveSessionsOpen, setIsActiveSessionsOpen] = useState(false)
   const [isEmojiStatusOpen, setIsEmojiStatusOpen] = useState(false)
   const [isJoinOpen, setIsJoinOpen] = useState(false)
@@ -475,6 +478,16 @@ export const MainMenuDrawer: React.FC<MainMenuDrawerProps> = ({
                 <span>{t('menu.star_gifts')}</span>
               </button>
 
+              {/* Telegram Feed & For You */}
+              <button
+                type="button"
+                onClick={() => setIsFeedOpen(true)}
+                className="w-full flex items-center gap-4 px-3.5 py-2.5 rounded-xl hover:bg-white/5 text-gray-200 hover:text-white transition-colors text-xs font-medium cursor-pointer"
+              >
+                <Compass className="w-4 h-4 text-sky-400" />
+                <span>{isRTL ? 'فید و پیشنهادی‌ها' : 'Feed & For You'}</span>
+              </button>
+
               {/* Account Export / Transfer */}
               <button
                 type="button"
@@ -732,6 +745,12 @@ export const MainMenuDrawer: React.FC<MainMenuDrawerProps> = ({
             isOpen={isStarGiftsOpen}
             onClose={() => setIsStarGiftsOpen(false)}
             accountId={activeAccount.id}
+          />
+          <FeedModal
+            isOpen={isFeedOpen}
+            onClose={() => setIsFeedOpen(false)}
+            accountId={activeAccount.id}
+            isRtl={isRTL}
           />
 
           <ActiveSessionsModal

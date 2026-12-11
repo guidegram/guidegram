@@ -974,4 +974,18 @@ export class ChannelsService {
       return false
     }
   }
+
+  public async editChannelNews(holder: RpcClientHolder, accountId: string, channelId: string, news: boolean): Promise<any> {
+    try {
+      const channel = await this.toInputChannel(accountId, channelId)
+      return await holder.client.call({
+        _: 'channels.editChannelNews',
+        channel,
+        news,
+      })
+    } catch (err) {
+      Logger.warn('[ChannelsService] editChannelNews error:', err)
+      throw err
+    }
+  }
 }

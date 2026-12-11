@@ -1762,6 +1762,173 @@ export class PaymentsService {
       throw err
     }
   }
+
+  public async acceptStarGiftOnchainOffer(holder: RpcClientHolder, offerMsgId: number): Promise<any> {
+    try {
+      return await holder.client.call({
+        _: 'payments.acceptStarGiftOnchainOffer',
+        offerMsgId,
+      })
+    } catch (err) {
+      Logger.warn('[PaymentsService] acceptStarGiftOnchainOffer error:', err)
+      throw err
+    }
+  }
+
+  public async buyStarGiftOnchain(
+    holder: RpcClientHolder,
+    accountId: string,
+    params: {
+      slug: string
+      expectedAmount: bigint | number
+      showName?: boolean
+      peerId?: string
+      message?: any
+    }
+  ): Promise<any> {
+    try {
+      const peer = params.peerId ? await this.resolveInputPeer(accountId, params.peerId) : undefined
+      return await holder.client.call({
+        _: 'payments.buyStarGiftOnchain',
+        slug: params.slug,
+        expectedAmount: params.expectedAmount,
+        ...(params.showName ? { showName: true } : {}),
+        ...(peer ? { peer } : {}),
+        ...(params.message ? { message: params.message } : {}),
+      })
+    } catch (err) {
+      Logger.warn('[PaymentsService] buyStarGiftOnchain error:', err)
+      throw err
+    }
+  }
+
+  public async cancelStarGiftOnchainOffer(holder: RpcClientHolder, offerMsgId: number): Promise<any> {
+    try {
+      return await holder.client.call({
+        _: 'payments.cancelStarGiftOnchainOffer',
+        offerMsgId,
+      })
+    } catch (err) {
+      Logger.warn('[PaymentsService] cancelStarGiftOnchainOffer error:', err)
+      throw err
+    }
+  }
+
+  public async cancelStarGiftOnchainSale(holder: RpcClientHolder, slug: string): Promise<any> {
+    try {
+      return await holder.client.call({
+        _: 'payments.cancelStarGiftOnchainSale',
+        slug,
+      })
+    } catch (err) {
+      Logger.warn('[PaymentsService] cancelStarGiftOnchainSale error:', err)
+      throw err
+    }
+  }
+
+  public async declineStarGiftOnchainOffer(holder: RpcClientHolder, offerMsgId: number): Promise<any> {
+    try {
+      return await holder.client.call({
+        _: 'payments.declineStarGiftOnchainOffer',
+        offerMsgId,
+      })
+    } catch (err) {
+      Logger.warn('[PaymentsService] declineStarGiftOnchainOffer error:', err)
+      throw err
+    }
+  }
+
+  public async getResaleStarGiftsMerged(
+    holder: RpcClientHolder,
+    params: {
+      sortByPrice?: boolean
+      sortByNum?: boolean
+      sortDesc?: boolean
+      starsOnly?: boolean
+      tonOnly?: boolean
+      attributesHash?: bigint | number
+      giftIds?: Array<bigint | number>
+      attributes?: any[]
+      query?: string
+      offset?: string
+      limit?: number
+    } = {}
+  ): Promise<any> {
+    try {
+      return await holder.client.call({
+        _: 'payments.getResaleStarGiftsMerged',
+        ...(params.sortByPrice ? { sortByPrice: true } : {}),
+        ...(params.sortByNum ? { sortByNum: true } : {}),
+        ...(params.sortDesc ? { sortDesc: true } : {}),
+        ...(params.starsOnly ? { starsOnly: true } : {}),
+        ...(params.tonOnly ? { tonOnly: true } : {}),
+        ...(params.attributesHash !== undefined ? { attributesHash: params.attributesHash } : {}),
+        giftIds: params.giftIds || [],
+        ...(params.attributes ? { attributes: params.attributes } : {}),
+        ...(params.query !== undefined ? { query: params.query } : {}),
+        offset: params.offset || '',
+        limit: params.limit ?? 30,
+      })
+    } catch (err) {
+      Logger.warn('[PaymentsService] getResaleStarGiftsMerged error:', err)
+      throw err
+    }
+  }
+
+  public async sendStarGiftOnchainOffer(
+    holder: RpcClientHolder,
+    params: { slug: string; amount: bigint | number; duration: number; randomId?: bigint | number }
+  ): Promise<any> {
+    try {
+      return await holder.client.call({
+        _: 'payments.sendStarGiftOnchainOffer',
+        slug: params.slug,
+        amount: params.amount,
+        duration: params.duration,
+        randomId: params.randomId ?? BigInt(Date.now()) * 1000n + BigInt(Math.floor(Math.random() * 1000)),
+      })
+    } catch (err) {
+      Logger.warn('[PaymentsService] sendStarGiftOnchainOffer error:', err)
+      throw err
+    }
+  }
+
+  public async updateStarGiftOnchainPrice(holder: RpcClientHolder, slug: string, amount: bigint | number): Promise<any> {
+    try {
+      return await holder.client.call({
+        _: 'payments.updateStarGiftOnchainPrice',
+        slug,
+        amount,
+      })
+    } catch (err) {
+      Logger.warn('[PaymentsService] updateStarGiftOnchainPrice error:', err)
+      throw err
+    }
+  }
+
+  public async withdrawStarsRevenueToWallet(
+    holder: RpcClientHolder,
+    accountId: string,
+    params: { peerId?: string; ton?: boolean; amount?: bigint | number; tmpPassword?: Uint8Array | string }
+  ): Promise<boolean> {
+    try {
+      const peer = params.peerId ? await this.resolveInputPeer(accountId, params.peerId) : { _: 'inputPeerSelf' }
+      const tmpPassword = typeof params.tmpPassword === 'string'
+        ? new TextEncoder().encode(params.tmpPassword)
+        : (params.tmpPassword || new Uint8Array(0))
+      const res = await holder.client.call({
+        _: 'payments.withdrawStarsRevenueToWallet',
+        ...(params.ton ? { ton: true } : {}),
+        peer,
+        ...(params.amount !== undefined ? { amount: params.amount } : {}),
+        tmpPassword,
+      })
+      return Boolean(res)
+    } catch (err) {
+      Logger.warn('[PaymentsService] withdrawStarsRevenueToWallet error:', err)
+      throw err
+    }
+  }
 }
 
 

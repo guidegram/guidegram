@@ -4672,4 +4672,222 @@ export class MessagingService {
       return null
     }
   }
+
+  public async editInlineBotMessageWidgetData(
+    holder: RpcClientHolder,
+    params: { id: any; publicData?: string; chatData?: string }
+  ): Promise<boolean> {
+    try {
+      const res = await holder.client.call({
+        _: 'messages.editInlineBotMessageWidgetData',
+        id: params.id,
+        ...(params.publicData !== undefined ? { publicData: params.publicData } : {}),
+        ...(params.chatData !== undefined ? { chatData: params.chatData } : {}),
+      })
+      return Boolean(res)
+    } catch (err) {
+      Logger.warn('[MessagingService] editInlineBotMessageWidgetData error:', err)
+      throw err
+    }
+  }
+
+  public async editMessageWidgetData(
+    holder: RpcClientHolder,
+    accountId: string,
+    params: { peerId: string; id: number; publicData?: string; chatData?: string }
+  ): Promise<any> {
+    try {
+      const peer = await this.resolveInputPeer(accountId, params.peerId)
+      return await holder.client.call({
+        _: 'messages.editMessageWidgetData',
+        peer,
+        id: params.id,
+        ...(params.publicData !== undefined ? { publicData: params.publicData } : {}),
+        ...(params.chatData !== undefined ? { chatData: params.chatData } : {}),
+      })
+    } catch (err) {
+      Logger.warn('[MessagingService] editMessageWidgetData error:', err)
+      throw err
+    }
+  }
+
+  public async editWidgetData(
+    holder: RpcClientHolder,
+    params: { widgetId: bigint | number; publicData: string; cacheTime?: number }
+  ): Promise<boolean> {
+    try {
+      const res = await holder.client.call({
+        _: 'messages.editWidgetData',
+        widgetId: params.widgetId,
+        publicData: params.publicData,
+        ...(params.cacheTime !== undefined ? { cacheTime: params.cacheTime } : {}),
+      })
+      return Boolean(res)
+    } catch (err) {
+      Logger.warn('[MessagingService] editWidgetData error:', err)
+      throw err
+    }
+  }
+
+  public async getBotWidgetQueryAnswer(
+    holder: RpcClientHolder,
+    accountId: string,
+    params: { peerId: string; msgId: number; queryType?: any; data: Uint8Array | string }
+  ): Promise<any> {
+    try {
+      const peer = await this.resolveInputPeer(accountId, params.peerId)
+      const data = typeof params.data === 'string' ? new TextEncoder().encode(params.data) : params.data
+      return await holder.client.call({
+        _: 'messages.getBotWidgetQueryAnswer',
+        peer,
+        msgId: params.msgId,
+        queryType: params.queryType || { _: 'widgetQueryTypeData' },
+        data,
+      })
+    } catch (err) {
+      Logger.warn('[MessagingService] getBotWidgetQueryAnswer error:', err)
+      throw err
+    }
+  }
+
+  public async setBotWidgetQueryAnswer(
+    holder: RpcClientHolder,
+    params: { queryId: bigint | number; result?: string }
+  ): Promise<boolean> {
+    try {
+      const res = await holder.client.call({
+        _: 'messages.setBotWidgetQueryAnswer',
+        queryId: params.queryId,
+        ...(params.result !== undefined ? { result: params.result } : {}),
+      })
+      return Boolean(res)
+    } catch (err) {
+      Logger.warn('[MessagingService] setBotWidgetQueryAnswer error:', err)
+      throw err
+    }
+  }
+
+  public async getWidgetPublicData(
+    holder: RpcClientHolder,
+    accountId: string,
+    params: { peerId: string; msgId: number; hash?: bigint | number }
+  ): Promise<any> {
+    try {
+      const peer = await this.resolveInputPeer(accountId, params.peerId)
+      return await holder.client.call({
+        _: 'messages.getWidgetPublicData',
+        peer,
+        msgId: params.msgId,
+        hash: params.hash ?? 0n,
+      })
+    } catch (err) {
+      Logger.warn('[MessagingService] getWidgetPublicData error:', err)
+      throw err
+    }
+  }
+
+  public async inviteUsersToBot(
+    holder: RpcClientHolder,
+    accountId: string,
+    params: { botId: string; userIds: string[] }
+  ): Promise<boolean> {
+    try {
+      const resolveUser = async (id: string) => {
+        const p = await this.resolveInputPeer(accountId, id)
+        if (p._ === 'inputPeerUser') return { _: 'inputUser', userId: p.userId, accessHash: p.accessHash }
+        if (p._ === 'inputPeerSelf') return { _: 'inputUserSelf' }
+        return { _: 'inputUser', userId: BigInt(id), accessHash: 0n }
+      }
+      const bot = await resolveUser(params.botId)
+      const users = await Promise.all(params.userIds.map(resolveUser))
+      const res = await holder.client.call({
+        _: 'messages.inviteUsersToBot',
+        bot,
+        users,
+      })
+      return Boolean(res)
+    } catch (err) {
+      Logger.warn('[MessagingService] inviteUsersToBot error:', err)
+      throw err
+    }
+  }
+
+  public async getTranscriptionLangs(holder: RpcClientHolder, accountId: string, peerId?: string): Promise<string[]> {
+    try {
+      const peer = peerId ? await this.resolveInputPeer(accountId, peerId) : undefined
+      const res = await holder.client.call({
+        _: 'messages.getTranscriptionLangs',
+        ...(peer ? { peer } : {}),
+      })
+      return Array.isArray(res) ? res : []
+    } catch (err) {
+      Logger.warn('[MessagingService] getTranscriptionLangs error:', err)
+      return []
+    }
+  }
+
+  public async getTranscriptionModels(holder: RpcClientHolder, version = 0): Promise<any[]> {
+    try {
+      const res = await holder.client.call({
+        _: 'messages.getTranscriptionModels',
+        version,
+      })
+      return Array.isArray(res) ? res : []
+    } catch (err) {
+      Logger.warn('[MessagingService] getTranscriptionModels error:', err)
+      return []
+    }
+  }
+
+  public async transcribeAudioFile(holder: RpcClientHolder, file: any): Promise<any> {
+    try {
+      return await holder.client.call({
+        _: 'messages.transcribeAudioFile',
+        file,
+      })
+    } catch (err) {
+      Logger.warn('[MessagingService] transcribeAudioFile error:', err)
+      throw err
+    }
+  }
+
+  public async getVoipModels(holder: RpcClientHolder, version = 0): Promise<any[]> {
+    try {
+      const res = await holder.client.call({
+        _: 'messages.getVoipModels',
+        version,
+      })
+      return Array.isArray(res) ? res : []
+    } catch (err) {
+      Logger.warn('[MessagingService] getVoipModels error:', err)
+      return []
+    }
+  }
+
+  public async reportFeedEvents(holder: RpcClientHolder, events: any[] = []): Promise<boolean> {
+    try {
+      const res = await holder.client.call({
+        _: 'messages.reportFeedEvents',
+        events,
+      })
+      return Boolean(res)
+    } catch (err) {
+      Logger.warn('[MessagingService] reportFeedEvents error:', err)
+      return false
+    }
+  }
+
+  public async reportNotSpam(holder: RpcClientHolder, accountId: string, peerId: string): Promise<boolean> {
+    try {
+      const peer = await this.resolveInputPeer(accountId, peerId)
+      const res = await holder.client.call({
+        _: 'messages.reportNotSpam',
+        peer,
+      })
+      return Boolean(res)
+    } catch (err) {
+      Logger.warn('[MessagingService] reportNotSpam error:', err)
+      return false
+    }
+  }
 }

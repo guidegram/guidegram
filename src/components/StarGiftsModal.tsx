@@ -64,7 +64,13 @@ export const StarGiftsModal: React.FC<StarGiftsModalProps> = ({
   initialSelectedGift,
 }) => {
   const { t } = useI18n()
-  const [activeTab, setActiveTab] = useState<'saved' | 'catalog' | 'auctions' | 'upgrades' | 'revenue' | 'unique_giveaways' | 'checkout_offers' | 'gift_management' | 'fragment'>('saved')
+  const [activeTab, setActiveTab] = useState<'saved' | 'catalog' | 'auctions' | 'upgrades' | 'revenue' | 'unique_giveaways' | 'checkout_offers' | 'gift_management' | 'fragment' | 'onchain'>('saved')
+  const [onchainSlug, setOnchainSlug] = useState('')
+  const [onchainAmount, setOnchainAmount] = useState('1000')
+  const [onchainOfferMsgId, setOnchainOfferMsgId] = useState('')
+  const [onchainQuery, setOnchainQuery] = useState('')
+  const [onchainResults, setOnchainResults] = useState<any>(null)
+  const [onchainLoading, setOnchainLoading] = useState(false)
   const [savedGifts, setSavedGifts] = useState<StarGiftItem[]>([])
   const [catalogGifts, setCatalogGifts] = useState<StarGiftItem[]>([])
   const [loadingSaved, setLoadingSaved] = useState(true)
@@ -1807,6 +1813,18 @@ export const StarGiftsModal: React.FC<StarGiftsModalProps> = ({
               >
                 <ExternalLink className="w-3.5 h-3.5 text-cyan-400" />
                 <span>Fragment Collectibles (M127)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('onchain')}
+                className={`py-3 font-medium border-b-2 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                  activeTab === 'onchain'
+                    ? 'border-amber-400 text-neutral-100 font-semibold'
+                    : 'border-transparent text-neutral-400 hover:text-neutral-200'
+                }`}
+              >
+                <Coins className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Onchain Market</span>
               </button>
             </div>
 
@@ -4256,6 +4274,159 @@ export const StarGiftsModal: React.FC<StarGiftsModalProps> = ({
                       </div>
                     </div>
                   )}
+                </div>
+              ) : activeTab === 'onchain' ? (
+                <div className="space-y-4 text-xs animate-in fade-in duration-100">
+                  <div className="p-4 rounded-2xl bg-neutral-900/80 border border-white/5 space-y-3">
+                    <div className="font-semibold text-neutral-100 flex items-center gap-2">
+                      <Coins className="w-4 h-4 text-emerald-400" />
+                      <span>Onchain Star Gifts Marketplace &amp; Offers</span>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                      <input
+                        value={onchainQuery}
+                        onChange={(e) => setOnchainQuery(e.target.value)}
+                        placeholder="Search resale gifts..."
+                        className="px-3 py-2 rounded-xl bg-neutral-950 border border-white/10 text-neutral-100"
+                      />
+                      <input
+                        value={onchainSlug}
+                        onChange={(e) => setOnchainSlug(e.target.value)}
+                        placeholder="Gift slug (e.g. PlushPepe-12)"
+                        className="px-3 py-2 rounded-xl bg-neutral-950 border border-white/10 text-neutral-100"
+                      />
+                      <input
+                        value={onchainAmount}
+                        onChange={(e) => setOnchainAmount(e.target.value)}
+                        placeholder="Amount (Stars/nanoTON)"
+                        className="px-3 py-2 rounded-xl bg-neutral-950 border border-white/10 text-neutral-100"
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={onchainLoading}
+                        onClick={async () => {
+                          setOnchainLoading(true)
+                          try {
+                            const res = await (window as any).guidegram?.paymentsGetResaleStarGiftsMergedRaw?.(accountId, { query: onchainQuery || undefined, sortByPrice: true, limit: 20 })
+                            setOnchainResults(res)
+                          } finally { setOnchainLoading(false) }
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-500/20 text-emerald-300 font-medium cursor-pointer"
+                      >
+                        Load Merged Resale
+                      </button>
+                      <button
+                        type="button"
+                        disabled={onchainLoading || !onchainSlug}
+                        onClick={async () => {
+                          setOnchainLoading(true)
+                          try {
+                            const res = await (window as any).guidegram?.paymentsBuyStarGiftOnchainRaw?.(accountId, { slug: onchainSlug, expectedAmount: Number(onchainAmount || 0) })
+                            setOnchainResults(res)
+                          } finally { setOnchainLoading(false) }
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-amber-500/20 text-amber-300 font-medium cursor-pointer"
+                      >
+                        Buy Onchain
+                      </button>
+                      <button
+                        type="button"
+                        disabled={onchainLoading || !onchainSlug}
+                        onClick={async () => {
+                          setOnchainLoading(true)
+                          try {
+                            const res = await (window as any).guidegram?.paymentsSendStarGiftOnchainOfferRaw?.(accountId, { slug: onchainSlug, amount: Number(onchainAmount || 0), duration: 86400 })
+                            setOnchainResults(res)
+                          } finally { setOnchainLoading(false) }
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-cyan-500/20 text-cyan-300 font-medium cursor-pointer"
+                      >
+                        Send Onchain Offer
+                      </button>
+                      <button
+                        type="button"
+                        disabled={onchainLoading || !onchainSlug}
+                        onClick={async () => {
+                          setOnchainLoading(true)
+                          try {
+                            const res = await (window as any).guidegram?.paymentsUpdateStarGiftOnchainPriceRaw?.(accountId, onchainSlug, Number(onchainAmount || 0))
+                            setOnchainResults(res)
+                          } finally { setOnchainLoading(false) }
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-white/10 text-neutral-200 font-medium cursor-pointer"
+                      >
+                        Update Price
+                      </button>
+                      <button
+                        type="button"
+                        disabled={onchainLoading || !onchainSlug}
+                        onClick={async () => {
+                          setOnchainLoading(true)
+                          try {
+                            const res = await (window as any).guidegram?.paymentsCancelStarGiftOnchainSaleRaw?.(accountId, onchainSlug)
+                            setOnchainResults(res)
+                          } finally { setOnchainLoading(false) }
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-rose-500/20 text-rose-300 font-medium cursor-pointer"
+                      >
+                        Cancel Sale
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/5">
+                      <input
+                        value={onchainOfferMsgId}
+                        onChange={(e) => setOnchainOfferMsgId(e.target.value)}
+                        placeholder="Offer Msg ID"
+                        className="px-3 py-1.5 rounded-xl bg-neutral-950 border border-white/10 text-neutral-100 w-36"
+                      />
+                      <button
+                        type="button"
+                        disabled={onchainLoading || !onchainOfferMsgId}
+                        onClick={async () => {
+                          setOnchainLoading(true)
+                          try {
+                            setOnchainResults(await (window as any).guidegram?.paymentsAcceptStarGiftOnchainOfferRaw?.(accountId, Number(onchainOfferMsgId)))
+                          } finally { setOnchainLoading(false) }
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-500/20 text-emerald-300 font-medium cursor-pointer"
+                      >
+                        Accept Offer
+                      </button>
+                      <button
+                        type="button"
+                        disabled={onchainLoading || !onchainOfferMsgId}
+                        onClick={async () => {
+                          setOnchainLoading(true)
+                          try {
+                            setOnchainResults(await (window as any).guidegram?.paymentsDeclineStarGiftOnchainOfferRaw?.(accountId, Number(onchainOfferMsgId)))
+                          } finally { setOnchainLoading(false) }
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-rose-500/20 text-rose-300 font-medium cursor-pointer"
+                      >
+                        Decline Offer
+                      </button>
+                      <button
+                        type="button"
+                        disabled={onchainLoading || !onchainOfferMsgId}
+                        onClick={async () => {
+                          setOnchainLoading(true)
+                          try {
+                            setOnchainResults(await (window as any).guidegram?.paymentsCancelStarGiftOnchainOfferRaw?.(accountId, Number(onchainOfferMsgId)))
+                          } finally { setOnchainLoading(false) }
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-white/10 text-neutral-200 font-medium cursor-pointer"
+                      >
+                        Cancel Offer
+                      </button>
+                    </div>
+                    {onchainResults && (
+                      <pre className="p-3 rounded-xl bg-neutral-950 border border-white/10 text-[11px] text-emerald-300 overflow-x-auto max-h-56">
+                        {JSON.stringify(onchainResults, null, 2)}
+                      </pre>
+                    )}
+                  </div>
                 </div>
               ) : null}
             </div>

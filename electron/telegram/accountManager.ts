@@ -24877,6 +24877,334 @@ export class AccountManager {
     if (!holder?.client) return null
     return this.systemService.wallet_tonConnectSubmitResponse(holder as any, params)
   }
+
+  // ==========================================================================
+  // MTProto Layer 232+ Latest Parity Methods (54 New RPC Functions)
+  // ==========================================================================
+
+  public async channelsEditChannelNewsRaw(accountId: string, channelId: string, news: boolean): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.channelsService.editChannelNews(holder as any, accountId, channelId, news)
+  }
+
+  public async botsEditProfileWidgetChatDataRaw(accountId: string, params: { userId: string | any; chatData: string }): Promise<boolean> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return false
+    return this.botsService.editProfileWidgetChatData(holder as any, accountId, params)
+  }
+
+  public async botsEditProfileWidgetDataRaw(accountId: string, params: { publicData: string; cacheTime?: number }): Promise<boolean> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return false
+    return this.botsService.editProfileWidgetData(holder as any, params)
+  }
+
+  public async botsGetProfileWidgetPublicDataRaw(accountId: string, params: { botId: string | any; hash?: bigint | number }): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.botsService.getProfileWidgetPublicData(holder as any, accountId, params)
+  }
+
+  public async botsGetProfileWidgetQueryAnswerRaw(accountId: string, params: { botId: string | any; queryType: any; data: Uint8Array | string }): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.botsService.getProfileWidgetQueryAnswer(holder as any, accountId, params)
+  }
+
+  public async botsSetBotSettingsRaw(accountId: string, params: any = {}): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.botsService.setBotSettings(holder as any, accountId, params)
+  }
+
+  public async accountRequestSimBindRaw(accountId: string, settings?: any): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.securityService.requestSimBind(holder as any, settings)
+  }
+
+  public async accountConfirmSimBindRaw(accountId: string, phoneCodeHash: string, phoneCode: string, sim?: any): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.securityService.confirmSimBind(holder as any, phoneCodeHash, phoneCode, sim)
+  }
+
+  public async accountRequestSimBindOutboundRaw(accountId: string): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.securityService.requestSimBindOutbound(holder as any)
+  }
+
+  public async accountConfirmSimBindOutboundRaw(accountId: string, token: string): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.securityService.confirmSimBindOutbound(holder as any, token)
+  }
+
+  public async accountGetSimBindStateRaw(accountId: string): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.securityService.getSimBindState(holder as any)
+  }
+
+  public async accountReportSimStateRaw(accountId: string, params: any = {}): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.securityService.reportSimState(holder as any, params)
+  }
+
+  public async accountReportSimBindDiagnosticsRaw(accountId: string, events: any[] = []): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.securityService.reportSimBindDiagnostics(holder as any, events)
+  }
+
+  public async paymentsAcceptStarGiftOnchainOfferRaw(accountId: string, offerMsgId: number): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.paymentsService.acceptStarGiftOnchainOffer(holder as any, offerMsgId)
+  }
+
+  public async paymentsBuyStarGiftOnchainRaw(accountId: string, params: any): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.paymentsService.buyStarGiftOnchain(holder as any, accountId, params)
+  }
+
+  public async paymentsCancelStarGiftOnchainOfferRaw(accountId: string, offerMsgId: number): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.paymentsService.cancelStarGiftOnchainOffer(holder as any, offerMsgId)
+  }
+
+  public async paymentsCancelStarGiftOnchainSaleRaw(accountId: string, slug: string): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.paymentsService.cancelStarGiftOnchainSale(holder as any, slug)
+  }
+
+  public async paymentsDeclineStarGiftOnchainOfferRaw(accountId: string, offerMsgId: number): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.paymentsService.declineStarGiftOnchainOffer(holder as any, offerMsgId)
+  }
+
+  public async paymentsGetResaleStarGiftsMergedRaw(accountId: string, params: any = {}): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.paymentsService.getResaleStarGiftsMerged(holder as any, params)
+  }
+
+  public async paymentsSendStarGiftOnchainOfferRaw(accountId: string, params: any): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.paymentsService.sendStarGiftOnchainOffer(holder as any, params)
+  }
+
+  public async paymentsUpdateStarGiftOnchainPriceRaw(accountId: string, slug: string, amount: bigint | number): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.paymentsService.updateStarGiftOnchainPrice(holder as any, slug, amount)
+  }
+
+  public async paymentsWithdrawStarsRevenueToWalletRaw(accountId: string, params: any = {}): Promise<boolean> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return false
+    return this.paymentsService.withdrawStarsRevenueToWallet(holder as any, accountId, params)
+  }
+
+  public async messagesEditInlineBotMessageWidgetDataRaw(accountId: string, params: any): Promise<boolean> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return false
+    return this.messagingService.editInlineBotMessageWidgetData(holder as any, params)
+  }
+
+  public async messagesEditMessageWidgetDataRaw(accountId: string, params: any): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.messagingService.editMessageWidgetData(holder as any, accountId, params)
+  }
+
+  public async messagesEditWidgetDataRaw(accountId: string, params: any): Promise<boolean> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return false
+    return this.messagingService.editWidgetData(holder as any, params)
+  }
+
+  public async messagesGetBotWidgetQueryAnswerRaw(accountId: string, params: any): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.messagingService.getBotWidgetQueryAnswer(holder as any, accountId, params)
+  }
+
+  public async messagesSetBotWidgetQueryAnswerRaw(accountId: string, params: any): Promise<boolean> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return false
+    return this.messagingService.setBotWidgetQueryAnswer(holder as any, params)
+  }
+
+  public async messagesGetWidgetPublicDataRaw(accountId: string, params: any): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.messagingService.getWidgetPublicData(holder as any, accountId, params)
+  }
+
+  public async messagesInviteUsersToBotRaw(accountId: string, params: { botId: string; userIds: string[] }): Promise<boolean> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return false
+    return this.messagingService.inviteUsersToBot(holder as any, accountId, params)
+  }
+
+  public async messagesGetTranscriptionLangsRaw(accountId: string, peerId?: string): Promise<string[]> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return []
+    return this.messagingService.getTranscriptionLangs(holder as any, accountId, peerId)
+  }
+
+  public async messagesGetTranscriptionModelsRaw(accountId: string, version = 0): Promise<any[]> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return []
+    return this.messagingService.getTranscriptionModels(holder as any, version)
+  }
+
+  public async messagesTranscribeAudioFileRaw(accountId: string, file: any): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.messagingService.transcribeAudioFile(holder as any, file)
+  }
+
+  public async messagesGetVoipModelsRaw(accountId: string, version = 0): Promise<any[]> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return []
+    return this.messagingService.getVoipModels(holder as any, version)
+  }
+
+  public async messagesReportFeedEventsRaw(accountId: string, events: any[] = []): Promise<boolean> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return false
+    return this.messagingService.reportFeedEvents(holder as any, events)
+  }
+
+  public async messagesReportNotSpamRaw(accountId: string, peerId: string): Promise<boolean> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return false
+    return this.messagingService.reportNotSpam(holder as any, accountId, peerId)
+  }
+
+  public async walletGetStakingInfoRaw(accountId: string): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.systemService.wallet_getStakingInfo(holder as any)
+  }
+
+  public async walletStakeRaw(accountId: string, params: any = {}): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.systemService.wallet_stake(holder as any, params)
+  }
+
+  public async walletUnstakeRaw(accountId: string, params: any = {}): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.systemService.wallet_unstake(holder as any, params)
+  }
+
+  public async aicomposeSetChatStyleRaw(accountId: string, peerId: string, style?: any): Promise<boolean> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return false
+    return this.systemService.aicompose_setChatStyle(holder as any, accountId, peerId, style)
+  }
+
+  public async feedGetFeedRaw(accountId: string, params: any = {}): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.systemService.feed_getFeed(holder as any, params)
+  }
+
+  public async feedGetForYouRaw(accountId: string, params: any = {}): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.systemService.feed_getForYou(holder as any, params)
+  }
+
+  public async feedGetHiddenChannelsRaw(accountId: string, params: any = {}): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.systemService.feed_getHiddenChannels(holder as any, params)
+  }
+
+  public async feedGetInterestCategoriesRaw(accountId: string, hash: bigint | number = 0n): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.systemService.feed_getInterestCategories(holder as any, hash)
+  }
+
+  public async feedGetSettingsRaw(accountId: string): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.systemService.feed_getSettings(holder as any)
+  }
+
+  public async feedGetSponsoredMessagesRaw(accountId: string, forYou?: boolean): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.systemService.feed_getSponsoredMessages(holder as any, forYou)
+  }
+
+  public async feedLikePostRaw(accountId: string, peerId: string, msgId: number): Promise<boolean> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return false
+    return this.systemService.feed_likePost(holder as any, accountId, peerId, msgId)
+  }
+
+  public async feedDislikePostRaw(accountId: string, peerId: string, msgId: number): Promise<boolean> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return false
+    return this.systemService.feed_dislikePost(holder as any, accountId, peerId, msgId)
+  }
+
+  public async feedReadFeedRaw(accountId: string, filterId: number, maxPosition: any): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.systemService.feed_readFeed(holder as any, filterId, maxPosition)
+  }
+
+  public async feedSetChannelHiddenRaw(accountId: string, channelId: string, hidden: boolean): Promise<boolean> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return false
+    return this.systemService.feed_setChannelHidden(holder as any, accountId, channelId, hidden)
+  }
+
+  public async feedSetExpandedViewRaw(accountId: string, expandedView: boolean): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.systemService.feed_setExpandedView(holder as any, expandedView)
+  }
+
+  public async feedSetForYouSettingsRaw(accountId: string, params: any = {}): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.systemService.feed_setForYouSettings(holder as any, params)
+  }
+
+  public async feedSetInterestCategoriesRaw(accountId: string, categoryIds: number[]): Promise<boolean> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return false
+    return this.systemService.feed_setInterestCategories(holder as any, categoryIds)
+  }
+
+  public async feedSetSelectedTabRaw(accountId: string, openAdded: boolean): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.systemService.feed_setSelectedTab(holder as any, openAdded)
+  }
+
+  public async feedTranslatePostsRaw(accountId: string, posts: any[], toLang: string): Promise<any> {
+    const holder = this.clients.get(accountId)
+    if (!holder?.client) return null
+    return this.systemService.feed_translatePosts(holder as any, posts, toLang)
+  }
 }
 
 

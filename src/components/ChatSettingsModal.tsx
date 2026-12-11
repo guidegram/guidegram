@@ -1226,6 +1226,41 @@ export const ChatSettingsModal: React.FC<ChatSettingsModalProps> = ({
                 </div>
               )}
             </form>
+
+            {/* Section 8: Channel News, AI Compose Chat Style & Report Not Spam (Layer 232+) */}
+            <div className="p-3.5 bg-dark-850/60 rounded-2xl border border-white/5 space-y-2.5">
+              <div className="text-xs font-bold text-emerald-400">Layer 232+ Channel &amp; Chat Actions</div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void (window as any).guidegram?.channelsEditChannelNewsRaw?.(accountId, chatId, true)}
+                  className="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-xs font-medium cursor-pointer"
+                >
+                  Enable Channel News
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void (window as any).guidegram?.channelsEditChannelNewsRaw?.(accountId, chatId, false)}
+                  className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-gray-200 text-xs font-medium cursor-pointer"
+                >
+                  Disable Channel News
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void (window as any).guidegram?.aicomposeSetChatStyleRaw?.(accountId, chatId)}
+                  className="px-3 py-1.5 rounded-xl bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 text-xs font-medium cursor-pointer"
+                >
+                  Reset AI Chat Style
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void (window as any).guidegram?.messagesReportNotSpamRaw?.(accountId, chatId)}
+                  className="px-3 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 text-xs font-medium cursor-pointer"
+                >
+                  Report Not Spam
+                </button>
+              </div>
+            </div>
           </div>
         )}
 

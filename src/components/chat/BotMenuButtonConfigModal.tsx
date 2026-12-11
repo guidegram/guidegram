@@ -42,6 +42,13 @@ export const BotMenuButtonConfigModal: React.FC<BotMenuButtonConfigModalProps> =
   const [selectedType, setSelectedType] = useState<'default' | 'commands' | 'web_app'>('commands')
   const [buttonText, setButtonText] = useState('Open App')
   const [webAppUrl, setWebAppUrl] = useState('')
+  const [showAdvancedWidgets, setShowAdvancedWidgets] = useState(false)
+  const [botInlineMode, setBotInlineMode] = useState(false)
+  const [botForumSidebar, setBotForumSidebar] = useState(false)
+  const [botCallbackMode, setBotCallbackMode] = useState('default')
+  const [inviteUserIds, setInviteUserIds] = useState('')
+  const [widgetPublicData, setWidgetPublicData] = useState('{}')
+  const [widgetResult, setWidgetResult] = useState<any>(null)
 
   // Load existing button configuration
   useEffect(() => {
@@ -278,6 +285,97 @@ export const BotMenuButtonConfigModal: React.FC<BotMenuButtonConfigModalProps> =
                 )}
                 <span>Save Bot Menu Button</span>
               </button>
+
+              {/* Bot API 10.4-10.5 & MTProto Layer 232+ Bot Settings & Widgets */}
+              <div className="pt-2 border-t border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedWidgets((v) => !v)}
+                  className="text-[11px] text-cyan-400 hover:text-cyan-300 font-semibold cursor-pointer"
+                >
+                  {showAdvancedWidgets ? 'Hide Bot Settings & Widgets ▲' : 'Bot Settings, Invite & HTML Widgets ▼'}
+                </button>
+                {showAdvancedWidgets && (
+                  <div className="mt-3 space-y-2.5 p-3 rounded-2xl bg-white/[0.03] border border-white/10 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="flex items-center gap-1.5 text-gray-300">
+                        <input type="checkbox" checked={botInlineMode} onChange={(e) => setBotInlineMode(e.target.checked)} />
+                        <span>Inline Mode</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 text-gray-300">
+                        <input type="checkbox" checked={botForumSidebar} onChange={(e) => setBotForumSidebar(e.target.checked)} />
+                        <span>Topic Sidebar</span>
+                      </label>
+                    </div>
+                    <input
+                      value={botCallbackMode}
+                      onChange={(e) => setBotCallbackMode(e.target.value)}
+                      placeholder="Callback Mode (default / inline_message_id)"
+                      className="w-full px-3 py-1.5 rounded-xl bg-dark-950 border border-white/10 text-white text-xs"
+                    />
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setWidgetResult(await (window as any).guidegram?.botsSetBotSettingsRaw?.(accountId, { botId, inlineMode: botInlineMode, forumSidebar: botForumSidebar, callbackMode: botCallbackMode }))
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-cyan-500/20 text-cyan-300 font-medium cursor-pointer"
+                      >
+                        Apply Bot Settings
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setWidgetResult(await (window as any).guidegram?.botsGetProfileWidgetPublicDataRaw?.(accountId, { botId }))
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-white/10 text-gray-200 font-medium cursor-pointer"
+                      >
+                        Get Profile Widget
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setWidgetResult(await (window as any).guidegram?.botsEditProfileWidgetDataRaw?.(accountId, { publicData: widgetPublicData }))
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-white/10 text-gray-200 font-medium cursor-pointer"
+                      >
+                        Save Profile Widget
+                      </button>
+                    </div>
+                    <input
+                      value={widgetPublicData}
+                      onChange={(e) => setWidgetPublicData(e.target.value)}
+                      placeholder='Widget JSON data {"key":"val"}'
+                      className="w-full px-3 py-1.5 rounded-xl bg-dark-950 border border-white/10 text-white text-xs font-mono"
+                    />
+                    <div className="flex gap-1.5">
+                      <input
+                        value={inviteUserIds}
+                        onChange={(e) => setInviteUserIds(e.target.value)}
+                        placeholder="Invite User IDs (comma-separated)"
+                        className="flex-1 px-3 py-1.5 rounded-xl bg-dark-950 border border-white/10 text-white text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const userIds = inviteUserIds.split(',').map((s) => s.trim()).filter(Boolean)
+                          if (userIds.length > 0) {
+                            setWidgetResult(await (window as any).guidegram?.messagesInviteUsersToBotRaw?.(accountId, { botId, userIds }))
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 font-medium cursor-pointer"
+                      >
+                        Invite Users
+                      </button>
+                    </div>
+                    {widgetResult !== null && (
+                      <pre className="p-2 rounded-xl bg-dark-950 text-[10px] text-cyan-300 overflow-x-auto max-h-28">
+                        {JSON.stringify(widgetResult, null, 2)}
+                      </pre>
+                    )}
+                  </div>
+                )}
+              </div>
             </>
           )}
         </form>

@@ -1147,4 +1147,128 @@ export class BotsService {
       return []
     }
   }
+
+  public async editProfileWidgetChatData(
+    holder: RpcClientHolder,
+    accountId: string,
+    params: { userId: string | any; chatData: string }
+  ): Promise<boolean> {
+    try {
+      const userId = typeof params.userId === 'string' ? await this.toInputUser(accountId, params.userId) : params.userId
+      const res = await holder.client.call({
+        _: 'bots.editProfileWidgetChatData',
+        userId,
+        chatData: params.chatData,
+      })
+      return Boolean(res)
+    } catch (err) {
+      Logger.warn('[BotsService] editProfileWidgetChatData error:', err)
+      throw err
+    }
+  }
+
+  public async editProfileWidgetData(
+    holder: RpcClientHolder,
+    params: { publicData: string; cacheTime?: number }
+  ): Promise<boolean> {
+    try {
+      const res = await holder.client.call({
+        _: 'bots.editProfileWidgetData',
+        publicData: params.publicData,
+        ...(params.cacheTime !== undefined ? { cacheTime: params.cacheTime } : {}),
+      })
+      return Boolean(res)
+    } catch (err) {
+      Logger.warn('[BotsService] editProfileWidgetData error:', err)
+      throw err
+    }
+  }
+
+  public async getProfileWidgetPublicData(
+    holder: RpcClientHolder,
+    accountId: string,
+    params: { botId: string | any; hash?: bigint | number }
+  ): Promise<any> {
+    try {
+      const bot = typeof params.botId === 'string' ? await this.toInputUser(accountId, params.botId) : params.botId
+      return await holder.client.call({
+        _: 'bots.getProfileWidgetPublicData',
+        bot,
+        hash: params.hash ?? 0n,
+      })
+    } catch (err) {
+      Logger.warn('[BotsService] getProfileWidgetPublicData error:', err)
+      throw err
+    }
+  }
+
+  public async getProfileWidgetQueryAnswer(
+    holder: RpcClientHolder,
+    accountId: string,
+    params: { botId: string | any; queryType: any; data: Uint8Array | string }
+  ): Promise<any> {
+    try {
+      const bot = typeof params.botId === 'string' ? await this.toInputUser(accountId, params.botId) : params.botId
+      const data = typeof params.data === 'string' ? new TextEncoder().encode(params.data) : params.data
+      return await holder.client.call({
+        _: 'bots.getProfileWidgetQueryAnswer',
+        bot,
+        queryType: params.queryType || { _: 'widgetQueryTypeData' },
+        data,
+      })
+    } catch (err) {
+      Logger.warn('[BotsService] getProfileWidgetQueryAnswer error:', err)
+      throw err
+    }
+  }
+
+  public async setBotSettings(
+    holder: RpcClientHolder,
+    accountId: string,
+    params: {
+      botId?: string | any
+      inlineMode?: boolean
+      inlinePlaceholder?: string
+      inlineGeo?: boolean
+      inlineFeedback?: number
+      nochats?: boolean
+      chatHistory?: boolean
+      business?: boolean
+      canManageBots?: boolean
+      guestchat?: boolean
+      guard?: boolean
+      forumView?: boolean
+      forumCanManageTopics?: boolean
+      forumSidebar?: boolean
+      botToBotCommunicationMode?: boolean
+      callbackMode?: string
+    }
+  ): Promise<any> {
+    try {
+      const bot = params.botId
+        ? (typeof params.botId === 'string' ? await this.toInputUser(accountId, params.botId) : params.botId)
+        : undefined
+      const payload: Record<string, any> = { _: 'bots.setBotSettings' }
+      if (bot !== undefined) payload.bot = bot
+      if (params.inlineMode !== undefined) payload.inlineMode = params.inlineMode
+      if (params.inlinePlaceholder !== undefined) payload.inlinePlaceholder = params.inlinePlaceholder
+      if (params.inlineGeo !== undefined) payload.inlineGeo = params.inlineGeo
+      if (params.inlineFeedback !== undefined) payload.inlineFeedback = params.inlineFeedback
+      if (params.nochats !== undefined) payload.nochats = params.nochats
+      if (params.chatHistory !== undefined) payload.chatHistory = params.chatHistory
+      if (params.business !== undefined) payload.business = params.business
+      if (params.canManageBots !== undefined) payload.canManageBots = params.canManageBots
+      if (params.guestchat !== undefined) payload.guestchat = params.guestchat
+      if (params.guard !== undefined) payload.guard = params.guard
+      if (params.forumView !== undefined) payload.forumView = params.forumView
+      if (params.forumCanManageTopics !== undefined) payload.forumCanManageTopics = params.forumCanManageTopics
+      if (params.forumSidebar !== undefined) payload.forumSidebar = params.forumSidebar
+      if (params.botToBotCommunicationMode !== undefined) payload.botToBotCommunicationMode = params.botToBotCommunicationMode
+      if (params.callbackMode !== undefined) payload.callbackMode = params.callbackMode
+      return await holder.client.call(payload as any)
+    } catch (err) {
+      Logger.warn('[BotsService] setBotSettings error:', err)
+      throw err
+    }
+  }
 }

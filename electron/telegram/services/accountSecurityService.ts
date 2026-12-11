@@ -2072,4 +2072,94 @@ export class AccountSecurityService {
       return null
     }
   }
+
+  public async requestSimBind(holder: RpcClientHolder, settings: any = { _: 'codeSettings' }): Promise<any> {
+    try {
+      return await holder.client.call({
+        _: 'account.requestSimBind',
+        settings,
+      })
+    } catch (err) {
+      Logger.warn('[AccountSecurityService] account.requestSimBind error:', err)
+      throw err
+    }
+  }
+
+  public async confirmSimBind(
+    holder: RpcClientHolder,
+    phoneCodeHash: string,
+    phoneCode: string,
+    sim?: any
+  ): Promise<any> {
+    try {
+      return await holder.client.call({
+        _: 'account.confirmSimBind',
+        phoneCodeHash,
+        phoneCode,
+        ...(sim !== undefined ? { sim } : {}),
+      })
+    } catch (err) {
+      Logger.warn('[AccountSecurityService] account.confirmSimBind error:', err)
+      throw err
+    }
+  }
+
+  public async requestSimBindOutbound(holder: RpcClientHolder): Promise<any> {
+    try {
+      return await holder.client.call({ _: 'account.requestSimBindOutbound' })
+    } catch (err) {
+      Logger.warn('[AccountSecurityService] account.requestSimBindOutbound error:', err)
+      throw err
+    }
+  }
+
+  public async confirmSimBindOutbound(holder: RpcClientHolder, token: string): Promise<any> {
+    try {
+      return await holder.client.call({
+        _: 'account.confirmSimBindOutbound',
+        token,
+      })
+    } catch (err) {
+      Logger.warn('[AccountSecurityService] account.confirmSimBindOutbound error:', err)
+      throw err
+    }
+  }
+
+  public async getSimBindState(holder: RpcClientHolder): Promise<any> {
+    try {
+      return await holder.client.call({ _: 'account.getSimBindState' })
+    } catch (err) {
+      Logger.warn('[AccountSecurityService] account.getSimBindState error:', err)
+      return null
+    }
+  }
+
+  public async reportSimState(
+    holder: RpcClientHolder,
+    params: { simPresent?: boolean; simChanged?: boolean; sim?: any } = {}
+  ): Promise<any> {
+    try {
+      return await holder.client.call({
+        _: 'account.reportSimState',
+        ...(params.simPresent !== undefined ? { simPresent: params.simPresent } : {}),
+        ...(params.simChanged !== undefined ? { simChanged: params.simChanged } : {}),
+        ...(params.sim !== undefined ? { sim: params.sim } : {}),
+      })
+    } catch (err) {
+      Logger.warn('[AccountSecurityService] account.reportSimState error:', err)
+      return null
+    }
+  }
+
+  public async reportSimBindDiagnostics(holder: RpcClientHolder, events: any[] = []): Promise<any> {
+    try {
+      return await holder.client.call({
+        _: 'account.reportSimBindDiagnostics',
+        events,
+      })
+    } catch (err) {
+      Logger.warn('[AccountSecurityService] account.reportSimBindDiagnostics error:', err)
+      return null
+    }
+  }
 }

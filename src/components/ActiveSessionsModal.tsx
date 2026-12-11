@@ -39,6 +39,9 @@ export const ActiveSessionsModal: React.FC<ActiveSessionsModalProps> = ({
   const [terminatingAll, setTerminatingAll] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [successMsg, setSuccessMsg] = useState<string | null>(null)
+  const [simBindState, setSimBindState] = useState<any>(null)
+  const [simCode, setSimCode] = useState('')
+  const [simHash, setSimHash] = useState('')
 
   const loadSessions = async () => {
     if (!accountId) return
@@ -340,6 +343,69 @@ export const ActiveSessionsModal: React.FC<ActiveSessionsModalProps> = ({
                   </div>
                 )
               )}
+
+              {/* SIM Binding & Hardware Security State */}
+              <div className="mt-4 p-3.5 rounded-2xl bg-white/[0.03] border border-white/10 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-gray-200 flex items-center gap-1.5">
+                    <Smartphone className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>SIM Bind &amp; Diagnostics</span>
+                  </span>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={async () => setSimBindState(await (window as any).guidegram?.accountGetSimBindStateRaw?.(accountId))}
+                      className="px-2.5 py-1 rounded-lg bg-white/10 text-gray-200 cursor-pointer"
+                    >
+                      Check SIM State
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await (window as any).guidegram?.accountRequestSimBindRaw?.(accountId)
+                        if (res?.phoneCodeHash) setSimHash(res.phoneCodeHash)
+                        setSimBindState(res)
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-cyan-500/20 text-cyan-300 cursor-pointer"
+                    >
+                      Request SIM Bind
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => setSimBindState(await (window as any).guidegram?.accountRequestSimBindOutboundRaw?.(accountId))}
+                      className="px-2.5 py-1 rounded-lg bg-white/10 text-gray-200 cursor-pointer"
+                    >
+                      Outbound
+                    </button>
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    value={simCode}
+                    onChange={(e) => setSimCode(e.target.value)}
+                    placeholder="SIM verification code / token"
+                    className="flex-1 px-3 py-1.5 rounded-xl bg-dark-950 border border-white/10 text-white text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (simHash) {
+                        setSimBindState(await (window as any).guidegram?.accountConfirmSimBindRaw?.(accountId, simHash, simCode))
+                      } else {
+                        setSimBindState(await (window as any).guidegram?.accountConfirmSimBindOutboundRaw?.(accountId, simCode))
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-500/20 text-emerald-300 font-medium cursor-pointer"
+                  >
+                    Confirm SIM
+                  </button>
+                </div>
+                {simBindState && (
+                  <pre className="p-2 rounded-xl bg-dark-950 text-[10px] text-cyan-300 overflow-x-auto max-h-24">
+                    {JSON.stringify(simBindState, null, 2)}
+                  </pre>
+                )}
+              </div>
             </>
           )}
         </div>

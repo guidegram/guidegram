@@ -3603,6 +3603,116 @@ const guidegramAPI = {
   walletTonConnectSubmitResponseRaw: (accountId: string, params: any = {}): Promise<any> =>
     ipcRenderer.invoke('telegram:wallet:ton-connect-submit-response-raw', { accountId, ...params }),
 
+  // MTProto Layer 232+ Latest Parity API (54 New RPC Functions)
+  channelsEditChannelNewsRaw: (accountId: string, channelId: string, news: boolean): Promise<any> =>
+    ipcRenderer.invoke('telegram:channels:edit-channel-news-raw', { accountId, channelId, news }),
+  botsEditProfileWidgetChatDataRaw: (accountId: string, params: { userId: string | any; chatData: string }): Promise<boolean> =>
+    ipcRenderer.invoke('telegram:bots:edit-profile-widget-chat-data-raw', { accountId, ...params }),
+  botsEditProfileWidgetDataRaw: (accountId: string, params: { publicData: string; cacheTime?: number }): Promise<boolean> =>
+    ipcRenderer.invoke('telegram:bots:edit-profile-widget-data-raw', { accountId, ...params }),
+  botsGetProfileWidgetPublicDataRaw: (accountId: string, params: { botId: string | any; hash?: bigint | number }): Promise<any> =>
+    ipcRenderer.invoke('telegram:bots:get-profile-widget-public-data-raw', { accountId, ...params }),
+  botsGetProfileWidgetQueryAnswerRaw: (accountId: string, params: { botId: string | any; queryType?: any; data: Uint8Array | string }): Promise<any> =>
+    ipcRenderer.invoke('telegram:bots:get-profile-widget-query-answer-raw', { accountId, ...params }),
+  botsSetBotSettingsRaw: (accountId: string, params: any = {}): Promise<any> =>
+    ipcRenderer.invoke('telegram:bots:set-bot-settings-raw', { accountId, ...params }),
+  accountRequestSimBindRaw: (accountId: string, settings?: any): Promise<any> =>
+    ipcRenderer.invoke('telegram:account:request-sim-bind-raw', { accountId, settings }),
+  accountConfirmSimBindRaw: (accountId: string, phoneCodeHash: string, phoneCode: string, sim?: any): Promise<any> =>
+    ipcRenderer.invoke('telegram:account:confirm-sim-bind-raw', { accountId, phoneCodeHash, phoneCode, sim }),
+  accountRequestSimBindOutboundRaw: (accountId: string): Promise<any> =>
+    ipcRenderer.invoke('telegram:account:request-sim-bind-outbound-raw', { accountId }),
+  accountConfirmSimBindOutboundRaw: (accountId: string, token: string): Promise<any> =>
+    ipcRenderer.invoke('telegram:account:confirm-sim-bind-outbound-raw', { accountId, token }),
+  accountGetSimBindStateRaw: (accountId: string): Promise<any> =>
+    ipcRenderer.invoke('telegram:account:get-sim-bind-state-raw', { accountId }),
+  accountReportSimStateRaw: (accountId: string, params: any = {}): Promise<any> =>
+    ipcRenderer.invoke('telegram:account:report-sim-state-raw', { accountId, ...params }),
+  accountReportSimBindDiagnosticsRaw: (accountId: string, events: any[] = []): Promise<any> =>
+    ipcRenderer.invoke('telegram:account:report-sim-bind-diagnostics-raw', { accountId, events }),
+  paymentsAcceptStarGiftOnchainOfferRaw: (accountId: string, offerMsgId: number): Promise<any> =>
+    ipcRenderer.invoke('telegram:payments:accept-star-gift-onchain-offer-raw', { accountId, offerMsgId }),
+  paymentsBuyStarGiftOnchainRaw: (accountId: string, params: any): Promise<any> =>
+    ipcRenderer.invoke('telegram:payments:buy-star-gift-onchain-raw', { accountId, ...params }),
+  paymentsCancelStarGiftOnchainOfferRaw: (accountId: string, offerMsgId: number): Promise<any> =>
+    ipcRenderer.invoke('telegram:payments:cancel-star-gift-onchain-offer-raw', { accountId, offerMsgId }),
+  paymentsCancelStarGiftOnchainSaleRaw: (accountId: string, slug: string): Promise<any> =>
+    ipcRenderer.invoke('telegram:payments:cancel-star-gift-onchain-sale-raw', { accountId, slug }),
+  paymentsDeclineStarGiftOnchainOfferRaw: (accountId: string, offerMsgId: number): Promise<any> =>
+    ipcRenderer.invoke('telegram:payments:decline-star-gift-onchain-offer-raw', { accountId, offerMsgId }),
+  paymentsGetResaleStarGiftsMergedRaw: (accountId: string, params: any = {}): Promise<any> =>
+    ipcRenderer.invoke('telegram:payments:get-resale-star-gifts-merged-raw', { accountId, ...params }),
+  paymentsSendStarGiftOnchainOfferRaw: (accountId: string, params: any): Promise<any> =>
+    ipcRenderer.invoke('telegram:payments:send-star-gift-onchain-offer-raw', { accountId, ...params }),
+  paymentsUpdateStarGiftOnchainPriceRaw: (accountId: string, slug: string, amount: bigint | number): Promise<any> =>
+    ipcRenderer.invoke('telegram:payments:update-star-gift-onchain-price-raw', { accountId, slug, amount }),
+  paymentsWithdrawStarsRevenueToWalletRaw: (accountId: string, params: any = {}): Promise<boolean> =>
+    ipcRenderer.invoke('telegram:payments:withdraw-stars-revenue-to-wallet-raw', { accountId, ...params }),
+  messagesEditInlineBotMessageWidgetDataRaw: (accountId: string, params: any): Promise<boolean> =>
+    ipcRenderer.invoke('telegram:messages:edit-inline-bot-message-widget-data-raw', { accountId, ...params }),
+  messagesEditMessageWidgetDataRaw: (accountId: string, params: any): Promise<any> =>
+    ipcRenderer.invoke('telegram:messages:edit-message-widget-data-raw', { accountId, ...params }),
+  messagesEditWidgetDataRaw: (accountId: string, params: any): Promise<boolean> =>
+    ipcRenderer.invoke('telegram:messages:edit-widget-data-raw', { accountId, ...params }),
+  messagesGetBotWidgetQueryAnswerRaw: (accountId: string, params: any): Promise<any> =>
+    ipcRenderer.invoke('telegram:messages:get-bot-widget-query-answer-raw', { accountId, ...params }),
+  messagesSetBotWidgetQueryAnswerRaw: (accountId: string, params: any): Promise<boolean> =>
+    ipcRenderer.invoke('telegram:messages:set-bot-widget-query-answer-raw', { accountId, ...params }),
+  messagesGetWidgetPublicDataRaw: (accountId: string, params: any): Promise<any> =>
+    ipcRenderer.invoke('telegram:messages:get-widget-public-data-raw', { accountId, ...params }),
+  messagesInviteUsersToBotRaw: (accountId: string, params: { botId: string; userIds: string[] }): Promise<boolean> =>
+    ipcRenderer.invoke('telegram:messages:invite-users-to-bot-raw', { accountId, ...params }),
+  messagesGetTranscriptionLangsRaw: (accountId: string, peerId?: string): Promise<string[]> =>
+    ipcRenderer.invoke('telegram:messages:get-transcription-langs-raw', { accountId, peerId }),
+  messagesGetTranscriptionModelsRaw: (accountId: string, version = 0): Promise<any[]> =>
+    ipcRenderer.invoke('telegram:messages:get-transcription-models-raw', { accountId, version }),
+  messagesTranscribeAudioFileRaw: (accountId: string, file: any): Promise<any> =>
+    ipcRenderer.invoke('telegram:messages:transcribe-audio-file-raw', { accountId, file }),
+  messagesGetVoipModelsRaw: (accountId: string, version = 0): Promise<any[]> =>
+    ipcRenderer.invoke('telegram:messages:get-voip-models-raw', { accountId, version }),
+  messagesReportFeedEventsRaw: (accountId: string, events: any[] = []): Promise<boolean> =>
+    ipcRenderer.invoke('telegram:messages:report-feed-events-raw', { accountId, events }),
+  messagesReportNotSpamRaw: (accountId: string, peerId: string): Promise<boolean> =>
+    ipcRenderer.invoke('telegram:messages:report-not-spam-raw', { accountId, peerId }),
+  walletGetStakingInfoRaw: (accountId: string): Promise<any> =>
+    ipcRenderer.invoke('telegram:wallet:get-staking-info-raw', { accountId }),
+  walletStakeRaw: (accountId: string, params: any = {}): Promise<any> =>
+    ipcRenderer.invoke('telegram:wallet:stake-raw', { accountId, ...params }),
+  walletUnstakeRaw: (accountId: string, params: any = {}): Promise<any> =>
+    ipcRenderer.invoke('telegram:wallet:unstake-raw', { accountId, ...params }),
+  aicomposeSetChatStyleRaw: (accountId: string, peerId: string, style?: any): Promise<boolean> =>
+    ipcRenderer.invoke('telegram:aicompose:set-chat-style-raw', { accountId, peerId, style }),
+  feedGetFeedRaw: (accountId: string, params: any = {}): Promise<any> =>
+    ipcRenderer.invoke('telegram:feed:get-feed-raw', { accountId, ...params }),
+  feedGetForYouRaw: (accountId: string, params: any = {}): Promise<any> =>
+    ipcRenderer.invoke('telegram:feed:get-for-you-raw', { accountId, ...params }),
+  feedGetHiddenChannelsRaw: (accountId: string, params: any = {}): Promise<any> =>
+    ipcRenderer.invoke('telegram:feed:get-hidden-channels-raw', { accountId, ...params }),
+  feedGetInterestCategoriesRaw: (accountId: string, hash?: bigint | number): Promise<any> =>
+    ipcRenderer.invoke('telegram:feed:get-interest-categories-raw', { accountId, hash }),
+  feedGetSettingsRaw: (accountId: string): Promise<any> =>
+    ipcRenderer.invoke('telegram:feed:get-settings-raw', { accountId }),
+  feedGetSponsoredMessagesRaw: (accountId: string, forYou?: boolean): Promise<any> =>
+    ipcRenderer.invoke('telegram:feed:get-sponsored-messages-raw', { accountId, forYou }),
+  feedLikePostRaw: (accountId: string, peerId: string, msgId: number): Promise<boolean> =>
+    ipcRenderer.invoke('telegram:feed:like-post-raw', { accountId, peerId, msgId }),
+  feedDislikePostRaw: (accountId: string, peerId: string, msgId: number): Promise<boolean> =>
+    ipcRenderer.invoke('telegram:feed:dislike-post-raw', { accountId, peerId, msgId }),
+  feedReadFeedRaw: (accountId: string, filterId: number, maxPosition: any): Promise<any> =>
+    ipcRenderer.invoke('telegram:feed:read-feed-raw', { accountId, filterId, maxPosition }),
+  feedSetChannelHiddenRaw: (accountId: string, channelId: string, hidden: boolean): Promise<boolean> =>
+    ipcRenderer.invoke('telegram:feed:set-channel-hidden-raw', { accountId, channelId, hidden }),
+  feedSetExpandedViewRaw: (accountId: string, expandedView: boolean): Promise<any> =>
+    ipcRenderer.invoke('telegram:feed:set-expanded-view-raw', { accountId, expandedView }),
+  feedSetForYouSettingsRaw: (accountId: string, params: any = {}): Promise<any> =>
+    ipcRenderer.invoke('telegram:feed:set-for-you-settings-raw', { accountId, ...params }),
+  feedSetInterestCategoriesRaw: (accountId: string, categoryIds: number[]): Promise<boolean> =>
+    ipcRenderer.invoke('telegram:feed:set-interest-categories-raw', { accountId, categoryIds }),
+  feedSetSelectedTabRaw: (accountId: string, openAdded: boolean): Promise<any> =>
+    ipcRenderer.invoke('telegram:feed:set-selected-tab-raw', { accountId, openAdded }),
+  feedTranslatePostsRaw: (accountId: string, posts: any[], toLang: string): Promise<any> =>
+    ipcRenderer.invoke('telegram:feed:translate-posts-raw', { accountId, posts, toLang }),
+
   setEmojiStatus: (
     accountId: string,
     options: SetEmojiStatusOptions

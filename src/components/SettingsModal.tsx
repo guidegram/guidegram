@@ -13346,6 +13346,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <span>{aiToneToast}</span>
                     </div>
                   )}
+
+                  <div className="pt-2 border-t border-white/5 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const langs = await (window as any).guidegram?.messagesGetTranscriptionLangsRaw?.(targetAccountId)
+                        setAiToneToast(`Transcription Langs (${Array.isArray(langs) ? langs.length : 0}): ${Array.isArray(langs) ? langs.slice(0, 8).join(', ') : 'none'}`)
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-dark-900 border border-white/10 text-[11px] text-gray-200 hover:text-white cursor-pointer"
+                    >
+                      {isPersian ? 'زبان‌های تبدیل ویس' : 'Transcription Langs'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const models = await (window as any).guidegram?.messagesGetTranscriptionModelsRaw?.(targetAccountId, 0)
+                        setAiToneToast(`Transcription Models: ${Array.isArray(models) ? models.length : 0}`)
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-dark-900 border border-white/10 text-[11px] text-gray-200 hover:text-white cursor-pointer"
+                    >
+                      {isPersian ? 'مدل‌های ترنسکریپشن' : 'Transcription Models'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const voip = await (window as any).guidegram?.messagesGetVoipModelsRaw?.(targetAccountId, 0)
+                        setAiToneToast(`VoIP Models: ${Array.isArray(voip) ? voip.length : 0}`)
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-dark-900 border border-white/10 text-[11px] text-gray-200 hover:text-white cursor-pointer"
+                    >
+                      {isPersian ? 'مدل‌های تماس VoIP' : 'VoIP Models'}
+                    </button>
+                  </div>
                 </div>
 
                 {/* Create New Tone Card */}

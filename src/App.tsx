@@ -123,6 +123,8 @@ export const App: React.FC = () => {
     activeChatIdRef.current = activeChatId
   }, [activeChatId])
   const [activeNotifications, setActiveNotifications] = useState<ActiveNotificationItem[]>([])
+  const readInboxMaxIdRef = useRef<Map<string, number>>(new Map())
+  const pendingNotificationTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
   const [notificationHistory, setNotificationHistory] = useState<NotificationHistoryItem[]>(() => {
     try {
       const stored = localStorage.getItem('guidegram_notif_history')
@@ -613,10 +615,24 @@ export const App: React.FC = () => {
         const isCatchUp = Boolean((payload as any)?.isCatchUp)
         const msgTimestampMs = message?.date ? (message.date < 1e11 ? message.date * 1000 : message.date) : Date.now()
         const isStaleMessage = (Date.now() - msgTimestampMs) > 90_000
+        const getLatestReadMaxId = () => {
+          const dialogMax = targetDialog?.readInboxMaxId || 0
+          const refKey = `${accountId}_${chatId}`
+          let refMax = readInboxMaxIdRef.current.get(refKey) || 0
+          if (!refMax && String(chatId).startsWith('-')) {
+            const bare = String(chatId).replace(/^-100/, '').replace(/^-/, '')
+            refMax = Math.max(
+              readInboxMaxIdRef.current.get(`${accountId}_-100${bare}`) || 0,
+              readInboxMaxIdRef.current.get(`${accountId}_-${bare}`) || 0
+            )
+          }
+          const latestDialog = dialogsByAccountRef.current[accountId]?.find(
+            (d) => d.id === String(chatId) || isPeerMatch(d.id, String(chatId))
+          )
+          return Math.max(dialogMax, refMax, latestDialog?.readInboxMaxId || 0)
+        }
         const isAlreadyRead = Boolean(
-          targetDialog?.readInboxMaxId &&
-          message?.id &&
-          Number(message.id) <= Number(targetDialog.readInboxMaxId)
+          message?.id && Number(message.id) <= getLatestReadMaxId()
         )
 
         let shouldNotify = false
@@ -632,73 +648,25 @@ export const App: React.FC = () => {
         }
 
         if (shouldNotify) {
-          if (currentCfg?.soundEnabled !== false) {
-            playNotificationSound(currentCfg?.notificationTone || 'classic') // playNotificationSound()
-          }
-          if (currentCfg?.notificationFlashTaskbar !== false && !document.hasFocus()) {
-            window.guidegram?.flashWindow?.(true)
-          }
+          const dispatchNotification = () => {
+            if (message?.id && Number(message.id) <= getLatestReadMaxId()) return
+            const nowLookingAtChat = (chatId === activeChatIdRef.current || isPeerMatch(String(chatId), String(activeChatIdRef.current || ''))) && document.hasFocus()
+            if (nowLookingAtChat) return
 
-          const sender = message?.senderName || targetDialog?.title || 'Someone'
-          const summaryText = message?.text || (message?.mediaType ? `[${message.mediaType}]` : '')
-
-          // Record in Notification History
-          setNotificationHistory((prev) => {
-            const histItem: NotificationHistoryItem = {
-              id: `hist_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-              accountId,
-              chatId,
-              messageId: message?.id,
-              senderName: sender,
-              chatTitle: targetDialog?.title,
-              avatarUrl: targetDialog?.avatarUrl,
-              text: summaryText,
-              mediaType: message?.mediaType,
-              date: msgTimestampMs,
-              isRead: false,
-              isGroup,
-              isChannel,
-              thumbUrl: message?.strippedThumb || message?.mediaThumbnailUrl,
-              photoUrl: message?.mediaUrl,
+            if (currentCfg?.soundEnabled !== false) {
+              playNotificationSound(currentCfg?.notificationTone || 'classic') // playNotificationSound()
             }
-            return [histItem, ...prev].slice(0, 150)
-          })
+            if (currentCfg?.notificationFlashTaskbar !== false && !document.hasFocus()) {
+              window.guidegram?.flashWindow?.(true)
+            }
 
-          // Ultra-fast auto-download for incoming photos in private chats so they are cached locally immediately
-          if (message?.mediaType === 'photo' && !isGroup && !isChannel && message?.id && !isOutgoing) {
-            window.guidegram?.downloadMedia?.(accountId, chatId, message.id, false)
-              .then((dlUrl) => {
-                if (dlUrl) {
-                  setNotificationHistory((prev) =>
-                    prev.map((h) =>
-                      h.accountId === accountId && h.chatId === chatId && h.messageId === message.id
-                        ? { ...h, photoUrl: dlUrl }
-                        : h
-                    )
-                  )
-                }
-              })
-              .catch(() => {})
-          }
+            const sender = message?.senderName || targetDialog?.title || 'Someone'
+            const summaryText = message?.text || (message?.mediaType ? `[${message.mediaType}]` : '')
 
-          setActiveNotifications((prev) => {
-            const maxStack = currentCfg?.notificationMaxStack || 3
-            const existingIdx = prev.findIndex((n) => n.chatId === chatId && n.accountId === accountId)
-
-            if (existingIdx !== -1 && currentCfg?.notificationBatching !== false) {
-              const updated = [...prev]
-              const old = updated[existingIdx]
-              updated[existingIdx] = {
-                ...old,
-                text: summaryText,
-                messageId: message?.id,
-                date: msgTimestampMs,
-                batchCount: (old.batchCount || 1) + 1,
-              }
-              return updated
-            } else {
-              const newItem: ActiveNotificationItem = {
-                id: `notif_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+            // Record in Notification History
+            setNotificationHistory((prev) => {
+              const histItem: NotificationHistoryItem = {
+                id: `hist_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
                 accountId,
                 chatId,
                 messageId: message?.id,
@@ -708,14 +676,83 @@ export const App: React.FC = () => {
                 text: summaryText,
                 mediaType: message?.mediaType,
                 date: msgTimestampMs,
+                isRead: false,
                 isGroup,
                 isChannel,
-                batchCount: 1,
+                thumbUrl: message?.strippedThumb || message?.mediaThumbnailUrl,
+                photoUrl: message?.mediaUrl,
               }
-              const next = [newItem, ...prev.filter((n) => n.chatId !== chatId)]
-              return next.slice(0, maxStack)
+              return [histItem, ...prev].slice(0, 150)
+            })
+
+            // Ultra-fast auto-download for incoming photos in private chats so they are cached locally immediately
+            if (message?.mediaType === 'photo' && !isGroup && !isChannel && message?.id && !isOutgoing) {
+              window.guidegram?.downloadMedia?.(accountId, chatId, message.id, false)
+                .then((dlUrl) => {
+                  if (dlUrl) {
+                    setNotificationHistory((prev) =>
+                      prev.map((h) =>
+                        h.accountId === accountId && h.chatId === chatId && h.messageId === message.id
+                          ? { ...h, photoUrl: dlUrl }
+                          : h
+                      )
+                    )
+                  }
+                })
+                .catch(() => {})
             }
-          })
+
+            setActiveNotifications((prev) => {
+              const maxStack = currentCfg?.notificationMaxStack || 3
+              const existingIdx = prev.findIndex((n) => n.chatId === chatId && n.accountId === accountId)
+
+              if (existingIdx !== -1 && currentCfg?.notificationBatching !== false) {
+                const updated = [...prev]
+                const old = updated[existingIdx]
+                updated[existingIdx] = {
+                  ...old,
+                  text: summaryText,
+                  messageId: message?.id,
+                  date: msgTimestampMs,
+                  batchCount: (old.batchCount || 1) + 1,
+                }
+                return updated
+              } else {
+                const newItem: ActiveNotificationItem = {
+                  id: `notif_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+                  accountId,
+                  chatId,
+                  messageId: message?.id,
+                  senderName: sender,
+                  chatTitle: targetDialog?.title,
+                  avatarUrl: targetDialog?.avatarUrl,
+                  text: summaryText,
+                  mediaType: message?.mediaType,
+                  date: msgTimestampMs,
+                  isGroup,
+                  isChannel,
+                  batchCount: 1,
+                }
+                const next = [newItem, ...prev.filter((n) => n.chatId !== chatId)]
+                return next.slice(0, maxStack)
+              }
+            })
+          }
+
+          // When Guidegram is in background, wait 1200ms so if the user already has this chat open & focused
+          // in official Telegram (which sends readHistory within ~200-800ms), we suppress the duplicate popup & sound.
+          if (!document.hasFocus() && message?.id) {
+            const timerKey = `${accountId}_${chatId}_${message.id}`
+            const existingTimer = pendingNotificationTimersRef.current.get(timerKey)
+            if (existingTimer) clearTimeout(existingTimer)
+            const timer = setTimeout(() => {
+              pendingNotificationTimersRef.current.delete(timerKey)
+              dispatchNotification()
+            }, 1200)
+            pendingNotificationTimersRef.current.set(timerKey, timer)
+          } else {
+            dispatchNotification()
+          }
         }
         if (!message?.isOutgoing) {
           const sender = message?.senderName || 'Someone'
@@ -1072,6 +1109,50 @@ export const App: React.FC = () => {
         'telegram:read-history',
         (payload: { accountId: string; chatId: string; maxId?: number; stillUnreadCount?: number }) => {
           const { accountId, chatId, maxId, stillUnreadCount } = payload
+          if (maxId && maxId > 0) {
+            const prevMax = readInboxMaxIdRef.current.get(`${accountId}_${chatId}`) || 0
+            const nextMax = Math.max(prevMax, maxId)
+            readInboxMaxIdRef.current.set(`${accountId}_${chatId}`, nextMax)
+            if (String(chatId).startsWith('-')) {
+              const bare = String(chatId).replace(/^-100/, '').replace(/^-/, '')
+              readInboxMaxIdRef.current.set(`${accountId}_-100${bare}`, nextMax)
+              readInboxMaxIdRef.current.set(`${accountId}_-${bare}`, nextMax)
+            }
+          }
+
+          // Cancel any pending background notifications for messages already read on another Telegram client
+          for (const [timerKey, timer] of pendingNotificationTimersRef.current.entries()) {
+            const parts = timerKey.split('_')
+            if (parts.length >= 3 && parts[0] === accountId) {
+              const msgIdNum = Number(parts[parts.length - 1])
+              const timerChatId = parts.slice(1, -1).join('_')
+              if (timerChatId === chatId || isPeerMatch(timerChatId, chatId)) {
+                if ((maxId && msgIdNum <= maxId) || (!maxId && stillUnreadCount === 0)) {
+                  clearTimeout(timer)
+                  pendingNotificationTimersRef.current.delete(timerKey)
+                }
+              }
+            }
+          }
+
+          // Dismiss any already-shown active notifications for messages read on another client
+          setActiveNotifications((prev) =>
+            prev.filter((n) => {
+              if (n.accountId !== accountId || (n.chatId !== chatId && !isPeerMatch(n.chatId, chatId))) return true
+              if (maxId && n.messageId) return Number(n.messageId) > Number(maxId)
+              return typeof stillUnreadCount === 'number' && stillUnreadCount > 0
+            })
+          )
+          setNotificationHistory((prev) =>
+            prev.map((h) => {
+              if (h.accountId !== accountId || (h.chatId !== chatId && !isPeerMatch(h.chatId, chatId)) || h.isRead) return h
+              if ((maxId && h.messageId && Number(h.messageId) <= Number(maxId)) || (!maxId && stillUnreadCount === 0)) {
+                return { ...h, isRead: true }
+              }
+              return h
+            })
+          )
+
           setDialogsByAccount((prev) => {
             const list = prev[accountId] || []
             const nextCount = typeof stillUnreadCount === 'number' ? stillUnreadCount : 0
