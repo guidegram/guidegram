@@ -399,19 +399,22 @@ export interface ReplyInfo {
 }
 
 export interface MessageEntityItem {
-  type: string // 'bold' | 'italic' | 'code' | 'pre' | 'text_url' | 'url' | 'mention' | 'strike' | 'spoiler' | 'underline' | 'custom_emoji' | 'blockquote'
+  type: string // 'bold' | 'italic' | 'code' | 'pre' | 'text_url' | 'url' | 'mention' | 'strike' | 'spoiler' | 'underline' | 'custom_emoji' | 'blockquote' | 'expandable_blockquote' | 'botcommand' | 'formatteddate'
   offset: number
   length: number
   url?: string
   language?: string
   documentId?: string // for custom emoji
+  userId?: string // for mention_name
+  unixTime?: number // for formatted_date
 }
 
 export interface MessageEditRevision {
   text: string
   date: number
   entities?: MessageEntityItem[]
-  mediaType?: 'photo' | 'video' | 'document' | 'voice' | 'sticker' | 'webpage' | 'poll' | 'paid_media' | 'audio'
+  mediaType?: 'photo' | 'video' | 'document' | 'voice' | 'sticker' | 'webpage' | 'poll' | 'paid_media' | 'audio' | 'dice' | 'geo' | 'venue' | 'contact' | 'invoice' | 'game' | 'giveaway' | 'story'
+  mediaMeta?: Record<string, any>
   mediaThumbnailUrl?: string
   strippedThumb?: string
 }
@@ -465,7 +468,8 @@ export interface MessageItem {
   voiceWaveform?: number[]
   reactions?: MessageReactionItem[]
   groupedId?: string
-  mediaType?: 'photo' | 'video' | 'document' | 'voice' | 'sticker' | 'webpage' | 'poll' | 'paid_media' | 'audio'
+  mediaType?: 'photo' | 'video' | 'document' | 'voice' | 'sticker' | 'webpage' | 'poll' | 'paid_media' | 'audio' | 'dice' | 'geo' | 'venue' | 'contact' | 'invoice' | 'game' | 'giveaway' | 'story'
+  mediaMeta?: Record<string, any>
   mediaTitle?: string
   mediaPerformer?: string
   paidMediaStars?: number

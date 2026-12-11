@@ -5016,6 +5016,66 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                   {node}
                 </button>
               )
+            } else if (ent.type === 'botcommand') {
+              node = (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onSendMessage(subText)
+                  }}
+                  className="text-accent-cyan font-medium hover:underline inline cursor-pointer"
+                  title={`Run ${subText}`}
+                >
+                  {node}
+                </button>
+              )
+            } else if (ent.type === 'email') {
+              node = (
+                <a
+                  key={key}
+                  href={`mailto:${subText}`}
+                  onClick={(e) => e.stopPropagation()}
+                  className="text-accent-cyan underline hover:text-cyan-300 cursor-pointer"
+                >
+                  {node}
+                </a>
+              )
+            } else if (ent.type === 'phone') {
+              node = (
+                <a
+                  key={key}
+                  href={`tel:${subText}`}
+                  onClick={(e) => e.stopPropagation()}
+                  className="text-accent-cyan underline hover:text-cyan-300 cursor-pointer"
+                >
+                  {node}
+                </a>
+              )
+            } else if (ent.type === 'bank_card' || ent.type === 'bankcard') {
+              node = (
+                <span
+                  key={key}
+                  className="font-mono text-amber-300 bg-amber-500/10 px-1 rounded"
+                  dir="ltr"
+                >
+                  {node}
+                </span>
+              )
+            } else if (ent.type === 'formatteddate') {
+              const titleDate = ent.unixTime
+                ? new Date(ent.unixTime * 1000).toLocaleString()
+                : undefined
+              node = (
+                <span
+                  key={key}
+                  title={titleDate}
+                  className="underline decoration-dotted decoration-accent-cyan/70 underline-offset-2"
+                >
+                  {node}
+                </span>
+              )
             }
           }
         }
@@ -5572,6 +5632,126 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
     }
 
     // 2.5 Paid Media Card (Telegram Stars)
+    if (msg.mediaType === 'dice') {
+      const emoticon = msg.mediaMeta?.emoticon || '🎲'
+      const val = msg.mediaMeta?.value
+      return (
+        <div className="my-1.5 inline-flex items-center gap-3 px-3.5 py-2.5 rounded-2xl bg-black/25 border border-white/10 select-none">
+          <span className="text-4xl leading-none">{emoticon}</span>
+          {val != null && (
+            <div className="flex flex-col">
+              <span className="text-[10px] uppercase tracking-wider text-gray-400 font-semibold">Result</span>
+              <span className="text-base font-bold text-white font-mono">#{val}</span>
+            </div>
+          )}
+        </div>
+      )
+    }
+
+    if (msg.mediaType === 'geo' || msg.mediaType === 'venue') {
+      const lat = msg.mediaMeta?.lat
+      const lng = msg.mediaMeta?.lng
+      const title = msg.mediaMeta?.title || 'Shared Location'
+      const address = msg.mediaMeta?.address
+      const mapsUrl = lat != null && lng != null ? `https://maps.google.com/?q=${lat},${lng}` : undefined
+      return (
+        <div
+          onClick={() => mapsUrl && handleSafeOpenUrl(mapsUrl)}
+          className={`my-1.5 p-3 rounded-2xl bg-black/25 border border-white/10 max-w-xs flex items-start gap-2.5 ${mapsUrl ? 'cursor-pointer hover:bg-black/35 transition-colors' : ''}`}
+        >
+          <div className="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
+            <MapPin className="w-4 h-4" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-semibold text-white truncate">{title}</div>
+            {address && <div className="text-[11px] text-gray-300 line-clamp-2 mt-0.5">{address}</div>}
+            {lat != null && lng != null && (
+              <div className="text-[10px] text-gray-400 font-mono mt-1">
+                {Number(lat).toFixed(5)}, {Number(lng).toFixed(5)}
+              </div>
+            )}
+          </div>
+        </div>
+      )
+    }
+
+    if (msg.mediaType === 'contact') {
+      const fullName = `${msg.mediaMeta?.firstName || ''} ${msg.mediaMeta?.lastName || ''}`.trim() || 'Contact'
+      const phone = msg.mediaMeta?.phoneNumber || ''
+      return (
+        <div className="my-1.5 p-3 rounded-2xl bg-black/25 border border-white/10 max-w-xs flex items-center gap-3">
+          <div className="w-9 h-9 rounded-full bg-primary-500/20 text-primary-300 flex items-center justify-center shrink-0">
+            <User className="w-4 h-4" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-semibold text-white truncate">{fullName}</div>
+            {phone && <div className="text-[11px] text-accent-cyan font-mono mt-0.5" dir="ltr">{phone}</div>}
+          </div>
+        </div>
+      )
+    }
+
+    if (msg.mediaType === 'invoice') {
+      const title = msg.mediaMeta?.title || 'Invoice'
+      const desc = msg.mediaMeta?.description
+      const amount = msg.mediaMeta?.totalAmount
+      const currency = msg.mediaMeta?.currency || ''
+      return (
+        <div className="my-1.5 p-3.5 rounded-2xl bg-gradient-to-br from-emerald-500/10 to-primary-500/10 border border-emerald-400/25 max-w-sm">
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <span className="text-xs font-bold text-white">{title}</span>
+            {amount != null && (
+              <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">
+                {amount} {currency}
+              </span>
+            )}
+          </div>
+          {desc && <p className="text-[11px] text-gray-300 leading-relaxed">{desc}</p>}
+        </div>
+      )
+    }
+
+    if (msg.mediaType === 'game') {
+      return (
+        <div className="my-1.5 p-3.5 rounded-2xl bg-gradient-to-br from-purple-500/15 to-primary-500/10 border border-purple-400/25 max-w-sm">
+          <div className="text-xs font-bold text-white flex items-center gap-1.5">
+            <span>🎮</span>
+            <span>{msg.mediaMeta?.title || 'Game'}</span>
+          </div>
+          {msg.mediaMeta?.description && (
+            <p className="text-[11px] text-gray-300 mt-1 leading-relaxed">{msg.mediaMeta.description}</p>
+          )}
+        </div>
+      )
+    }
+
+    if (msg.mediaType === 'giveaway') {
+      return (
+        <div className="my-1.5 p-3.5 rounded-2xl bg-gradient-to-br from-amber-500/15 to-rose-500/10 border border-amber-400/30 max-w-sm">
+          <div className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
+            <span>🎁</span>
+            <span>
+              Giveaway{msg.mediaMeta?.quantity ? ` • ${msg.mediaMeta.quantity}x` : ''}
+              {msg.mediaMeta?.months ? ` (${msg.mediaMeta.months}m)` : ''}
+              {msg.mediaMeta?.stars ? ` (${msg.mediaMeta.stars} ⭐️)` : ''}
+            </span>
+          </div>
+          {msg.mediaMeta?.prizeDescription && (
+            <p className="text-[11px] text-gray-200 mt-1">{msg.mediaMeta.prizeDescription}</p>
+          )}
+        </div>
+      )
+    }
+
+    if (msg.mediaType === 'story') {
+      return (
+        <div className="my-1.5 px-3 py-2 rounded-xl bg-black/25 border border-white/10 text-xs text-gray-200 inline-flex items-center gap-2">
+          <span>📖</span>
+          <span>Story #{msg.mediaMeta?.id || ''}</span>
+        </div>
+      )
+    }
+
     if (msg.mediaType === 'paid_media') {
       const stars = msg.paidMediaStars || 1
       const count = msg.paidMediaCount || 1

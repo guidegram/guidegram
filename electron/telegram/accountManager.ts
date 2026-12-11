@@ -569,7 +569,8 @@ export function parseMtprotoEntities(rawEntities?: any[]): MessageEntityItem[] |
     else if (ent._ === 'messageEntityStrike') type = 'strike'
     else if (ent._ === 'messageEntitySpoiler') type = 'spoiler'
     else if (ent._ === 'messageEntityUnderline') type = 'underline'
-    else if (ent._ === 'messageEntityBlockquote') type = 'blockquote'
+    else if (ent._ === 'messageEntityBlockquote') type = ent.collapsed ? 'expandable_blockquote' : 'blockquote'
+    else if (ent._ === 'messageEntityFormattedDate') type = 'formatteddate'
     else type = typeStr || 'unknown'
 
     result.push({
@@ -579,6 +580,8 @@ export function parseMtprotoEntities(rawEntities?: any[]): MessageEntityItem[] |
       url: ent.url,
       language: ent.language,
       documentId: (ent.documentId ?? (ent as any).document_id)?.toString(),
+      userId: (ent.userId ?? (ent as any).user_id)?.toString(),
+      unixTime: typeof ent.date === 'number' ? ent.date : undefined,
     })
   }
   return result.length > 0 ? result : undefined
@@ -637,6 +640,14 @@ export function parseMtprotoReplyMarkup(
   if (!rawMarkup) return undefined
   if (rawMarkup._ === 'replyKeyboardHide') {
     return { rows: [], _: 'replyKeyboardHide' }
+  }
+  if (rawMarkup._ === 'replyKeyboardForceReply') {
+    return {
+      rows: [],
+      _: 'replyKeyboardForceReply',
+      selective: Boolean(rawMarkup.selective),
+      placeholder: rawMarkup.placeholder,
+    }
   }
   if ((rawMarkup._ === 'replyInlineMarkup' || rawMarkup._ === 'replyKeyboardMarkup') && Array.isArray(rawMarkup.rows)) {
     const rows: InlineButton[][] = []
@@ -758,6 +769,96 @@ export function parseMtprotoReplyMarkup(
     }
   }
   return undefined
+}
+
+export function extractExtraMediaInfo(rawMedia: any): {
+  mediaType?: MessageItem['mediaType']
+  mediaMeta?: Record<string, any>
+} {
+  if (!rawMedia) return {}
+  switch (rawMedia._) {
+    case 'messageMediaDice':
+      return {
+        mediaType: 'dice',
+        mediaMeta: { emoticon: rawMedia.emoticon || '🎲', value: rawMedia.value },
+      }
+    case 'messageMediaGeo':
+    case 'messageMediaGeoLive': {
+      const geo = rawMedia.geo
+      if (geo && geo._ === 'geoPoint') {
+        return {
+          mediaType: 'geo',
+          mediaMeta: { lat: geo.lat, lng: geo.long, period: rawMedia.period },
+        }
+      }
+      return { mediaType: 'geo', mediaMeta: {} }
+    }
+    case 'messageMediaVenue': {
+      const geo = rawMedia.geo
+      return {
+        mediaType: 'venue',
+        mediaMeta: {
+          lat: geo?.lat,
+          lng: geo?.long,
+          title: rawMedia.title || 'Location',
+          address: rawMedia.address || '',
+          provider: rawMedia.provider || '',
+        },
+      }
+    }
+    case 'messageMediaContact':
+      return {
+        mediaType: 'contact',
+        mediaMeta: {
+          firstName: rawMedia.firstName || '',
+          lastName: rawMedia.lastName || '',
+          phoneNumber: rawMedia.phoneNumber || '',
+          userId: rawMedia.userId ? String(rawMedia.userId) : undefined,
+        },
+      }
+    case 'messageMediaInvoice':
+      return {
+        mediaType: 'invoice',
+        mediaMeta: {
+          title: rawMedia.title || 'Invoice',
+          description: rawMedia.description || '',
+          currency: rawMedia.currency || 'XTR',
+          totalAmount: rawMedia.totalAmount != null ? Number(rawMedia.totalAmount) : 0,
+          test: Boolean(rawMedia.test),
+        },
+      }
+    case 'messageMediaGame':
+      return {
+        mediaType: 'game',
+        mediaMeta: {
+          title: rawMedia.game?.title || 'Game',
+          description: rawMedia.game?.description || '',
+          shortName: rawMedia.game?.shortName || '',
+        },
+      }
+    case 'messageMediaGiveaway':
+    case 'messageMediaGiveawayResults':
+      return {
+        mediaType: 'giveaway',
+        mediaMeta: {
+          quantity: rawMedia.quantity,
+          months: rawMedia.months,
+          stars: rawMedia.stars != null ? Number(rawMedia.stars) : undefined,
+          prizeDescription: rawMedia.prizeDescription || '',
+          winnersCount: rawMedia.winnersCount,
+        },
+      }
+    case 'messageMediaStory':
+      return {
+        mediaType: 'story',
+        mediaMeta: {
+          id: rawMedia.id,
+          viaMention: Boolean(rawMedia.viaMention),
+        },
+      }
+    default:
+      return {}
+  }
 }
 
 export function parsePollFromMedia(media: any, messageId: number): PollItem | undefined {
@@ -4272,6 +4373,7 @@ export class AccountManager {
         let poll: PollItem | undefined = undefined
         let paidMediaStars: number | undefined = undefined
         let paidMediaCount: number | undefined = undefined
+        let mediaMeta: Record<string, any> | undefined = undefined
 
         if (m.media) {
           if (m.media._ === 'messageMediaPhoto') {
@@ -4335,6 +4437,12 @@ export class AccountManager {
             mediaType = 'paid_media'
             paidMediaStars = m.media.starsAmount ? Number(m.media.starsAmount) : 0
             paidMediaCount = Array.isArray(m.media.extendedMedia) ? m.media.extendedMedia.length : 1
+          } else {
+            const extra = extractExtraMediaInfo(m.media)
+            if (extra.mediaType) {
+              mediaType = extra.mediaType
+              mediaMeta = extra.mediaMeta
+            }
           }
         }
 
@@ -4512,6 +4620,7 @@ export class AccountManager {
           views: typeof (m as any).views === 'number' ? (m as any).views : undefined,
           forwards: typeof (m as any).forwards === 'number' ? (m as any).forwards : undefined,
           mediaType,
+          mediaMeta,
           mediaFileName,
           mediaFileSize,
           mediaDuration,
@@ -6910,6 +7019,7 @@ export class AccountManager {
         let poll: PollItem | undefined = undefined
         let paidMediaStars: number | undefined = undefined
         let paidMediaCount: number | undefined = undefined
+        let mediaMeta: Record<string, any> | undefined = undefined
 
         if (m.media) {
           if (m.media._ === 'messageMediaPhoto') {
@@ -6955,6 +7065,12 @@ export class AccountManager {
             mediaType = 'paid_media'
             paidMediaStars = m.media.starsAmount ? Number(m.media.starsAmount) : 0
             paidMediaCount = Array.isArray(m.media.extendedMedia) ? m.media.extendedMedia.length : 1
+          } else {
+            const extra = extractExtraMediaInfo(m.media)
+            if (extra.mediaType) {
+              mediaType = extra.mediaType
+              mediaMeta = extra.mediaMeta
+            }
           }
         }
 
@@ -6974,6 +7090,7 @@ export class AccountManager {
           views: typeof (m as any).views === 'number' ? (m as any).views : undefined,
           forwards: typeof (m as any).forwards === 'number' ? (m as any).forwards : undefined,
           mediaType,
+          mediaMeta,
           mediaFileName,
           mediaFileSize,
           mediaDuration,
@@ -18040,6 +18157,7 @@ export class AccountManager {
         let isRoundVideo = false
         let isSticker = false
         let voiceWaveform: number[] | undefined = undefined
+        let mediaMeta: Record<string, any> | undefined = undefined
 
         if (msg.raw?.media) {
           const rawM = msg.raw.media
@@ -18086,6 +18204,12 @@ export class AccountManager {
                   }
                 }
               }
+            }
+          } else {
+            const extra = extractExtraMediaInfo(rawM)
+            if (extra.mediaType) {
+              mediaType = extra.mediaType
+              mediaMeta = extra.mediaMeta
             }
           }
         }
@@ -18208,6 +18332,7 @@ export class AccountManager {
           senderAvatarUrl,
           groupedId: msg.raw?.groupedId ? String(msg.raw.groupedId) : undefined,
           mediaType,
+          mediaMeta,
           mediaFileName,
           mediaFileSize,
           mediaDuration,
@@ -18391,6 +18516,7 @@ export class AccountManager {
           senderName
         )
 
+        const extraMedia = extractExtraMediaInfo(msg.raw?.media)
         const item: MessageItem = {
           ...(updated || {}),
           id: msg.id,
@@ -18406,6 +18532,7 @@ export class AccountManager {
           entities,
           replyMarkup,
           richMessage,
+          ...(extraMedia.mediaType ? { mediaType: extraMedia.mediaType, mediaMeta: extraMedia.mediaMeta } : {}),
         }
 
         const isBotAccount = Boolean(this.clients.get(accountId)?.info?.isBot)
