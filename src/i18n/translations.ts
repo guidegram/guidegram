@@ -1,10 +1,10 @@
-export type Language = 'en' | 'fa'
+export type Language = string
 
 export interface TranslationDictionary {
   [key: string]: string
 }
 
-export const translations: Record<Language, TranslationDictionary> = {
+export const translations: Record<'en' | 'fa', TranslationDictionary> = {
   en: {
     // App & Nav
     'app.title': 'Guidegram',

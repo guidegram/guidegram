@@ -232,7 +232,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onOpenContactChanges,
   onOpenProxy,
 }) => {
-  const { t, language, setLanguage } = useI18n()
+  const { t, language, setLanguage, cloudLanguages, isLoadingLanguages, loadTelegramLanguages, selectTelegramLanguage } = useI18n()
   const isPersian = language === 'fa'
   const isMobile = useIsMobile(768)
 
@@ -13968,6 +13968,43 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     >
                       <span>🇮🇷 {t('settings.lang_fa')}</span>
                     </button>
+                  </div>
+
+                  {/* Telegram Cloud LangPack Live Languages */}
+                  <div className="pt-3 border-t border-white/5 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-gray-300">
+                        {isPersian ? 'زبان‌های ابری رسمی تلگرام (LangPack)' : 'Telegram Cloud Languages (LangPack)'}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isLoadingLanguages}
+                        onClick={() => void loadTelegramLanguages(targetAccountId)}
+                        className="px-2.5 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 text-[11px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${isLoadingLanguages ? 'animate-spin' : ''}`} />
+                        <span>{isPersian ? 'دریافت از تلگرام' : 'Sync from Telegram'}</span>
+                      </button>
+                    </div>
+                    {cloudLanguages.length > 0 && (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-44 overflow-y-auto pr-1">
+                        {cloudLanguages.map((lang) => (
+                          <button
+                            key={lang.langCode}
+                            type="button"
+                            onClick={() => void selectTelegramLanguage(targetAccountId, lang.langCode)}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] border text-left truncate transition cursor-pointer ${
+                              language === lang.langCode
+                                ? 'bg-sky-500/25 border-sky-400 text-white font-semibold'
+                                : 'bg-dark-900 border-white/5 text-gray-300 hover:text-white'
+                            }`}
+                            title={`${lang.name} (${lang.langCode})`}
+                          >
+                            {lang.nativeName} <span className="opacity-60">({lang.langCode})</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
 
