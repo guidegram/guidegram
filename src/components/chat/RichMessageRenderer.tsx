@@ -1248,7 +1248,98 @@ export const PageBlockRenderer: React.FC<{
 }
 
 // ============================================================================
-// 4. Main RichMessageRenderer Component
+// 4. Sandboxed HTML Widget Renderer (Bot API 10.4 / MTProto Widget Parity)
+// ============================================================================
+
+export const HtmlWidgetRenderer: React.FC<{
+  accountId: string
+  peerId?: string
+  msgId?: number
+  widgetId?: string | number
+  html: string
+  publicData?: string
+  height?: number
+}> = ({ accountId, peerId, msgId, widgetId, html, publicData, height = 220 }) => {
+  const [liveData, setLiveData] = useState<string>(publicData || '')
+  const [queryResult, setQueryResult] = useState<string | null>(null)
+  const iframeRef = useRef<HTMLIFrameElement | null>(null)
+
+  const srcDoc = useMemo(() => {
+    const safeInitialData = JSON.stringify(liveData || '')
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{margin:0;padding:8px;font-family:system-ui,sans-serif;background:transparent;color:#e5e7eb;}</style><script>
+      window.Telegram = {
+        WebApp: {
+          initData: ${safeInitialData},
+          sendData: function(data) {
+            window.parent.postMessage({ type: 'guidegram_widget_query', data: String(data) }, '*');
+          }
+        }
+      };
+    </script></head><body>${html}</body></html>`
+  }, [html, liveData])
+
+  useEffect(() => {
+    const onMsg = async (ev: MessageEvent) => {
+      if (ev.source !== iframeRef.current?.contentWindow) return
+      if (ev.data?.type === 'guidegram_widget_query' && peerId && msgId) {
+        try {
+          const res = await (window as any).guidegram?.messagesGetBotWidgetQueryAnswerRaw?.(accountId, {
+            peerId,
+            msgId,
+            data: String(ev.data.data || ''),
+          })
+          setQueryResult(typeof res === 'string' ? res : JSON.stringify(res))
+        } catch (err: any) {
+          setQueryResult(err?.message || 'Widget query error')
+        }
+      }
+    }
+    window.addEventListener('message', onMsg)
+    return () => window.removeEventListener('message', onMsg)
+  }, [accountId, peerId, msgId])
+
+  const handleRefreshPublicData = async () => {
+    if (!peerId || !msgId) return
+    try {
+      const res = await (window as any).guidegram?.messagesGetWidgetPublicDataRaw?.(accountId, { peerId, msgId })
+      if (res?.data) setLiveData(String(res.data))
+    } catch {
+      // ignore
+    }
+  }
+
+  return (
+    <div className="my-2 rounded-xl border border-white/10 bg-black/25 overflow-hidden">
+      <div className="flex items-center justify-between px-3 py-1.5 bg-white/5 text-[10px] text-gray-400">
+        <span>HTML Widget {widgetId ? `#${widgetId}` : ''}</span>
+        {peerId && msgId && (
+          <button
+            type="button"
+            onClick={() => void handleRefreshPublicData()}
+            className="text-cyan-400 hover:text-cyan-300 cursor-pointer"
+          >
+            Sync Data
+          </button>
+        )}
+      </div>
+      <iframe
+        ref={iframeRef}
+        title={`telegram-widget-${msgId || 'inline'}`}
+        sandbox="allow-scripts"
+        srcDoc={srcDoc}
+        style={{ width: '100%', height: `${Math.min(600, Math.max(80, height))}px`, border: 'none' }}
+      />
+      {queryResult && (
+        <div className="px-3 py-1.5 text-[10px] text-cyan-300 bg-cyan-950/30 border-t border-white/5 font-mono truncate">
+          {queryResult}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ============================================================================
+// 5. Main RichMessageRenderer Component
 // ============================================================================
 
 export interface RichMessageRendererProps {
@@ -1281,15 +1372,18 @@ export const RichMessageRenderer: React.FC<RichMessageRendererProps> = ({
   const effectiveAccountId = accountId || message?.accountId || ''
   const effectiveEntities = entities || message?.entities
   const effectiveText = text ?? message?.text ?? ''
+  const [translatedRich, setTranslatedRich] = useState<RichMessagePayload | ParsedRichMessage | null>(null)
+  const [translatingRich, setTranslatingRich] = useState(false)
 
   // Parse rich message payload
   const parsedRich = useMemo(() => {
-    const targetRich = rich || message?.richMessage
+    const targetRich = translatedRich || rich || message?.richMessage
     if (!targetRich) return null
     return parseRichMessage(targetRich)
-  }, [rich, message?.richMessage])
+  }, [translatedRich, rich, message?.richMessage])
 
   const globalRtl = isRtl ?? parsedRich?.rtl ?? (effectiveText ? isRTL(effectiveText) : false)
+  const rawWidget = (message as any)?.widget || (message as any)?.media?.widget
 
   // 1. If rich message with blocks is present, render blocks container
   if (parsedRich && parsedRich.blocks && parsedRich.blocks.length > 0) {
@@ -1305,7 +1399,54 @@ export const RichMessageRenderer: React.FC<RichMessageRendererProps> = ({
             onButtonClick={onButtonClick}
           />
         ))}
+        {rawWidget?.html && (
+          <HtmlWidgetRenderer
+            accountId={effectiveAccountId}
+            peerId={String((message as any)?.chatId || '')}
+            msgId={Number((message as any)?.id || 0)}
+            widgetId={rawWidget.id}
+            html={rawWidget.html}
+            publicData={rawWidget.publicData}
+            height={rawWidget.height}
+          />
+        )}
+        {(window as any).guidegram?.translateRichMessageRaw && (
+          <button
+            type="button"
+            disabled={translatingRich}
+            onClick={async () => {
+              setTranslatingRich(true)
+              try {
+                const res = await (window as any).guidegram.translateRichMessageRaw(
+                  effectiveAccountId,
+                  rich || message?.richMessage,
+                  globalRtl ? 'en' : 'fa'
+                )
+                if (res) setTranslatedRich(res)
+              } finally {
+                setTranslatingRich(false)
+              }
+            }}
+            className="text-[10px] text-cyan-400/80 hover:text-cyan-300 cursor-pointer"
+          >
+            {translatingRich ? 'Translating...' : 'Translate Rich Message'}
+          </button>
+        )}
       </div>
+    )
+  }
+
+  if (rawWidget?.html) {
+    return (
+      <HtmlWidgetRenderer
+        accountId={effectiveAccountId}
+        peerId={String((message as any)?.chatId || '')}
+        msgId={Number((message as any)?.id || 0)}
+        widgetId={rawWidget.id}
+        html={rawWidget.html}
+        publicData={rawWidget.publicData}
+        height={rawWidget.height}
+      />
     )
   }
 
