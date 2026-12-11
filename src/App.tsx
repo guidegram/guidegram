@@ -124,7 +124,6 @@ export const App: React.FC = () => {
   }, [activeChatId])
   const [activeNotifications, setActiveNotifications] = useState<ActiveNotificationItem[]>([])
   const readInboxMaxIdRef = useRef<Map<string, number>>(new Map())
-  const pendingNotificationTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
   const [notificationHistory, setNotificationHistory] = useState<NotificationHistoryItem[]>(() => {
     try {
       const stored = localStorage.getItem('guidegram_notif_history')
@@ -648,25 +647,73 @@ export const App: React.FC = () => {
         }
 
         if (shouldNotify) {
-          const dispatchNotification = () => {
-            if (message?.id && Number(message.id) <= getLatestReadMaxId()) return
-            const nowLookingAtChat = (chatId === activeChatIdRef.current || isPeerMatch(String(chatId), String(activeChatIdRef.current || ''))) && document.hasFocus()
-            if (nowLookingAtChat) return
+          if (currentCfg?.soundEnabled !== false) {
+            playNotificationSound(currentCfg?.notificationTone || 'classic') // playNotificationSound()
+          }
+          if (currentCfg?.notificationFlashTaskbar !== false && !document.hasFocus()) {
+            window.guidegram?.flashWindow?.(true)
+          }
 
-            if (currentCfg?.soundEnabled !== false) {
-              playNotificationSound(currentCfg?.notificationTone || 'classic') // playNotificationSound()
+          const sender = message?.senderName || targetDialog?.title || 'Someone'
+          const summaryText = message?.text || (message?.mediaType ? `[${message.mediaType}]` : '')
+
+          // Record in Notification History
+          setNotificationHistory((prev) => {
+            const histItem: NotificationHistoryItem = {
+              id: `hist_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+              accountId,
+              chatId,
+              messageId: message?.id,
+              senderName: sender,
+              chatTitle: targetDialog?.title,
+              avatarUrl: targetDialog?.avatarUrl,
+              text: summaryText,
+              mediaType: message?.mediaType,
+              date: msgTimestampMs,
+              isRead: false,
+              isGroup,
+              isChannel,
+              thumbUrl: message?.strippedThumb || message?.mediaThumbnailUrl,
+              photoUrl: message?.mediaUrl,
             }
-            if (currentCfg?.notificationFlashTaskbar !== false && !document.hasFocus()) {
-              window.guidegram?.flashWindow?.(true)
-            }
+            return [histItem, ...prev].slice(0, 150)
+          })
 
-            const sender = message?.senderName || targetDialog?.title || 'Someone'
-            const summaryText = message?.text || (message?.mediaType ? `[${message.mediaType}]` : '')
+          // Ultra-fast auto-download for incoming photos in private chats so they are cached locally immediately
+          if (message?.mediaType === 'photo' && !isGroup && !isChannel && message?.id && !isOutgoing) {
+            window.guidegram?.downloadMedia?.(accountId, chatId, message.id, false)
+              .then((dlUrl) => {
+                if (dlUrl) {
+                  setNotificationHistory((prev) =>
+                    prev.map((h) =>
+                      h.accountId === accountId && h.chatId === chatId && h.messageId === message.id
+                        ? { ...h, photoUrl: dlUrl }
+                        : h
+                    )
+                  )
+                }
+              })
+              .catch(() => {})
+          }
 
-            // Record in Notification History
-            setNotificationHistory((prev) => {
-              const histItem: NotificationHistoryItem = {
-                id: `hist_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+          setActiveNotifications((prev) => {
+            const maxStack = currentCfg?.notificationMaxStack || 3
+            const existingIdx = prev.findIndex((n) => n.chatId === chatId && n.accountId === accountId)
+
+            if (existingIdx !== -1 && currentCfg?.notificationBatching !== false) {
+              const updated = [...prev]
+              const old = updated[existingIdx]
+              updated[existingIdx] = {
+                ...old,
+                text: summaryText,
+                messageId: message?.id,
+                date: msgTimestampMs,
+                batchCount: (old.batchCount || 1) + 1,
+              }
+              return updated
+            } else {
+              const newItem: ActiveNotificationItem = {
+                id: `notif_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
                 accountId,
                 chatId,
                 messageId: message?.id,
@@ -676,83 +723,14 @@ export const App: React.FC = () => {
                 text: summaryText,
                 mediaType: message?.mediaType,
                 date: msgTimestampMs,
-                isRead: false,
                 isGroup,
                 isChannel,
-                thumbUrl: message?.strippedThumb || message?.mediaThumbnailUrl,
-                photoUrl: message?.mediaUrl,
+                batchCount: 1,
               }
-              return [histItem, ...prev].slice(0, 150)
-            })
-
-            // Ultra-fast auto-download for incoming photos in private chats so they are cached locally immediately
-            if (message?.mediaType === 'photo' && !isGroup && !isChannel && message?.id && !isOutgoing) {
-              window.guidegram?.downloadMedia?.(accountId, chatId, message.id, false)
-                .then((dlUrl) => {
-                  if (dlUrl) {
-                    setNotificationHistory((prev) =>
-                      prev.map((h) =>
-                        h.accountId === accountId && h.chatId === chatId && h.messageId === message.id
-                          ? { ...h, photoUrl: dlUrl }
-                          : h
-                      )
-                    )
-                  }
-                })
-                .catch(() => {})
+              const next = [newItem, ...prev.filter((n) => n.chatId !== chatId)]
+              return next.slice(0, maxStack)
             }
-
-            setActiveNotifications((prev) => {
-              const maxStack = currentCfg?.notificationMaxStack || 3
-              const existingIdx = prev.findIndex((n) => n.chatId === chatId && n.accountId === accountId)
-
-              if (existingIdx !== -1 && currentCfg?.notificationBatching !== false) {
-                const updated = [...prev]
-                const old = updated[existingIdx]
-                updated[existingIdx] = {
-                  ...old,
-                  text: summaryText,
-                  messageId: message?.id,
-                  date: msgTimestampMs,
-                  batchCount: (old.batchCount || 1) + 1,
-                }
-                return updated
-              } else {
-                const newItem: ActiveNotificationItem = {
-                  id: `notif_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-                  accountId,
-                  chatId,
-                  messageId: message?.id,
-                  senderName: sender,
-                  chatTitle: targetDialog?.title,
-                  avatarUrl: targetDialog?.avatarUrl,
-                  text: summaryText,
-                  mediaType: message?.mediaType,
-                  date: msgTimestampMs,
-                  isGroup,
-                  isChannel,
-                  batchCount: 1,
-                }
-                const next = [newItem, ...prev.filter((n) => n.chatId !== chatId)]
-                return next.slice(0, maxStack)
-              }
-            })
-          }
-
-          // When Guidegram is in background, wait 1200ms so if the user already has this chat open & focused
-          // in official Telegram (which sends readHistory within ~200-800ms), we suppress the duplicate popup & sound.
-          if (!document.hasFocus() && message?.id) {
-            const timerKey = `${accountId}_${chatId}_${message.id}`
-            const existingTimer = pendingNotificationTimersRef.current.get(timerKey)
-            if (existingTimer) clearTimeout(existingTimer)
-            const timer = setTimeout(() => {
-              pendingNotificationTimersRef.current.delete(timerKey)
-              dispatchNotification()
-            }, 1200)
-            pendingNotificationTimersRef.current.set(timerKey, timer)
-          } else {
-            dispatchNotification()
-          }
+          })
         }
         if (!message?.isOutgoing) {
           const sender = message?.senderName || 'Someone'
@@ -1117,21 +1095,6 @@ export const App: React.FC = () => {
               const bare = String(chatId).replace(/^-100/, '').replace(/^-/, '')
               readInboxMaxIdRef.current.set(`${accountId}_-100${bare}`, nextMax)
               readInboxMaxIdRef.current.set(`${accountId}_-${bare}`, nextMax)
-            }
-          }
-
-          // Cancel any pending background notifications for messages already read on another Telegram client
-          for (const [timerKey, timer] of pendingNotificationTimersRef.current.entries()) {
-            const parts = timerKey.split('_')
-            if (parts.length >= 3 && parts[0] === accountId) {
-              const msgIdNum = Number(parts[parts.length - 1])
-              const timerChatId = parts.slice(1, -1).join('_')
-              if (timerChatId === chatId || isPeerMatch(timerChatId, chatId)) {
-                if ((maxId && msgIdNum <= maxId) || (!maxId && stillUnreadCount === 0)) {
-                  clearTimeout(timer)
-                  pendingNotificationTimersRef.current.delete(timerKey)
-                }
-              }
             }
           }
 
