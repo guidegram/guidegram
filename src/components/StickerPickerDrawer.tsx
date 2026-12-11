@@ -47,6 +47,7 @@ const StickerThumbnail: React.FC<{
     const api = (window as any).guidegramAPI || (window as any).guidegram
     if (!api?.getStickerData) return
 
+    let observer: IntersectionObserver | null = null
     api
       .getStickerData(accountId, sticker.id, sticker.accessHash, sticker.fileReferenceHex)
       .then((res: any) => {
@@ -55,14 +56,25 @@ const StickerThumbnail: React.FC<{
           setDataUrl(res)
         } else if (res.format === 'lottie' && res.data && containerRef.current) {
           try {
-            containerRef.current.innerHTML = ''
+            const el = containerRef.current
+            el.innerHTML = ''
             animItem = lottie.loadAnimation({
-              container: containerRef.current,
+              container: el,
               renderer: 'svg',
               loop: true,
               autoplay: true,
               animationData: res.data,
             })
+            if (typeof IntersectionObserver !== 'undefined') {
+              observer = new IntersectionObserver(
+                (entries) => {
+                  if (entries[0]?.isIntersecting) animItem?.play()
+                  else animItem?.pause()
+                },
+                { threshold: 0.05 }
+              )
+              observer.observe(el)
+            }
           } catch (_) {}
         } else if (res.url) {
           setDataUrl(res.url)
@@ -75,6 +87,7 @@ const StickerThumbnail: React.FC<{
 
     return () => {
       active = false
+      observer?.disconnect()
       if (animItem) {
         animItem.destroy()
       }

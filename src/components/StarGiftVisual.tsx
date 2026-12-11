@@ -32,8 +32,18 @@ const mediaSizeClasses = {
   '2xl': 'w-40 h-40',
 }
 
-// Global in-memory cache to prevent re-fetching across re-renders
+// Bounded LRU in-memory cache to prevent unbounded Lottie JSON heap growth
+const MAX_MEDIA_CACHE_ENTRIES = 80
 const mediaCache = new Map<string, { format: 'lottie' | 'video' | 'image'; data?: any; url?: string }>()
+function setBoundedMediaCache(key: string, value: { format: 'lottie' | 'video' | 'image'; data?: any; url?: string }) {
+  if (mediaCache.has(key)) mediaCache.delete(key)
+  while (mediaCache.size >= MAX_MEDIA_CACHE_ENTRIES) {
+    const oldest = mediaCache.keys().next().value
+    if (oldest === undefined) break
+    mediaCache.delete(oldest)
+  }
+  mediaCache.set(key, value)
+}
 
 export const StarGiftVisual: React.FC<StarGiftVisualProps> = ({
   gift,
@@ -85,7 +95,7 @@ export const StarGiftVisual: React.FC<StarGiftVisualProps> = ({
         .then((res) => {
           if (!isMounted) return
           if (res) {
-            mediaCache.set(docId, res)
+            setBoundedMediaCache(docId, res)
             setPayload(res)
           }
           setIsLoading(false)
@@ -116,7 +126,19 @@ export const StarGiftVisual: React.FC<StarGiftVisualProps> = ({
           autoplay: true,
           animationData: payload.data,
         })
+        let observer: IntersectionObserver | null = null
+        if (typeof IntersectionObserver !== 'undefined') {
+          observer = new IntersectionObserver(
+            (entries) => {
+              if (entries[0]?.isIntersecting) anim.play()
+              else anim.pause()
+            },
+            { threshold: 0.05 }
+          )
+          observer.observe(container)
+        }
         return () => {
+          observer?.disconnect()
           anim.destroy()
         }
       } catch (err) {

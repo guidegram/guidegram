@@ -38,9 +38,15 @@ export interface MemoryThresholds {
 }
 
 export const DEFAULT_MEMORY_THRESHOLDS: MemoryThresholds = {
-  warningMb: 500,
-  elevatedMb: 700,
-  criticalMb: 900,
+  warningMb: 280,
+  elevatedMb: 380,
+  criticalMb: 520,
+}
+
+export const DEFAULT_TOTAL_RSS_THRESHOLDS: MemoryThresholds = {
+  warningMb: 750,
+  elevatedMb: 950,
+  criticalMb: 1200,
 }
 
 export interface MemoryUsageSnapshot {
@@ -74,6 +80,7 @@ export class MemoryPressureManager {
 
   private monitorInterval: NodeJS.Timeout | null = null
   private isEvicting: boolean = false
+  private totalRssProvider: (() => number) | null = null
 
   // Telemetry
   private pressureEventsCount: number = 0
@@ -125,6 +132,13 @@ export class MemoryPressureManager {
   }
 
   /**
+   * Registers a provider that returns total app working set (Main + Renderer + GPU) in MB.
+   */
+  public setTotalRssProvider(provider: (() => number) | null): void {
+    this.totalRssProvider = provider
+  }
+
+  /**
    * Starts background memory monitoring.
    */
   public start(intervalMs: number = 30000): void {
@@ -165,13 +179,14 @@ export class MemoryPressureManager {
     const toMb = (bytes: number) => Math.round((bytes / 1024 / 1024) * 100) / 100
 
     const heapUsedMb = toMb(mem.heapUsed)
+    const totalAppMb = this.totalRssProvider ? this.totalRssProvider() : 0
     let level: MemoryPressureLevel = 'normal'
 
-    if (heapUsedMb >= this.thresholds.criticalMb) {
+    if (heapUsedMb >= this.thresholds.criticalMb || totalAppMb >= DEFAULT_TOTAL_RSS_THRESHOLDS.criticalMb) {
       level = 'critical'
-    } else if (heapUsedMb >= this.thresholds.elevatedMb) {
+    } else if (heapUsedMb >= this.thresholds.elevatedMb || totalAppMb >= DEFAULT_TOTAL_RSS_THRESHOLDS.elevatedMb) {
       level = 'elevated'
-    } else if (heapUsedMb >= this.thresholds.warningMb) {
+    } else if (heapUsedMb >= this.thresholds.warningMb || totalAppMb >= DEFAULT_TOTAL_RSS_THRESHOLDS.warningMb) {
       level = 'warning'
     }
 

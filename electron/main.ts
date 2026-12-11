@@ -68,6 +68,9 @@ app.setAppUserModelId('com.guidegram.desktop')
 app.commandLine.appendSwitch('enable-gpu-rasterization')
 app.commandLine.appendSwitch('enable-zero-copy')
 app.commandLine.appendSwitch('enable-features', 'CanvasOopRasterization')
+// Cap V8 heap growth and limit spare renderer processes to curb RAM bloat
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=512')
+app.commandLine.appendSwitch('renderer-process-limit', '2')
 
 // WebRTC Media & Calling IP Leak Prevention (MM-015 / Layer 08)
 WebrtcSecurityGuard.applyCommandLineSwitches(app, false)
@@ -2825,16 +2828,40 @@ function setupIpcHandlers() {
 
   // Memory Monitor & Memory Pressure Manager (MM-211)
   memoryMonitor.registerIpc()
+  memoryPressureManager.setTotalRssProvider(() => {
+    try {
+      const metrics = app.getAppMetrics()
+      let totalKb = 0
+      for (const m of metrics) {
+        totalKb += m.memory?.workingSetSize || 0
+      }
+      return Math.round((totalKb / 1024) * 100) / 100
+    } catch {
+      return 0
+    }
+  })
   memoryPressureManager.registerHandler('elevated', 'swr_cache', () => {
     swrCache.clear()
   })
   memoryPressureManager.registerHandler('elevated', 'account_manager', () => {
     accountManager.purgeStaleCaches()
   })
+  memoryPressureManager.registerHandler('elevated', 'renderer_trim', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      IpcSecurityFilter.safeSend(mainWindow.webContents, 'system:memory-trim', { reason: 'elevated-pressure' })
+    }
+  })
   memoryPressureManager.registerHandler('critical', 'all_caches', () => {
     swrCache.clear()
     accountManager.purgeStaleCaches()
-    session.defaultSession.clearCache().catch(() => {})
+    const sess: any = session.defaultSession
+    if (typeof sess.clearImageCache === 'function') {
+      sess.clearImageCache().catch(() => {})
+    }
+    sess.clearCache().catch(() => {})
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      IpcSecurityFilter.safeSend(mainWindow.webContents, 'system:memory-trim', { reason: 'critical-pressure' })
+    }
   })
   memoryPressureManager.start(30_000)
 

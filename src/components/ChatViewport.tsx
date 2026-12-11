@@ -136,6 +136,7 @@ import { audioLifecycleGuard } from '../utils/audioLifecycleGuard'
 import { BotIntroCard } from './chat/BotIntroCard'
 import { BotMenuDrawer, BotMenuButtonType } from './chat/BotMenuDrawer'
 import { ReplyKeyboardPanel, ReplyKeyboardToggleButton } from './chat/ReplyKeyboardPanel'
+import { RichMessageRenderer } from './chat/RichMessageRenderer'
 import { useI18n } from '../i18n'
 import { copyTextToClipboard, copyImageToClipboard } from '../utils/clipboard'
 import { isRTL, formatFileSize, formatDuration, formatUserStatus } from '../utils/textUtils'
@@ -155,6 +156,7 @@ import { SmartContextMenu } from './SmartContextMenu'
 interface ChatViewportProps {
   chat: DialogItem | null
   messages: MessageItem[]
+  isBotAccount?: boolean
   ghostMode: boolean
   onBack?: () => void
   // 64Gram Fork Power Preferences
@@ -541,7 +543,17 @@ const ComposerLinkPreviewBar: React.FC<ComposerLinkPreviewBarProps> = ({ url, on
   )
 }
 
+const MAX_CUSTOM_EMOJI_CACHE = 100
 const customEmojiPayloadCache = new Map<string, CustomEmojiPayload>()
+function setBoundedCustomEmojiCache(key: string, value: CustomEmojiPayload) {
+  if (customEmojiPayloadCache.has(key)) customEmojiPayloadCache.delete(key)
+  while (customEmojiPayloadCache.size >= MAX_CUSTOM_EMOJI_CACHE) {
+    const oldest = customEmojiPayloadCache.keys().next().value
+    if (oldest === undefined) break
+    customEmojiPayloadCache.delete(oldest)
+  }
+  customEmojiPayloadCache.set(key, value)
+}
 
 export const CustomEmojiView = React.memo<{
   accountId: string
@@ -570,7 +582,7 @@ export const CustomEmojiView = React.memo<{
         .getCustomEmojiData(accountId, documentId)
         .then((res) => {
           if (active && res) {
-            customEmojiPayloadCache.set(cacheKey, res)
+            setBoundedCustomEmojiCache(cacheKey, res)
             setPayload(res)
           }
         })
@@ -581,7 +593,7 @@ export const CustomEmojiView = React.memo<{
         .then((url) => {
           if (active && url) {
             const data: CustomEmojiPayload = { format: 'image', url }
-            customEmojiPayloadCache.set(cacheKey, data)
+            setBoundedCustomEmojiCache(cacheKey, data)
             setPayload(data)
           }
         })
@@ -606,7 +618,19 @@ export const CustomEmojiView = React.memo<{
           autoplay: true,
           animationData: payload.data,
         })
+        let observer: IntersectionObserver | null = null
+        if (typeof IntersectionObserver !== 'undefined') {
+          observer = new IntersectionObserver(
+            (entries) => {
+              if (entries[0]?.isIntersecting) anim.play()
+              else anim.pause()
+            },
+            { threshold: 0.05 }
+          )
+          observer.observe(container)
+        }
         return () => {
+          observer?.disconnect()
           anim.destroy()
         }
       } catch (err) {
@@ -761,6 +785,7 @@ export function getTelegramPeerBorderClass(peerId?: string, colorIndex?: number)
 export const ChatViewport: React.FC<ChatViewportProps> = ({
   chat,
   messages,
+  isBotAccount = false,
   ghostMode,
   onBack,
   showChatId = true,
@@ -1391,6 +1416,17 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
     Array<{ userId: string; name: string; status: string }>
   >([])
   const typingExpiryRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
+  const [streamingDrafts, setStreamingDrafts] = useState<
+    Array<{
+      draftId: string
+      userId: string
+      text?: string
+      entities?: MessageEntityItem[]
+      richMessage?: RichMessagePayload
+      updatedAt: number
+    }>
+  >([])
+  const streamingDraftExpiryRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
   const lastTypingSentRef = useRef(0)
   const editingDraftBackupRef = useRef('')
   const messagesRef = useRef(messages)
@@ -2364,6 +2400,9 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
     setTypingUsers([])
     typingExpiryRef.current.forEach((timer) => clearTimeout(timer))
     typingExpiryRef.current.clear()
+    setStreamingDrafts([])
+    streamingDraftExpiryRef.current.forEach((timer) => clearTimeout(timer))
+    streamingDraftExpiryRef.current.clear()
     setStagedAttachments([])
     setIsAttachMenuOpen(false)
     setSavedSourceFilter(null)
@@ -2477,16 +2516,96 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
     }
   }, [chat?.id, chat?.accountId, chat?.isUser, chat?.title, activeTopicId])
 
+  // Live streaming draft bubbles (Telegram Bot API sendMessageDraft / MTProto sendMessageTextDraftAction)
+  useEffect(() => {
+    if (!chat || !window.guidegram?.on) return
+    const unsubscribe = window.guidegram.on('telegram:streaming-draft', (payload: any) => {
+      if (!payload) return
+      if (String(payload.accountId) !== String(chat.accountId)) return
+      if (String(payload.chatId) !== String(chat.id)) return
+      if (
+        activeTopicId !== null &&
+        payload.threadId != null &&
+        Number(payload.threadId) !== Number(activeTopicId)
+      ) {
+        return
+      }
+
+      const draftId = String(payload.draftId || payload.userId || '0')
+      const userId = String(payload.userId || '')
+
+      if (payload.stopped) {
+        const timer = streamingDraftExpiryRef.current.get(draftId)
+        if (timer) clearTimeout(timer)
+        streamingDraftExpiryRef.current.delete(draftId)
+        if (!payload.keepOnStop) {
+          setStreamingDrafts((prev) => prev.filter((d) => d.draftId !== draftId))
+        }
+        return
+      }
+
+      setStreamingDrafts((prev) => {
+        const nextItem = {
+          draftId,
+          userId,
+          text: payload.text,
+          entities: payload.entities,
+          richMessage: payload.richMessage,
+          updatedAt: Date.now(),
+        }
+        const idx = prev.findIndex((d) => d.draftId === draftId)
+        if (idx >= 0) {
+          const copy = [...prev]
+          copy[idx] = nextItem
+          return copy
+        }
+        return [...prev, nextItem]
+      })
+
+      const existing = streamingDraftExpiryRef.current.get(draftId)
+      if (existing) clearTimeout(existing)
+      const timer = setTimeout(() => {
+        setStreamingDrafts((prev) => prev.filter((d) => d.draftId !== draftId))
+        streamingDraftExpiryRef.current.delete(draftId)
+      }, 15000)
+      streamingDraftExpiryRef.current.set(draftId, timer)
+    })
+
+    return () => {
+      unsubscribe()
+      streamingDraftExpiryRef.current.forEach((timer) => clearTimeout(timer))
+      streamingDraftExpiryRef.current.clear()
+    }
+  }, [chat?.id, chat?.accountId, activeTopicId])
+
+  // Clear active streaming drafts once the finalized message arrives in the chat
+  useEffect(() => {
+    if (streamingDrafts.length === 0 || messages.length === 0) return
+    const latestMsg = messages[messages.length - 1]
+    if (!latestMsg || latestMsg.isOutgoing) return
+    const latestSender = String(latestMsg.senderId || '')
+    setStreamingDrafts((prev) => {
+      const remaining = prev.filter((d) => {
+        const ageMs = Date.now() - d.updatedAt
+        const sameSender = latestSender && d.userId && latestSender === d.userId
+        return !(sameSender || ageMs > 12000)
+      })
+      return remaining.length === prev.length ? prev : remaining
+    })
+  }, [messages.length])
+
   // Active persistent ReplyKeyboardMarkup from bot messages (Layer 180+)
+  // Supports both regular users chatting with a bot AND bot-token sessions viewing their own sent keyboards
   const activeReplyMarkup = useMemo(() => {
-    if (!chat?.isBot && !chatDetails?.isBot) return null
+    if (!chat?.isBot && !chatDetails?.isBot && !isBotAccount) return null
     for (let i = messages.length - 1; i >= 0; i--) {
       const m = messages[i]
       if (m.replyMarkup?._ === 'replyKeyboardHide') {
         return null
       }
+      const isExpectedSender = isBotAccount ? Boolean(m.isOutgoing) : !m.isOutgoing
       if (
-        !m.isOutgoing &&
+        isExpectedSender &&
         m.replyMarkup &&
         (m.replyMarkup._ === 'replyKeyboardMarkup' || (!m.replyMarkup._ && m.replyMarkup.rows.length > 0)) &&
         Array.isArray(m.replyMarkup.rows) &&
@@ -2505,7 +2624,7 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
       }
     }
     return null
-  }, [messages, chat?.isBot, chatDetails?.isBot])
+  }, [messages, chat?.isBot, chatDetails?.isBot, isBotAccount])
 
   // Dedicated Start Bot Action Handler (messages.startBot)
   const handleStartBot = useCallback(async (startParam?: string) => {
@@ -7782,6 +7901,53 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                     {/* Formatted Message Body with Markdown & Entities & RTL */}
                     {msg.text && renderFormattedText(msg.text, msg.entities, msg.accountId)}
 
+                    {/* Native Telegram RichMessage (Bot API 10.x sendRichMessage / PageBlocks) */}
+                    {msg.richMessage && msg.richMessage.blocks && msg.richMessage.blocks.length > 0 && (
+                      <RichMessageRenderer
+                        rich={msg.richMessage}
+                        accountId={msg.accountId || chat?.accountId}
+                        searchQuery={searchQuery}
+                        onSafeOpenUrl={handleSafeOpenUrl}
+                        onSelectUserOrChat={onSelectUserOrChat}
+                        onButtonClick={async (btn) => {
+                          if (btn.url) {
+                            if (btn.webAppUrl || btn.isMiniApp || btn.url.includes('#tgWebAppData') || btn.url.includes('tgWebApp')) {
+                              handleLaunchMiniApp(btn.webAppUrl || btn.url, btn.text)
+                              return
+                            }
+                            handleSafeOpenUrl(btn.url)
+                            return
+                          }
+                          if (btn.type === 'copy' || btn.copyText !== undefined) {
+                            await copyTextToClipboard(btn.copyText || btn.text)
+                            showToast(t('common.copied') || 'Copied to clipboard')
+                            return
+                          }
+                          if (btn.type === 'switch_inline' || btn.switchInlineQuery !== undefined) {
+                            const botHandle = chat?.username ? `@${chat.username}` : (msg.senderName ? `@${msg.senderName}` : '@bot')
+                            const queryText = `${botHandle} ${btn.switchInlineQuery || ''}`.trim() + ' '
+                            if (btn.switchInlineQueryCurrentChat) {
+                              setInputText(queryText)
+                              showToast(`Inline query: ${queryText}`)
+                            } else {
+                              await copyTextToClipboard(queryText)
+                              showToast(`Copied inline query: ${queryText}`)
+                            }
+                            return
+                          }
+                          if (btn.data !== undefined && chat && window.guidegram?.getBotCallbackAnswer) {
+                            try {
+                              const res = await window.guidegram.getBotCallbackAnswer(chat.accountId, chat.id, msg.id, btn.data)
+                              if (res?.message) showToast(res.message)
+                              else if (res?.url) handleSafeOpenUrl(res.url)
+                            } catch (err: any) {
+                              showToast(err?.message || 'Callback failed')
+                            }
+                          }
+                        }}
+                      />
+                    )}
+
                     {/* Feature 22: Rich Web Link Preview Card */}
                     {(() => {
                       const url = msg.webPage?.url || (msg.text ? extractFirstUrl(msg.text) : null)
@@ -8408,6 +8574,36 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
           )
         })
         )}
+        {streamingDrafts.map((draft) => {
+          const isDraftRtl = draft.text ? isRTL(draft.text) : Boolean(draft.richMessage?.rtl)
+          return (
+            <div key={`stream-${draft.draftId}`} className="flex w-full justify-start px-1 py-1 animate-in fade-in duration-150">
+              <div
+                dir={isDraftRtl ? 'rtl' : 'ltr'}
+                className="max-w-[78%] rounded-2xl bg-dark-800/90 border border-primary-500/35 px-3.5 py-2.5 text-sm text-gray-100 shadow-lg backdrop-blur-sm"
+              >
+                {draft.richMessage && draft.richMessage.blocks && draft.richMessage.blocks.length > 0 ? (
+                  <RichMessageRenderer
+                    rich={draft.richMessage}
+                    accountId={chat?.accountId}
+                    isRtl={isDraftRtl}
+                    onSafeOpenUrl={handleSafeOpenUrl}
+                    onSelectUserOrChat={onSelectUserOrChat}
+                  />
+                ) : draft.text ? (
+                  <div className="whitespace-pre-wrap break-words leading-relaxed">
+                    {renderFormattedText(draft.text, draft.entities, chat?.accountId)}
+                    <span className="inline-block w-1.5 h-4 ml-1 align-middle bg-primary-400 animate-pulse rounded-xs" />
+                  </div>
+                ) : null}
+                <div className="mt-1 flex items-center gap-1.5 text-[10px] text-primary-300/80 font-medium">
+                  <span className="w-1.5 h-1.5 rounded-full bg-primary-400 animate-ping" />
+                  <span>Streaming…</span>
+                </div>
+              </div>
+            </div>
+          )
+        })}
         <div ref={messagesEndRef} />
       </div>
 

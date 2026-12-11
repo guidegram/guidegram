@@ -136,6 +136,7 @@ export const App: React.FC = () => {
   const [initialScrollMsgId, setInitialScrollMsgId] = useState<number | null>(null)
   const [messagesByChat, setMessagesByChat] = useState<Record<string, MessageItem[]>>({})
   const messagesByChatRef = useRef<Record<string, MessageItem[]>>({})
+  const recentChatOrderRef = useRef<string[]>([])
   useEffect(() => {
     messagesByChatRef.current = messagesByChat
   }, [messagesByChat])
@@ -1253,7 +1254,13 @@ export const App: React.FC = () => {
               const list = prev[cId]
               if (!list) continue
               const idx = list.findIndex((m) => m.id === message.id)
-              if (idx === -1) continue
+              if (idx === -1) {
+                if (cId === chatId) {
+                  changed = true
+                  next[cId] = [...list, message].sort((a, b) => (a.date - b.date) || (a.id - b.id))
+                }
+                continue
+              }
 
               changed = true
               const existing = list[idx]
@@ -1887,6 +1894,20 @@ export const App: React.FC = () => {
     }
     setActiveChatId(chatId)
     setInitialScrollMsgId(targetMsgId ?? null)
+    // LRU prune inactive chats in RAM so switching across many chats does not leak heap
+    recentChatOrderRef.current = [chatId, ...recentChatOrderRef.current.filter((id) => id !== chatId)].slice(0, 6)
+    const keepSet = new Set(recentChatOrderRef.current)
+    setMessagesByChat((prev) => {
+      const keys = Object.keys(prev)
+      if (keys.length <= 6) return prev
+      const next: Record<string, MessageItem[]> = {}
+      for (const k of keys) {
+        if (keepSet.has(k)) {
+          next[k] = k === chatId ? prev[k] : prev[k].slice(-60)
+        }
+      }
+      return next
+    })
     if (accId) {
       loadMessages(accId, chatId)
     }
@@ -3067,6 +3088,7 @@ export const App: React.FC = () => {
                 <ChatViewport
                   chat={currentChat}
                   messages={currentMessages}
+                  isBotAccount={Boolean(accounts.find((a) => a.id === activeAccountId)?.isBot)}
                   ghostMode={ghostMode}
                   onBack={() => setActiveChatId(null)}
                   showChatId={config?.showChatId ?? true}
@@ -3199,6 +3221,7 @@ export const App: React.FC = () => {
                 <ChatViewport
                   chat={currentChat}
                   messages={currentMessages}
+                  isBotAccount={Boolean(accounts.find((a) => a.id === activeAccountId)?.isBot)}
                   ghostMode={ghostMode}
                   showChatId={config?.showChatId ?? true}
                   showMessageId={config?.showMessageId ?? true}

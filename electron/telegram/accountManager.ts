@@ -877,14 +877,31 @@ export function parsePageBlock(b: any): RichBlock | null {
       blocks: subBlocks,
     }
   }
-  if (type === 'pageBlockHeader') {
+  if (type === 'pageBlockHeader' || type === 'pageBlockTitle' || type === 'pageBlockHeading1' || type === 'pageBlockHeading2') {
     return { type: 'header', text: extractRichText(b.text) }
   }
-  if (type === 'pageBlockSubheader') {
+  if (
+    type === 'pageBlockSubheader' ||
+    type === 'pageBlockSubtitle' ||
+    type === 'pageBlockKicker' ||
+    type === 'pageBlockHeading3' ||
+    type === 'pageBlockHeading4' ||
+    type === 'pageBlockHeading5' ||
+    type === 'pageBlockHeading6'
+  ) {
     return { type: 'subheader', text: extractRichText(b.text) }
   }
-  if (type === 'pageBlockParagraph') {
+  if (type === 'pageBlockParagraph' || type === 'pageBlockFooter') {
     return { type: 'paragraph', text: extractRichText(b.text) }
+  }
+  if (type === 'pageBlockPreformatted') {
+    return { type: 'pre', text: extractRichText(b.text), language: b.language || undefined }
+  }
+  if (type === 'pageBlockMath') {
+    return { type: 'pre', text: b.source || '', language: 'latex' }
+  }
+  if (type === 'pageBlockThinking') {
+    return { type: 'thinking', text: extractRichText(b.text), collapsed: false }
   }
   if (type === 'pageBlockDivider') {
     return { type: 'divider' }
@@ -896,7 +913,23 @@ export function parsePageBlock(b: any): RichBlock | null {
       caption: extractRichText(b.caption) || undefined,
     }
   }
-  if (type === 'pageBlockList') {
+  if (type === 'pageBlockBlockquoteBlocks') {
+    const nestedTexts: string[] = []
+    if (Array.isArray(b.blocks)) {
+      for (const nb of b.blocks) {
+        const parsed = parsePageBlock(nb)
+        if (parsed && 'text' in parsed && typeof parsed.text === 'string' && parsed.text) {
+          nestedTexts.push(parsed.text)
+        }
+      }
+    }
+    return {
+      type: 'blockquote',
+      text: nestedTexts.join('\n'),
+      caption: extractRichText(b.caption) || undefined,
+    }
+  }
+  if (type === 'pageBlockList' || type === 'pageBlockOrderedList') {
     const items: string[] = []
     if (Array.isArray(b.items)) {
       for (const item of b.items) {
@@ -905,8 +938,78 @@ export function parsePageBlock(b: any): RichBlock | null {
     }
     return {
       type: 'list',
-      ordered: Boolean(b.ordered),
+      ordered: Boolean(b.ordered || type === 'pageBlockOrderedList'),
       items,
+    }
+  }
+  if (type === 'pageBlockPhoto') {
+    return {
+      type: 'photo',
+      url: b.url || undefined,
+      photoId: b.photoId != null ? String(b.photoId) : undefined,
+      caption: extractRichText(b.caption?.text || b.caption) || undefined,
+      spoiler: Boolean(b.spoiler),
+    }
+  }
+  if (type === 'pageBlockVideo') {
+    return {
+      type: 'video',
+      videoId: b.videoId != null ? String(b.videoId) : undefined,
+      caption: extractRichText(b.caption?.text || b.caption) || undefined,
+      spoiler: Boolean(b.spoiler),
+    }
+  }
+  if (type === 'pageBlockDocument') {
+    return {
+      type: 'document',
+      documentId: b.documentId != null ? String(b.documentId) : undefined,
+      caption: extractRichText(b.caption?.text || b.caption) || undefined,
+    }
+  }
+  if (type === 'pageBlockAudio') {
+    const cap = extractRichText(b.caption?.text || b.caption)
+    return cap ? { type: 'paragraph', text: `🎵 ${cap}` } : null
+  }
+  if (type === 'pageBlockButtonRow' && Array.isArray(b.buttons)) {
+    const buttons: InlineButton[] = []
+    for (const pb of b.buttons) {
+      if (!pb) continue
+      const label = extractRichText(pb.text) || String(pb.text || '')
+      const rawStyle = pb.style
+      let btnStyle: 'primary' | 'danger' | 'success' | undefined = undefined
+      if (rawStyle) {
+        if (rawStyle.bgSuccess) btnStyle = 'success'
+        else if (rawStyle.bgDanger) btnStyle = 'danger'
+        else if (rawStyle.bgPrimary) btnStyle = 'primary'
+      }
+      const bType = pb.type
+      const tName = bType?._ || ''
+      if (tName === 'inlineButtonTypeUrl' || tName === 'inlineButtonTypeUrlAuth') {
+        buttons.push({ text: label, type: 'url', url: bType.url, style: btnStyle })
+      } else if (tName === 'inlineButtonTypeWebView') {
+        buttons.push({ text: label, type: 'web_app', url: bType.url, webAppUrl: bType.url, isMiniApp: true, style: btnStyle })
+      } else if (tName === 'inlineButtonTypeCopy') {
+        buttons.push({ text: label, type: 'copy', copyText: bType.copyText || label, style: btnStyle })
+      } else if (tName === 'inlineButtonTypeSwitchInline') {
+        buttons.push({
+          text: label,
+          type: 'switch_inline',
+          switchInlineQuery: bType.query ?? '',
+          switchInlineQueryCurrentChat: Boolean(bType.samePeer),
+          style: btnStyle,
+        })
+      } else if (tName === 'inlineButtonTypeCallback') {
+        const b64 = bType.data ? Buffer.from(bType.data).toString('base64') : ''
+        buttons.push({ text: label, type: 'callback', data: b64, style: btnStyle })
+      } else if (tName === 'inlineButtonTypeDisabled') {
+        buttons.push({ text: label, type: 'disabled', style: btnStyle })
+      } else if (label) {
+        buttons.push({ text: label, type: 'callback', style: btnStyle })
+      }
+    }
+    if (buttons.length > 0) {
+      const align = b.alignCenter ? 'center' : (b.alignRight ? 'right' : 'left')
+      return { type: 'buttons', align, buttons }
     }
   }
   return null
@@ -914,9 +1017,9 @@ export function parsePageBlock(b: any): RichBlock | null {
 
 export function extractRichMessagePayload(m: any): RichMessagePayload | undefined {
   if (!m) return undefined
+  const richObj = m.richMessage || m.rich_message
   const rawBlocks =
-    m.richMessage?.blocks ||
-    m.rich_message?.blocks ||
+    richObj?.blocks ||
     m.media?.webpage?.cachedPage?.blocks ||
     m.media?.webpage?.cached_page?.blocks ||
     m.media?.webPage?.cachedPage?.blocks ||
@@ -929,7 +1032,7 @@ export function extractRichMessagePayload(m: any): RichMessagePayload | undefine
       if (parsed) blocks.push(parsed)
     }
     if (blocks.length > 0) {
-      return { blocks, rtl: true }
+      return { blocks, rtl: typeof richObj?.rtl === 'boolean' ? richObj.rtl : true }
     }
   }
   return undefined
@@ -3772,29 +3875,28 @@ export class AccountManager {
     }
   }
 
+  private trimMapToLimit<K, V>(map: Map<K, V>, maxEntries: number, targetEntries: number): void {
+    if (map.size <= maxEntries) return
+    const toDelete = map.size - targetEntries
+    let deleted = 0
+    for (const key of map.keys()) {
+      map.delete(key)
+      deleted++
+      if (deleted >= toDelete) break
+    }
+  }
+
   public purgeStaleCaches(): void {
-    if (this.rawMessagesCache.size > 200) {
-      const keys = Array.from(this.rawMessagesCache.keys()).slice(0, this.rawMessagesCache.size - 100)
-      for (const k of keys) this.rawMessagesCache.delete(k)
-    }
-    if (this.peerPhotos.size > 200) {
-      const keys = Array.from(this.peerPhotos.keys()).slice(0, this.peerPhotos.size - 100)
-      for (const k of keys) this.peerPhotos.delete(k)
-    }
-    if (this.peerBigPhotos.size > 200) {
-      const keys = Array.from(this.peerBigPhotos.keys()).slice(0, this.peerBigPhotos.size - 100)
-      for (const k of keys) this.peerBigPhotos.delete(k)
-    }
-    if (this.avatarCache.size > 200) {
-      const keys = Array.from(this.avatarCache.keys()).slice(0, this.avatarCache.size - 100)
-      for (const k of keys) this.avatarCache.delete(k)
-    }
-    if (this.mediaCache.size > 100) {
-      const keys = Array.from(this.mediaCache.keys()).slice(0, this.mediaCache.size - 50)
-      for (const k of keys) this.mediaCache.delete(k)
-    }
-    if (this.failedMediaKeys.size > 3000) {
-      const keys = Array.from(this.failedMediaKeys).slice(0, this.failedMediaKeys.size - 1500)
+    this.trimMapToLimit(this.rawMessagesCache, 100, 50)
+    this.trimMapToLimit(this.peerPhotos, 150, 75)
+    this.trimMapToLimit(this.peerBigPhotos, 100, 50)
+    this.trimMapToLimit(this.avatarCache, 150, 75)
+    this.trimMapToLimit(this.thumbCache, 150, 75)
+    this.trimMapToLimit(this.mediaCache, 80, 40)
+    this.trimMapToLimit(this.customEmojiCache, 120, 60)
+    this.trimMapToLimit(this.botButtonCache, 60, 20)
+    if (this.failedMediaKeys.size > 2000) {
+      const keys = Array.from(this.failedMediaKeys).slice(0, this.failedMediaKeys.size - 1000)
       for (const k of keys) this.failedMediaKeys.delete(k)
     }
   }
@@ -18260,6 +18362,7 @@ export class AccountManager {
           ? Math.floor(msg.editDate.getTime() / 1000)
           : Math.floor(Date.now() / 1000)
         const entities = parseMtprotoEntities(msg.raw?.entities)
+        const text = msg.text || msg.raw?.message || ''
 
         const rawMarkup = msg.raw?.replyMarkup || msg.raw?.reply_markup
         const replyMarkup = parseMtprotoReplyMarkup(rawMarkup, chatId, msg.id, (key, data) => {
@@ -18268,22 +18371,24 @@ export class AccountManager {
 
         const richMsgPayload = extractRichMessagePayload(msg.raw || msg)
         let richMessage = richMsgPayload
-        if (!richMessage && msg.text) {
-          const parsedTable = parseMarkdownTable(msg.text)
+        if (!richMessage && text) {
+          const parsedTable = parseMarkdownTable(text)
           if (parsedTable) {
             richMessage = { blocks: [parsedTable], rtl: true }
           }
         }
 
+        const senderName = formatEntityName(msg.sender, '')
+        const senderId = msg.sender?.id ? String(msg.sender.id) : undefined
         const updated = this.store.recordMessageEdit(
           accountId,
           chatId,
           msg.id,
-          msg.text || '',
+          text,
           editDate,
           entities,
           msg.isOutgoing,
-          formatEntityName(msg.sender, '')
+          senderName
         )
 
         const item: MessageItem = {
@@ -18291,7 +18396,10 @@ export class AccountManager {
           id: msg.id,
           chatId,
           accountId,
-          text: msg.text || '',
+          senderId: updated?.senderId || senderId,
+          senderName: updated?.senderName || senderName || undefined,
+          senderUsername: updated?.senderUsername || msg.sender?.username,
+          text,
           date: msg.date ? Math.floor(msg.date.getTime() / 1000) : Math.floor(Date.now() / 1000),
           editDate,
           isOutgoing: msg.isOutgoing,
@@ -18299,6 +18407,14 @@ export class AccountManager {
           replyMarkup,
           richMessage,
         }
+
+        const isBotAccount = Boolean(this.clients.get(accountId)?.info?.isBot)
+        if (isBotAccount && chatId) {
+          this.store.recordBotMessage(accountId, chatId, item)
+          const currTop = this.topMessageIds.get(`${accountId}_${chatId}`) || 0
+          if (msg.id > currTop) this.topMessageIds.set(`${accountId}_${chatId}`, msg.id)
+        }
+
         this.onEventCallback?.('telegram:message-edited', { accountId, chatId, message: item })
       } catch (e) {
         Logger.warn('[AccountManager] Error processing edit message update:', e)
@@ -18309,6 +18425,46 @@ export class AccountManager {
       try {
         const chatId = update.chatId != null ? String(update.chatId) : ''
         if (!chatId) return
+        const rawAction = update.raw?.action
+        const actionType = rawAction?._ || ''
+
+        if (
+          actionType === 'sendMessageTextDraftAction' ||
+          actionType === 'sendMessageRichMessageDraftAction' ||
+          actionType === 'inputSendMessageRichMessageDraftAction' ||
+          actionType === 'sendMessageStopDraftAction'
+        ) {
+          const draftId = String(rawAction?.randomId ?? update.draftId ?? update.userId ?? '0')
+          const stopped = actionType === 'sendMessageStopDraftAction'
+          const draftText =
+            actionType === 'sendMessageTextDraftAction' ? (rawAction?.text?.text || '') : undefined
+          const draftEntities =
+            actionType === 'sendMessageTextDraftAction' && rawAction?.text?.entities
+              ? parseMtprotoEntities(rawAction.text.entities)
+              : undefined
+          const draftRichMessage =
+            (actionType === 'sendMessageRichMessageDraftAction' ||
+              actionType === 'inputSendMessageRichMessageDraftAction') &&
+            rawAction?.richMessage
+              ? extractRichMessagePayload({ richMessage: rawAction.richMessage })
+              : undefined
+
+          this.onEventCallback?.('telegram:streaming-draft', {
+            accountId,
+            chatId,
+            userId: String(update.userId),
+            threadId: update.threadId ?? null,
+            draftId,
+            text: draftText,
+            entities: draftEntities,
+            richMessage: draftRichMessage,
+            stopped,
+            canStop: Boolean(rawAction?.canStop),
+            keepOnStop: Boolean(rawAction?.keepOnStop),
+          })
+          return
+        }
+
         this.onEventCallback?.('telegram:user-typing', {
           accountId,
           chatId,

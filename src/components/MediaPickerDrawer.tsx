@@ -197,6 +197,7 @@ const MediaItemThumbnail: React.FC<{
     let animItem: any = null
     if (!window.guidegram?.getStickerData) return
 
+    let observer: IntersectionObserver | null = null
     window.guidegram
       .getStickerData(accountId, item.id, item.accessHash, item.fileReferenceHex)
       .then((res: any) => {
@@ -207,14 +208,25 @@ const MediaItemThumbnail: React.FC<{
         } else if (res.format === 'lottie' && res.data && containerRef.current) {
           setFormat('lottie')
           try {
-            containerRef.current.innerHTML = ''
+            const el = containerRef.current
+            el.innerHTML = ''
             animItem = lottie.loadAnimation({
-              container: containerRef.current,
+              container: el,
               renderer: 'svg',
               loop: true,
               autoplay: true,
               animationData: res.data,
             })
+            if (typeof IntersectionObserver !== 'undefined') {
+              observer = new IntersectionObserver(
+                (entries) => {
+                  if (entries[0]?.isIntersecting) animItem?.play()
+                  else animItem?.pause()
+                },
+                { threshold: 0.05 }
+              )
+              observer.observe(el)
+            }
           } catch (_) {}
         } else if (res.format === 'video' && res.url) {
           setFormat('video')
@@ -231,6 +243,7 @@ const MediaItemThumbnail: React.FC<{
 
     return () => {
       active = false
+      observer?.disconnect()
       if (animItem) animItem.destroy()
     }
   }, [accountId, item.id, item.accessHash])
