@@ -116,9 +116,9 @@ export const GlobalTrashVaultModal: React.FC<GlobalTrashVaultModalProps> = ({
     return summary.chats.map((c) => {
       const dialog = dialogMap.get(c.chatId)
       let category: Exclude<CategoryTab, 'all'> = 'private'
-      if (dialog?.type === 'channel') category = 'channel'
-      else if (dialog?.type === 'group' || dialog?.type === 'supergroup') category = 'group'
-      else if (dialog?.type === 'bot' || dialog?.isBot) category = 'bot'
+      if (dialog?.isChannel) category = 'channel'
+      else if (dialog?.isGroup) category = 'group'
+      else if (dialog?.isBot) category = 'bot'
       else if (c.chatId.startsWith('-100')) category = 'channel'
       else if (c.chatId.startsWith('-')) category = 'group'
 
