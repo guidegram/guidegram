@@ -1,22 +1,24 @@
-# 🚀 Guidegram v2.6.1 — Core Chat Parity, Reliable Notifications & System Integration Fixes
+# 🚀 Guidegram v2.6.5 — Modern Glass UI Overhaul, Media & Memory Optimization
 
-> **Maintenance & Reliability Release:** Essential fixes for desktop notification reliability, inline bot keyboards, external link handling on Windows, and streamlined chat pin navigation.
+> **Feature & Polish Release:** A comprehensive UI/UX modernization with frosted-glass surfaces, grouped toolbars, spring micro-interactions, and viewport-aware tooltips — alongside memory footprint optimizations, reliable media progress tracking, and core chat refinements.
 
 ---
 
-### 🌟 What's New & Fixed in v2.6.1:
+### 🌟 What's New & Fixed in v2.6.5:
 
-* **🔔 Private Chat & Peer Notification Reliability:**
-  - Resolved private chat notification drop by eliminating sign confusion between raw peer IDs and internal chat keys.
-  - Fully wired `toggleChatNotifications` to synchronize mute states bidirectionally with Telegram cloud.
+* **✨ Modern Glass UI & Toolbar Overhaul:**
+  - Redesigned the chat header with frosted-glass surface tokens, grouped primary action clusters (`role="toolbar"`), and an animated `More actions` popover menu (`Group Stats`, `Export`, `Theme`, `Business`).
+  - Added `ModernTooltip` — a portal-rendered, viewport-aware tooltip with spring animations and keyboard shortcut badges (`Ctrl+F`), replacing native browser tooltips.
+  - Upgraded `AccountDock`, `ChatList`, `ChatTabs`, and the message composer with elevated glass capsules, active selection accents, and accessible `:focus-visible` states.
 
-* **🤖 Bot Inline Keyboard & Callback Query Engine:**
-  - Fixed inline keyboard callback query dispatch so clicking inline action buttons under bot message bubbles triggers MTProto callbacks instead of inadvertently posting the button text as a chat message.
-  - Added support for Copy action buttons and improved fallback peer resolution for bot interactions.
+* **⚡ Performance & Memory Footprint:**
+  - Optimized RAM usage across both Electron main and renderer processes.
+  - Fixed `BotMenuDrawer` z-index/toggle behavior and eliminated default browser textarea focus rings.
 
-* **🌐 Robust Windows External Link Opening:**
-  - Normalizes external URLs and implements multi-tier fallback (Electron `shell.openExternal` → PowerShell `Start-Process` → cmd `start`) to ensure external links open reliably without browser timeouts or silent failures.
+* **📦 Media, Avatars & Sync Reliability:**
+  - Prevented `NaN MB` progress artifacts, isolated thumbnail progress state, and wired two-way cloud auto-download synchronization.
+  - Fixed `strippedThumb` cache lock-in and raw photo download target locations.
 
-* **📌 Streamlined Pinned Message Bar & Jump Navigation:**
-  - Redesigned the pinned message bar into a compact, space-efficient single-line banner.
-  - Enhanced the scroll-to-message jump behavior for instant smooth navigation to pinned context.
+* **💬 Messaging & Dialogs:**
+  - Added progressive RTL/auto text direction for streaming messages and improved `telegram-photo` protocol handling.
+  - Excluded non-member discussion groups from the main dialog list and notifications.
