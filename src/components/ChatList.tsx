@@ -1138,9 +1138,9 @@ export const ChatList = React.memo<ChatListProps>(({
               aria-label={t('stories.add')}
               className="w-16 shrink-0 flex flex-col items-center gap-1.5 cursor-pointer group"
             >
-              <div className="rounded-[14px] p-[2px] bg-gradient-to-tr from-primary-500/60 via-fuchsia-500/45 to-amber-400/45 transition-transform group-hover:scale-[1.03]">
-                <div className="rounded-[12px] bg-dark-850 p-[1.5px]">
-                  <div className="w-8 h-8 rounded-xl bg-[#0e1621] flex items-center justify-center text-primary-400 group-hover:text-white group-hover:bg-primary-500/20 transition-colors">
+              <div className="rounded-full p-[2px] bg-gradient-to-tr from-primary-500/60 via-fuchsia-500/45 to-amber-400/45 transition-transform group-hover:scale-[1.03]">
+                <div className="rounded-full bg-dark-850 p-[1.5px]">
+                  <div className="w-8 h-8 rounded-full bg-[#0e1621] flex items-center justify-center text-primary-400 group-hover:text-white group-hover:bg-primary-500/20 transition-colors">
                     <Plus className="w-4 h-4" />
                   </div>
                 </div>
@@ -1149,41 +1149,45 @@ export const ChatList = React.memo<ChatListProps>(({
                 {t('stories.add')}
               </span>
             </button>
-            {activeStoryPeers.map((peer) => (
-              <button
-                key={peer.peerId}
-                type="button"
-                onClick={() =>
-                  handleOpenStory(peer.peerId, peer.isSelf ? t('stories.mine') : peer.title)
-                }
-                title={
-                  peer.hasUnread
-                    ? t('stories.new_count', { count: formatNumber(peer.storyCount) })
-                    : t('stories.count', { count: formatNumber(peer.storyCount) })
-                }
-                className="w-16 shrink-0 flex flex-col items-center gap-1.5 cursor-pointer group"
-              >
-                <div
-                  className={`rounded-[14px] p-[2px] transition-transform group-hover:scale-[1.03] ${
-                    peer.hasUnread || peer.isSelf
-                      ? 'bg-gradient-to-tr from-primary-500 via-fuchsia-500 to-amber-400'
-                      : 'bg-white/15'
-                  }`}
+            {activeStoryPeers.map((peer) => {
+              const isChannelOrGroup = peer.peerId.startsWith('-')
+              return (
+                <button
+                  key={peer.peerId}
+                  type="button"
+                  onClick={() =>
+                    handleOpenStory(peer.peerId, peer.isSelf ? t('stories.mine') : peer.title)
+                  }
+                  title={
+                    peer.hasUnread
+                      ? t('stories.new_count', { count: formatNumber(peer.storyCount) })
+                      : t('stories.count', { count: formatNumber(peer.storyCount) })
+                  }
+                  className="w-16 shrink-0 flex flex-col items-center gap-1.5 cursor-pointer group"
                 >
-                  <div className="rounded-[12px] bg-dark-850 p-[1.5px]">
-                    <Avatar
-                      accountId={account?.id}
-                      peerId={peer.peerId}
-                      title={peer.title}
-                      size="sm"
-                    />
+                  <div
+                    className={`${isChannelOrGroup ? 'rounded-[14px]' : 'rounded-full'} p-[2px] transition-transform group-hover:scale-[1.03] ${
+                      peer.hasUnread || peer.isSelf
+                        ? 'bg-gradient-to-tr from-primary-500 via-fuchsia-500 to-amber-400'
+                        : 'bg-white/15'
+                    }`}
+                  >
+                    <div className={`${isChannelOrGroup ? 'rounded-[12px]' : 'rounded-full'} bg-dark-850 p-[1.5px]`}>
+                      <Avatar
+                        accountId={account?.id}
+                        peerId={peer.peerId}
+                        title={peer.title}
+                        size="sm"
+                        shape={isChannelOrGroup ? 'squircle' : 'circle'}
+                      />
+                    </div>
                   </div>
-                </div>
-                <span className="text-[10px] leading-4 text-gray-300 truncate w-full text-center">
-                  {peer.isSelf ? t('stories.mine') : peer.title}
-                </span>
-              </button>
-            ))}
+                  <span className="text-[10px] leading-4 text-gray-300 truncate w-full text-center">
+                    {peer.isSelf ? t('stories.mine') : peer.title}
+                  </span>
+                </button>
+              )
+            })}
           </div>
         </div>
       )}
