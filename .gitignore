@@ -6,12 +6,13 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# Build Outputs
+# Build Outputs & Crash Dumps
 dist/
 dist-electron/
 release/
 build/
 out/
+crash_dumps/
 
 # Portable User Data & Telegram Sessions (Crucial: Keep local sessions confidential)
 data/
@@ -39,8 +40,11 @@ Thumbs.db
 [Dd]esktop.ini
 .DS_Store
 
-# AI Agent Workspace (internal, not project source)
+# AI Agent Workspace & Internal Strategy/Reports (internal, not project source)
 .agents/
+_internal/
+docs/strategy/
+docs/research/
 ORIGINAL_REQUEST.md
 
 # Perpetual Engine local cache & state

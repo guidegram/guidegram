@@ -64,7 +64,7 @@ Guidegram/
 │   ├── App.tsx                 # Main layout & account dock
 │   └── index.css               # Tailwind CSS & design tokens
 ├── scripts/                    # Verification & packaging automation
-└── docs/strategy/              # Launch collateral & strategic playbooks
+└── docs/articles/              # Public technical architecture articles
 ```
 
 ---

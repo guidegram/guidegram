@@ -386,8 +386,6 @@ Join our global Telegram community to discuss features, report issues, get real-
 
 Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) for details on code standards, TypeScript guidelines, and our Pull Request workflow.
 
-For the long-term international launch strategy and competitive benchmarks, explore the [Strategy & Launch Documentation](docs/strategy/INDEX.md).
-
 ---
 
 ## 📜 License & Intellectual Property
