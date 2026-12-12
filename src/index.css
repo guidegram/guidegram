@@ -2238,6 +2238,47 @@ textarea:focus-visible {
   animation: hubPulseGlow 3s ease-in-out infinite;
 }
 
+/* ============================================================================
+   Telegram-Desktop-Grade Minimal Settings Viewport Normalization
+   ============================================================================ */
+.settings-minimal-viewport {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+}
+
+.settings-minimal-viewport::-webkit-scrollbar {
+  width: 5px;
+}
+
+.settings-minimal-viewport::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 9999px;
+}
+
+.settings-minimal-viewport .rounded-2xl {
+  border-radius: 0.75rem;
+}
+
+.settings-minimal-viewport .p-5 {
+  padding: 0.875rem;
+}
+
+.settings-minimal-viewport .p-4 {
+  padding: 0.75rem;
+}
+
+.settings-minimal-viewport > div.space-y-6,
+.settings-minimal-viewport > div.space-y-5 {
+  --tw-space-y-reverse: 0;
+  margin-top: 0;
+}
+
+.settings-minimal-viewport > div.space-y-6 > :not([hidden]) ~ :not([hidden]),
+.settings-minimal-viewport > div.space-y-5 > :not([hidden]) ~ :not([hidden]) {
+  margin-top: 1rem;
+}
+
+
 
 
 

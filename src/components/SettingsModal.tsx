@@ -119,6 +119,12 @@ import { copyTextToClipboard } from '../utils/clipboard'
 import { ActiveSessionsModal } from './ActiveSessionsModal'
 import { useIsMobile } from '../utils/useIsMobile'
 import { useModalStack } from '../utils/modalStack'
+import {
+  SettingsSection,
+  SettingsRow,
+  SettingsToggleRow,
+  SettingsCollapsibleGroup,
+} from './settings/SettingsPrimitives'
 
 interface SettingsModalProps {
   isOpen: boolean
@@ -183,39 +189,13 @@ interface ToggleItemProps {
 }
 
 const ToggleItem: React.FC<ToggleItemProps> = ({ title, desc, icon, checked, onChange }) => (
-  <motion.div
-    whileHover={{ scale: 1.01 }}
-    whileTap={{ scale: 0.985 }}
-    onClick={() => onChange(!checked)}
-    className="p-3 rounded-2xl bg-dark-800 hover:bg-dark-750 border border-white/5 flex items-center justify-between gap-3 cursor-pointer transition-colors select-none"
-  >
-    <div className="flex items-start gap-2.5 min-w-0">
-      <div
-        className={`p-2 rounded-xl shrink-0 mt-0.5 transition-colors ${
-          checked
-            ? 'bg-primary-600/20 text-primary-400 border border-primary-500/30'
-            : 'bg-dark-900 text-gray-500 border border-white/5'
-        }`}
-      >
-        {icon}
-      </div>
-      <div className="min-w-0">
-        <div className="text-xs font-semibold text-gray-200 truncate">{title}</div>
-        <div className="text-[11px] text-gray-400 leading-snug">{desc}</div>
-      </div>
-    </div>
-    <div
-      className={`w-10 h-5 rounded-full p-0.5 transition-colors shrink-0 flex items-center ${
-        checked ? 'bg-primary-600 justify-end' : 'bg-dark-950 justify-start border border-white/10'
-      }`}
-    >
-      <motion.div
-        layout
-        transition={{ type: 'spring', stiffness: 500, damping: 30 }}
-        className="w-4 h-4 rounded-full bg-white shadow-sm"
-      />
-    </div>
-  </motion.div>
+  <SettingsToggleRow
+    title={title}
+    subtitle={desc}
+    icon={icon}
+    checked={checked}
+    onChange={onChange}
+  />
 )
 
 type SettingsTab = 'profile' | 'features' | 'business' | 'premium' | 'smsjobs' | 'aicompose' | 'communities' | 'general' | 'notifications' | 'privacy' | 'chat' | 'mcp' | 'advanced'
@@ -238,6 +218,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const isMobile = useIsMobile(768)
 
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab || 'features')
+  const [settingsSearch, setSettingsSearch] = useState('')
 
   useEffect(() => {
     if (isOpen && initialTab) {
@@ -12283,117 +12264,160 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <motion.div
-        initial={{ opacity: 0, scale: 0.94, y: 12 }}
+        initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        transition={{ type: 'spring', damping: 26, stiffness: 360 }}
-        className="glass-modal w-full max-w-3xl rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl flex flex-col h-[92dvh] sm:h-[85vh] max-h-[750px] border border-white/10"
+        transition={{ type: 'spring', damping: 28, stiffness: 380 }}
+        className="glass-modal w-full max-w-3xl rounded-t-2xl sm:rounded-2xl overflow-hidden shadow-2xl flex flex-col h-[92dvh] sm:h-[85vh] max-h-[760px] border border-white/10"
         style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
       >
         {/* Mobile Drag Handle */}
         <div className="sm:hidden w-10 h-1 bg-white/20 rounded-full mx-auto mt-2 -mb-1" />
 
-        {/* Modal Header */}
-        <div className="px-6 py-4 border-b border-white/10 flex items-center justify-between bg-dark-900/60">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-primary-600/20 text-primary-400 flex items-center justify-center border border-primary-500/30">
-              <Settings className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="text-sm font-bold text-gray-100">{t('settings.title')}</div>
-              <div className="text-[10px] text-gray-400">
-                {isMobile
-                  ? isPersian
-                    ? t('settings.mobile_adv_title') || 'Guidegram Mobile Settings'
-                    : 'Guidegram Mobile Settings'
-                  : 'Telegram Desktop & Advanced Power Preferences'}
-              </div>
-            </div>
+        {/* Minimal Telegram-Style Modal Header */}
+        <div className="px-4 py-3 border-b border-white/[0.06] flex items-center justify-between bg-dark-900/80">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Settings className="w-4 h-4 text-primary-400 shrink-0" />
+            <h2 className="text-[14px] font-semibold text-gray-100 truncate">
+              {t('settings.title')}
+            </h2>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 text-gray-400 hover:text-white rounded-xl hover:bg-white/5 transition-colors cursor-pointer"
+            aria-label="Close settings"
+            className="p-1.5 text-gray-400 hover:text-white rounded-lg hover:bg-white/[0.06] transition-colors cursor-pointer"
             title="Close (Esc)"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Modal Layout: Responsive Tabs (Horizontal on mobile, vertical on desktop) */}
+        {/* Modal Layout: Grouped Minimal Sidebar + Clean Content Viewport */}
         <div className="flex flex-col sm:flex-row flex-1 min-h-0 overflow-hidden">
           {/* Tab Navigation */}
-          <div className="w-full sm:w-56 bg-dark-900/60 border-b sm:border-b-0 sm:border-r border-white/5 p-2 sm:p-3 flex sm:flex-col gap-1.5 overflow-x-auto sm:overflow-y-auto shrink-0 select-none">
-            {[
-              { id: 'profile' as SettingsTab, label: t('app.my_profile'), icon: <User className="w-4 h-4" /> },
-              { id: 'business' as SettingsTab, label: t('settings.telegram_business'), icon: <Briefcase className="w-4 h-4" /> },
-              { id: 'premium' as SettingsTab, label: isPersian ? 'پرمیوم و بوست‌ها' : 'Premium & Boosts', icon: <Star className="w-4 h-4 text-amber-400" /> },
-              { id: 'smsjobs' as SettingsTab, label: isPersian ? 'رله پیامک (SMS Jobs)' : 'SMS Relay Jobs', icon: <Radio className="w-4 h-4 text-emerald-400" /> },
-              { id: 'aicompose' as SettingsTab, label: isPersian ? 'لحن و نگارش هوشمند (AI Compose)' : 'AI Compose & Tones', icon: <Sparkles className="w-4 h-4 text-purple-400" /> },
-              { id: 'communities' as SettingsTab, label: isPersian ? 'جامعه‌ها و هاب‌ها (Communities)' : 'Communities & Hubs', icon: <Users className="w-4 h-4 text-cyan-400" /> },
-              { id: 'general' as SettingsTab, label: t('settings.general'), icon: <Globe className="w-4 h-4" /> },
-              { id: 'notifications' as SettingsTab, label: t('settings.notifications'), icon: <Bell className="w-4 h-4" /> },
-              { id: 'privacy' as SettingsTab, label: t('settings.privacy'), icon: <ShieldCheck className="w-4 h-4" /> },
-              { id: 'chat' as SettingsTab, label: t('settings.chat_settings'), icon: <MessageSquare className="w-4 h-4" /> },
-              { id: 'features' as SettingsTab, label: isPersian ? 'قابلیت‌های گایدگرام' : 'Guidegram Features', icon: <Sparkles className="w-4 h-4 text-accent-cyan" /> },
-              { id: 'mcp' as SettingsTab, label: isPersian ? 'هوش مصنوعی و ایجنت‌های MCP' : 'AI & MCP Agents', icon: <Zap className="w-4 h-4 text-amber-400" /> },
-              { id: 'advanced' as SettingsTab, label: t('settings.advanced'), icon: <HardDrive className="w-4 h-4" /> },
-            ].map((tab) => {
-              const isActive = activeTab === tab.id
-              return (
+          <div className="w-full sm:w-52 bg-dark-900/50 border-b sm:border-b-0 sm:border-r border-white/[0.06] p-2 flex sm:flex-col gap-1 overflow-x-auto sm:overflow-y-auto shrink-0 select-none settings-minimal-viewport">
+            {/* Instant Tab Filter (Desktop) */}
+            <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 mb-1 rounded-lg bg-dark-950/70 border border-white/[0.06] focus-within:border-primary-500/50">
+              <Search className="w-3.5 h-3.5 text-gray-500 shrink-0" />
+              <input
+                type="text"
+                value={settingsSearch}
+                onChange={(e) => setSettingsSearch(e.target.value)}
+                placeholder={isPersian ? 'جستجو در تنظیمات...' : 'Search settings...'}
+                className="w-full bg-transparent text-[12px] text-gray-200 placeholder:text-gray-500 focus:outline-none"
+              />
+              {settingsSearch && (
                 <button
-                  key={tab.id}
                   type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`shrink-0 relative flex items-center gap-2 px-3 py-2 sm:py-2.5 rounded-xl text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap ${
-                    isActive ? 'text-white' : 'text-gray-300 hover:text-white hover:bg-white/5'
-                  }`}
+                  onClick={() => setSettingsSearch('')}
+                  className="text-gray-500 hover:text-gray-300 cursor-pointer"
                 >
-                  {isActive && (
-                    <motion.div
-                      layoutId="activeSettingsTabPill"
-                      className="absolute inset-0 bg-primary-600 rounded-xl shadow-sm"
-                      transition={{ type: 'spring', stiffness: 500, damping: 35 }}
-                    />
-                  )}
-                  <span className="relative z-10 flex items-center gap-2 truncate">
-                    {tab.icon}
-                    <span>{tab.label}</span>
-                  </span>
+                  <X className="w-3 h-3" />
                 </button>
-              )
-            })}
+              )}
+            </div>
 
-            {/* Desktop Only: Update Check Footer */}
-            <div
+            {(() => {
+              const q = settingsSearch.trim().toLowerCase()
+              const navGroups: Array<{
+                group: string
+                items: Array<{ id: SettingsTab; label: string; keywords: string; icon: React.ReactNode }>
+              }> = [
+                {
+                  group: isPersian ? 'حساب کاربری' : 'Account',
+                  items: [
+                    { id: 'profile', label: t('app.my_profile') || 'My Profile', keywords: 'profile account user phone logout', icon: <User className="w-4 h-4" /> },
+                    { id: 'business', label: t('settings.telegram_business') || 'Telegram Business', keywords: 'business hours location intro links', icon: <Briefcase className="w-4 h-4" /> },
+                    { id: 'premium', label: isPersian ? 'پرمیوم و بوست‌ها' : 'Premium & Boosts', keywords: 'premium stars boosts gifts', icon: <Star className="w-4 h-4" /> },
+                  ],
+                },
+                {
+                  group: isPersian ? 'تنظیمات اصلی' : 'Preferences',
+                  items: [
+                    { id: 'general', label: t('settings.general') || 'General', keywords: 'general language translation startup tray', icon: <Globe className="w-4 h-4" /> },
+                    { id: 'notifications', label: t('settings.notifications') || 'Notifications & Sounds', keywords: 'notifications sounds badge mute', icon: <Bell className="w-4 h-4" /> },
+                    { id: 'privacy', label: t('settings.privacy') || 'Privacy & Security', keywords: 'privacy security passcode 2fa sessions passkey', icon: <ShieldCheck className="w-4 h-4" /> },
+                    { id: 'chat', label: t('settings.chat_settings') || 'Chat Settings', keywords: 'chat theme wallpaper font bubble animation', icon: <MessageSquare className="w-4 h-4" /> },
+                  ],
+                },
+                {
+                  group: isPersian ? 'هوش مصنوعی و ابزارها' : 'Guidegram & AI',
+                  items: [
+                    { id: 'features', label: isPersian ? 'قابلیت‌های گایدگرام' : 'Guidegram Features', keywords: 'guidegram ghost stealth radar shield deleted', icon: <Sparkles className="w-4 h-4" /> },
+                    { id: 'aicompose', label: isPersian ? 'نگارش هوشمند' : 'AI Compose & Tones', keywords: 'ai compose tone rewrite', icon: <Edit3 className="w-4 h-4" /> },
+                    { id: 'mcp', label: isPersian ? 'ایجنت‌های MCP' : 'AI & MCP Agents', keywords: 'mcp ai agent server bridge', icon: <Zap className="w-4 h-4" /> },
+                    { id: 'communities', label: isPersian ? 'جامعه‌ها و هاب‌ها' : 'Communities & Hubs', keywords: 'communities hubs groups', icon: <Users className="w-4 h-4" /> },
+                    { id: 'smsjobs', label: isPersian ? 'رله پیامک' : 'SMS Relay Jobs', keywords: 'sms relay jobs', icon: <Radio className="w-4 h-4" /> },
+                  ],
+                },
+                {
+                  group: isPersian ? 'سیستم' : 'System',
+                  items: [
+                    { id: 'advanced', label: t('settings.advanced') || 'Advanced & Data', keywords: 'advanced storage cache proxy network download', icon: <HardDrive className="w-4 h-4" /> },
+                  ],
+                },
+              ]
+
+              return navGroups.map((grp, grpIdx) => {
+                const filtered = q
+                  ? grp.items.filter(
+                      (item) =>
+                        item.label.toLowerCase().includes(q) ||
+                        item.keywords.includes(q) ||
+                        item.id.includes(q)
+                    )
+                  : grp.items
+                if (filtered.length === 0) return null
+                return (
+                  <React.Fragment key={grp.group}>
+                    {grpIdx > 0 && <div className="hidden sm:block my-1 border-t border-white/[0.05]" />}
+                    {filtered.map((tab) => {
+                      const isActive = activeTab === tab.id
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setActiveTab(tab.id)}
+                          className={`shrink-0 relative flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[12.5px] cursor-pointer transition-colors whitespace-nowrap ${
+                            isActive
+                              ? 'bg-primary-500/15 text-primary-300 font-semibold'
+                              : 'text-gray-300 hover:text-white hover:bg-white/[0.04] font-medium'
+                          }`}
+                        >
+                          {isActive && (
+                            <span className="hidden sm:block absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r-full bg-primary-400" />
+                          )}
+                          <span className={`shrink-0 ${isActive ? 'text-primary-400' : 'text-gray-400'}`}>
+                            {tab.icon}
+                          </span>
+                          <span className="truncate">{tab.label}</span>
+                        </button>
+                      )
+                    })}
+                  </React.Fragment>
+                )
+              })
+            })()}
+
+            {/* Desktop Only: Minimal Update Footer */}
+            <button
+              type="button"
               onClick={handleManualCheckUpdates}
               title="Click to check for software updates"
-              className="hidden sm:block mt-auto pt-3 border-t border-white/5 space-y-1 p-2 rounded-xl hover:bg-white/5 transition-all cursor-pointer group"
+              className="hidden sm:flex items-center justify-between mt-auto pt-2.5 border-t border-white/[0.05] px-2 py-1.5 rounded-lg hover:bg-white/[0.04] transition-colors cursor-pointer text-left"
             >
-              <div className="px-1 py-0.5 text-[11px] text-gray-400 font-mono flex items-center justify-between">
-                <span className="font-bold text-gray-200 group-hover:text-primary-400 transition-colors flex items-center gap-1.5">
-                  <span>v{appVersion}</span>
-                  {checkingUpdate && (
-                    <RefreshCw className="w-3 h-3 text-primary-400 animate-spin" />
-                  )}
-                </span>
-                <span className="px-1.5 py-0.5 text-[9px] font-bold rounded-md bg-emerald-500/15 text-emerald-400 border border-emerald-500/25">
-                  Layer 229+
-                </span>
-              </div>
-              <div className="px-1 text-[10px] text-gray-400 flex items-center gap-1.5">
-                <span className={`w-1.5 h-1.5 rounded-full ${checkingUpdate ? 'bg-primary-400 animate-ping' : 'bg-emerald-400 animate-pulse'}`} />
-                <span className="truncate">
-                  {checkingUpdate
-                    ? 'Checking updates...'
-                    : updateCheckResult
-                    ? updateCheckResult
-                    : 'Click to check updates'}
-                </span>
-              </div>
-            </div>
+              <span className="text-[11px] font-mono text-gray-400 flex items-center gap-1.5">
+                <span className={`w-1.5 h-1.5 rounded-full ${checkingUpdate ? 'bg-primary-400 animate-ping' : 'bg-emerald-400'}`} />
+                <span>v{appVersion}</span>
+              </span>
+              <span className="text-[10px] text-gray-500 truncate max-w-[90px]">
+                {checkingUpdate ? 'Checking...' : updateCheckResult || 'Layer 229+'}
+              </span>
+            </button>
           </div>
 
           {/* Right Tab Content Viewport */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 sm:space-y-6">
+          <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 settings-minimal-viewport">
             {/* TAB: MY PROFILE */}
             {activeTab === 'profile' && (
               <div className="space-y-4 animate-in fade-in duration-100">
@@ -14367,7 +14391,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 {/* Master Switches */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <SettingsSection title={isPersian ? 'تنظیمات اعلان' : 'Notifications'}>
                   <ToggleItem
                     title={t('settings.hud_enable_title') || "Floating Notifications (HUD)"}
                     desc={t('settings.hud_enable_desc') || "Display smooth floating notification cards in screen corner"}
@@ -14396,7 +14420,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     checked={notificationFlashTaskbar}
                     onChange={setNotificationFlashTaskbar}
                   />
-                </div>
+                </SettingsSection>
 
                 {/* Chat Categories Matrix */}
                 <div className="p-3.5 rounded-2xl bg-dark-800 border border-white/5 space-y-3">
@@ -15279,8 +15303,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 {/* Section: Extended Privacy & Anti-Fingerprinting */}
-                <div className="space-y-2.5 pt-3 border-t border-white/5">
-                  <div className="text-xs font-bold text-gray-300">Advanced Extended Privacy</div>
+                <SettingsSection title={isPersian ? 'حریم خصوصی پیشرفته' : 'Extended Privacy'}>
                   <ToggleItem
                     title={t('app.ghost_mode')}
                     desc="Read messages without sending read receipts or online status"
@@ -15302,13 +15325,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     checked={antiFingerprinting}
                     onChange={setAntiFingerprinting}
                   />
-                </div>
+                </SettingsSection>
 
                 {/* Section: Sensitive Content & Global Privacy (MTProto Layer 232) */}
-                <div className="space-y-2.5 pt-3 border-t border-white/5">
-                  <div className="text-xs font-bold text-gray-300">
-                    {isPersian ? 'محتوای حساس و حریم خصوصی سراسری' : 'Sensitive Content & Global Rules'}
-                  </div>
+                <SettingsSection title={isPersian ? 'محتوای حساس و قوانین سراسری' : 'Sensitive Content & Global Rules'}>
                   <ToggleItem
                     title={isPersian ? 'نمایش محتوای حساس' : 'Disable filtering'}
                     desc={isPersian ? 'نمایش رسانه‌های حساس در کانال‌های عمومی روی تمام دستگاه‌ها' : 'Display sensitive media in public channels on all your devices'}
@@ -15323,7 +15343,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     checked={archiveAndMuteNonContacts}
                     onChange={(checked) => setArchiveAndMuteNonContacts(checked)}
                   />
-                </div>
+                </SettingsSection>
 
                 {/* Section: Passkeys & Notification Exceptions (MTProto Layer 232 Microphase 014) */}
                 <div className="space-y-3 pt-3 border-t border-white/5">
@@ -15641,14 +15661,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
-                {/* Advanced Chat Enhancements */}
-                <div className="space-y-3 pt-3 border-t border-white/5">
-                  <div className="text-xs font-bold text-gray-200 flex items-center gap-2">
-                    <Zap className="w-4 h-4 text-accent-cyan" />
-                    <span>Advanced Chat Enhancements</span>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {/* Advanced Chat Enhancements (Minimal Telegram List) */}
+                <SettingsSection title={isPersian ? 'بهینه‌سازی گفتگو' : 'Chat Enhancements'}>
                     <ToggleItem
                       title="Show Chat ID"
                       desc="Display Chat ID badge in header & list with 1-click copy"
@@ -15796,58 +15810,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                     <ToggleItem
                       title="Composer Send Animation"
-                      desc="Smooth flight micro-animation when sending messages. Disable for instant terminal-like sending without disabling reactions or particles."
+                      desc="Smooth flight micro-animation when sending messages"
                       icon={<Send className="w-3.5 h-3.5 text-accent-cyan" />}
                       checked={composerSendAnimation}
                       onChange={setComposerSendAnimation}
                     />
-                  </div>
+                  </SettingsSection>
 
-                  {/* Message Font Size (Text Scaling) */}
-                  <div className="p-4 rounded-2xl bg-dark-800 border border-white/5 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2 text-xs font-bold text-gray-200">
-                        <Type className="w-4 h-4 text-accent-cyan" />
-                        <span>Message Font Size</span>
+                  {/* Compact Appearance & Shortcuts Section */}
+                  <SettingsSection title={isPersian ? 'ظاهر پیام‌ها و میانبرها' : 'Appearance & Shortcuts'}>
+                    <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <Type className="w-4 h-4 text-gray-400 shrink-0" />
+                        <span className="text-[13px] font-medium text-gray-100">Message Font Size</span>
                       </div>
-                      <span className="text-xs font-mono font-bold text-primary-400 bg-primary-500/10 px-2.5 py-0.5 rounded-lg border border-primary-500/20">
-                        {chatFontSize}px
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2 pt-1">
-                      {[12, 13, 14, 15, 16, 18].map((size) => (
-                        <button
-                          key={size}
-                          type="button"
-                          onClick={() => setChatFontSize(size)}
-                          className={`flex-1 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                            chatFontSize === size
-                              ? 'bg-primary-600 text-white shadow-glow'
-                              : 'bg-dark-900 text-gray-400 hover:text-gray-200 border border-white/5 hover:border-white/10'
-                          }`}
-                        >
-                          {size}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Custom Bubble Theming (Radius & Padding) */}
-                  <div className="p-4 rounded-2xl bg-dark-800 border border-white/5 space-y-4">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2 text-xs font-bold text-gray-200">
-                        <Paintbrush className="w-4 h-4 text-accent-cyan" />
-                        <span>Chat Bubble Geometry & Rhythm</span>
+                      <div className="flex items-center gap-1">
+                        {[12, 13, 14, 15, 16, 18].map((size) => (
+                          <button
+                            key={size}
+                            type="button"
+                            onClick={() => setChatFontSize(size)}
+                            className={`px-2 py-1 rounded-md text-[11.5px] font-medium transition-colors cursor-pointer ${
+                              chatFontSize === size
+                                ? 'bg-primary-600 text-white'
+                                : 'text-gray-400 hover:text-white hover:bg-white/[0.06]'
+                            }`}
+                          >
+                            {size}
+                          </button>
+                        ))}
                       </div>
                     </div>
 
-                    {/* Corner Radius Slider */}
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-gray-300">Corner Radius</span>
-                        <span className="font-mono text-accent-cyan font-bold bg-accent-cyan/10 px-2 py-0.5 rounded-md border border-accent-cyan/20">
-                          {bubbleRadius}px
-                        </span>
+                    <div className="px-3.5 py-2.5 space-y-1.5">
+                      <div className="flex items-center justify-between text-[13px]">
+                        <span className="font-medium text-gray-100">Bubble Corner Radius</span>
+                        <span className="font-mono text-[12px] text-primary-400">{bubbleRadius}px</span>
                       </div>
                       <input
                         type="range"
@@ -15856,22 +15854,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         step={2}
                         value={bubbleRadius}
                         onChange={(e) => setBubbleRadius(Number(e.target.value))}
-                        className="w-full accent-primary-500 cursor-pointer h-1.5 bg-dark-900 rounded-lg appearance-none"
+                        className="w-full accent-primary-500 cursor-pointer h-1 bg-dark-900 rounded-lg appearance-none"
                       />
-                      <div className="flex justify-between text-[10px] text-gray-500 font-mono">
-                        <span>Crisp (4px)</span>
-                        <span>Telegram Classic (16px)</span>
-                        <span>Super Rounded (28px)</span>
-                      </div>
                     </div>
 
-                    {/* Bubble Padding Slider */}
-                    <div className="space-y-1.5 pt-2 border-t border-white/5">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-gray-300">Bubble Padding & Breathing Room</span>
-                        <span className="font-mono text-accent-cyan font-bold bg-accent-cyan/10 px-2 py-0.5 rounded-md border border-accent-cyan/20">
-                          {bubblePadding}px
-                        </span>
+                    <div className="px-3.5 py-2.5 space-y-1.5">
+                      <div className="flex items-center justify-between text-[13px]">
+                        <span className="font-medium text-gray-100">Bubble Padding</span>
+                        <span className="font-mono text-[12px] text-primary-400">{bubblePadding}px</span>
                       </div>
                       <input
                         type="range"
@@ -15880,37 +15870,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         step={2}
                         value={bubblePadding}
                         onChange={(e) => setBubblePadding(Number(e.target.value))}
-                        className="w-full accent-primary-500 cursor-pointer h-1.5 bg-dark-900 rounded-lg appearance-none"
+                        className="w-full accent-primary-500 cursor-pointer h-1 bg-dark-900 rounded-lg appearance-none"
                       />
-                      <div className="flex justify-between text-[10px] text-gray-500 font-mono">
-                        <span>Compact (6px)</span>
-                        <span>Balanced (10px)</span>
-                        <span>Spacious (20px)</span>
-                      </div>
                     </div>
-                  </div>
 
-                  {/* Keyboard Shortcuts Guide Button */}
-                  <div className="p-3 rounded-2xl bg-dark-800 border border-white/5 flex items-center justify-between">
-                    <div className="flex items-center gap-2 text-xs text-gray-300 font-medium">
-                      <Keyboard className="w-4 h-4 text-accent-amber" />
-                      <span>Keyboard Shortcuts Guide</span>
-                    </div>
-                    <button
-                      type="button"
+                    <SettingsRow
+                      icon={<Keyboard className="w-4 h-4" />}
+                      title="Keyboard Shortcuts"
+                      value="View"
+                      chevron
                       onClick={() => setShowShortcutsModal(true)}
-                      className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-dark-900 hover:bg-dark-750 text-gray-200 border border-white/10 transition-colors cursor-pointer"
-                    >
-                      View Shortcuts
-                    </button>
-                  </div>
+                    />
+                  </SettingsSection>
 
-                  {/* Layer 232 Messages Suite (Microphase 033): Invite Links, History Import, Web Auth & Chat Operations */}
-                  <div className="pt-4 border-t border-white/5 space-y-4">
-                    <div className="flex items-center gap-2 text-xs font-bold text-accent-cyan uppercase tracking-wider">
-                      <Sparkles className="w-4 h-4 text-accent-cyan" />
-                      <span>Messaging Core Suite (MTProto Layer 232)</span>
-                    </div>
+                  {/* Layer 232 Messages Suite (Collapsed by default for clean Telegram UX) */}
+                  <SettingsCollapsibleGroup
+                    title="Messaging Core Suite (MTProto Layer 232)"
+                    subtitle="Invite links, history import, web auth & forum topics"
+                    badge="Layer 232"
+                    icon={<Sparkles className="w-4 h-4" />}
+                  >
 
                     {/* 1. Chat Invite Link Inspector (messages.checkChatInvite) */}
                     <form onSubmit={handleCheckChatInvite} className="p-4 rounded-2xl bg-dark-800 border border-white/5 space-y-3">
@@ -16625,8 +16604,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         {forumTopicFeedback && <div className="text-[11px] text-sky-300">{forumTopicFeedback}</div>}
                       </form>
                     </div>
-                  </div>
-                </div>
+                </SettingsCollapsibleGroup>
               </div>
             )}
 
@@ -17975,6 +17953,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
+                {/* MTProto Layer 232 Power Suites (Collapsed by default for clean Telegram UX) */}
+                <SettingsSection title={isPersian ? 'ابزارهای پیشرفته MTProto لایه ۲۳۲' : 'MTProto Layer 232 Power Suites'}>
+                  <div className="p-2 space-y-2 bg-dark-900/30">
+                    <SettingsCollapsibleGroup
+                      title={isPersian ? 'پیام‌ها، استیکرها و محتوا (فاز ۳۹ تا ۷۰)' : 'Messages, Stickers & Content (32 Suites)'}
+                      subtitle={isPersian ? 'مدیریت پیام‌ها، واکنش‌ها، استیکرها، اینوایت‌ها و فکت‌چک' : 'Message editing, reactions, stickers, invites & fact-checks'}
+                      badge="32"
+                      icon={<MessageSquare className="w-4 h-4" />}
+                    >
                 {/* Microphase 039: Layer 232 Message & Content Editing Suite */}
                 <div className="p-4 bg-dark-850/80 rounded-2xl border border-white/5 space-y-4">
                   <div className="flex items-center justify-between">
@@ -25523,6 +25510,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
+                    </SettingsCollapsibleGroup>
+
+                    <SettingsCollapsibleGroup
+                      title={isPersian ? 'آپدیت‌ها، تصاویر، آپلود و راهنما (فاز ۷۱ تا ۷۸)' : 'Updates, Photos, Upload & Help (8 Suites)'}
+                      subtitle={isPersian ? 'همگام‌سازی PTS/QTS، پروفایل، آپلود فایل و وضعیت سرور' : 'PTS/QTS sync, photo tools, chunked upload & app logs'}
+                      badge="8"
+                      icon={<RefreshCw className="w-4 h-4" />}
+                    >
                 {/* Microphase 071: Updates Domain Suite Part 1 */}
                 <div className="p-4 rounded-2xl bg-white/[0.02] border border-white/5 flex flex-col gap-3">
                   <div className="flex items-center justify-between">
@@ -26627,6 +26622,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
+                    </SettingsCollapsibleGroup>
+
+                    <SettingsCollapsibleGroup
+                      title={isPersian ? 'کانال‌ها و سوپرگروه‌ها (فاز ۷۹ تا ۸۷)' : 'Channels & Supergroups (9 Suites)'}
+                      subtitle={isPersian ? 'ساخت کانال، ادمین‌ها، لینک بحث، گیگاگروپ و یوزرنیم' : 'Channel creation, admins, discussion groups & usernames'}
+                      badge="9"
+                      icon={<Megaphone className="w-4 h-4" />}
+                    >
                 {/* Microphase 079: Channels Domain Suite Part 1 */}
                 <div className="p-4 rounded-2xl bg-white/[0.02] border border-white/5 flex flex-col gap-3">
                   <div className="flex items-center justify-between">
@@ -28513,6 +28516,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
+                    </SettingsCollapsibleGroup>
+
+                    <SettingsCollapsibleGroup
+                      title={isPersian ? 'ربات‌ها و پرداخت‌ها (فاز ۸۸ تا ۹۷)' : 'Bots & Payments (10 Suites)'}
+                      subtitle={isPersian ? 'مدیریت ربات‌ها، دسترسی پیش‌فرض، استارز، فاکتور و Onramp' : 'Bot management, default rights, Stars, invoices & Onramp'}
+                      badge="10"
+                      icon={<Bot className="w-4 h-4" />}
+                    >
                 {/* Microphase 088 UI Card: Bots Domain Suite Part 1 (7 RPCs) */}
                 <div className="p-4 rounded-2xl bg-dark-800/80 border border-white/10 space-y-4 text-right" dir="rtl">
                   <div className="flex items-center justify-between border-b border-white/10 pb-3">
@@ -31226,19 +31237,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     )}
                   </div>
                 </div>
+                    </SettingsCollapsibleGroup>
+                  </div>
+                </SettingsSection>
               </div>
             )}
           </div>
         </div>
 
-        {/* Modal Footer */}
-        <div className="px-6 py-3.5 border-t border-white/10 bg-dark-900 flex items-center justify-between">
+        {/* Minimal Modal Footer */}
+        <div className="px-4 py-2.5 border-t border-white/[0.06] bg-dark-900/80 flex items-center justify-between">
           <div className="text-[11px] text-gray-500">
-            {isMobile ? 'Guidegram Mobile Edition' : 'Guidegram Desktop Edition'}
+            {isMobile ? 'Guidegram Mobile' : 'Guidegram Desktop'}
           </div>
           <button
+            type="button"
             onClick={handleSave}
-            className="px-5 py-2 rounded-xl text-xs font-semibold bg-primary-600 hover:bg-primary-500 text-white shadow-glow transition-all flex items-center gap-1.5 cursor-pointer"
+            className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-primary-600 hover:bg-primary-500 text-white transition-colors flex items-center gap-1.5 cursor-pointer"
           >
             {saved ? <Check className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
             <span>{saved ? t('app.copied') : t('app.save')}</span>
