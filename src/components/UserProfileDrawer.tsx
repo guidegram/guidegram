@@ -594,7 +594,7 @@ export const UserProfileDrawer: React.FC<UserProfileDrawerProps> = ({
               className="p-2.5 rounded-xl bg-primary-600/20 hover:bg-primary-600/35 border border-primary-500/30 text-primary-300 hover:text-white flex flex-col items-center gap-1 text-xs font-semibold transition-all cursor-pointer shadow-xs"
             >
               <MessageSquare className="w-4 h-4 text-primary-400" />
-              <span className="text-[11px] truncate">{t('user_profile.action_message')}</span>
+              <span className="text-[11px] truncate">{t('user_profile.message')}</span>
             </button>
 
             <button
@@ -610,7 +610,7 @@ export const UserProfileDrawer: React.FC<UserProfileDrawerProps> = ({
               className="p-2.5 rounded-xl bg-accent-cyan/15 hover:bg-accent-cyan/30 border border-accent-cyan/30 text-accent-cyan hover:text-white flex flex-col items-center gap-1 text-xs font-semibold transition-all cursor-pointer shadow-xs"
             >
               <Search className="w-4 h-4 text-accent-cyan" />
-              <span className="text-[11px] truncate">{t('user_profile.action_search')}</span>
+              <span className="text-[11px] truncate">{t('user_profile.search')}</span>
             </button>
 
             <button
@@ -625,7 +625,7 @@ export const UserProfileDrawer: React.FC<UserProfileDrawerProps> = ({
               className="p-2.5 rounded-xl bg-accent-violet/15 hover:bg-accent-violet/30 border border-accent-violet/30 text-accent-violet hover:text-white flex flex-col items-center gap-1 text-xs font-semibold transition-all cursor-pointer shadow-xs"
             >
               <AtSign className="w-4 h-4 text-accent-violet" />
-              <span className="text-[11px] truncate">{t('user_profile.action_mention')}</span>
+              <span className="text-[11px] truncate">{t('user_profile.mention')}</span>
             </button>
 
             <button
@@ -796,8 +796,8 @@ export const UserProfileDrawer: React.FC<UserProfileDrawerProps> = ({
                 )}
                 <span>
                   {details?.isBlocked
-                    ? t('user_profile.unblock_btn')
-                    : t('user_profile.block_btn')}
+                    ? t('user_profile.unblock_user')
+                    : t('user_profile.block_user')}
                 </span>
               </span>
               <span className="text-[10px] opacity-70">
@@ -1020,18 +1020,20 @@ export const UserProfileDrawer: React.FC<UserProfileDrawerProps> = ({
                   <Users className="w-3.5 h-3.5" />
                   <span>{t('user_profile.mutual_groups')}</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setProfileTab('activity_radar')}
-                  className={`flex-1 py-1.5 rounded-lg font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                    profileTab === 'activity_radar'
-                      ? 'bg-accent-cyan/20 text-accent-cyan border border-accent-cyan/40 shadow-xs'
-                      : 'text-gray-400 hover:text-gray-200'
-                  }`}
-                >
-                  <Activity className="w-3.5 h-3.5" />
-                  <span>{t('user_profile.online_radar')}</span>
-                </button>
+                {(initialDetails?.isContact || details?.isContact) && (
+                  <button
+                    type="button"
+                    onClick={() => setProfileTab('activity_radar')}
+                    className={`flex-1 py-1.5 rounded-lg font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      profileTab === 'activity_radar'
+                        ? 'bg-accent-cyan/20 text-accent-cyan border border-accent-cyan/40 shadow-xs'
+                        : 'text-gray-400 hover:text-gray-200'
+                    }`}
+                  >
+                    <Activity className="w-3.5 h-3.5" />
+                    <span>{t('user_profile.online_radar')}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setProfileTab('saved_music')}
