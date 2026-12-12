@@ -44,9 +44,9 @@ export const DEFAULT_MEMORY_THRESHOLDS: MemoryThresholds = {
 }
 
 export const DEFAULT_TOTAL_RSS_THRESHOLDS: MemoryThresholds = {
-  warningMb: 750,
-  elevatedMb: 950,
-  criticalMb: 1200,
+  warningMb: 420,
+  elevatedMb: 520,
+  criticalMb: 680,
 }
 
 export interface MemoryUsageSnapshot {

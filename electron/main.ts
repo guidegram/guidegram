@@ -68,9 +68,11 @@ app.setAppUserModelId('com.guidegram.desktop')
 app.commandLine.appendSwitch('enable-gpu-rasterization')
 app.commandLine.appendSwitch('enable-zero-copy')
 app.commandLine.appendSwitch('enable-features', 'CanvasOopRasterization')
-// Cap V8 heap growth and limit spare renderer processes to curb RAM bloat
-app.commandLine.appendSwitch('js-flags', '--max-old-space-size=512')
+// Cap V8 heap growth, Chromium disk/media caches, and spare renderer processes to curb RAM bloat
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=384')
 app.commandLine.appendSwitch('renderer-process-limit', '2')
+app.commandLine.appendSwitch('disk-cache-size', '67108864')
+app.commandLine.appendSwitch('media-cache-size', '33554432')
 
 // WebRTC Media & Calling IP Leak Prevention (MM-015 / Layer 08)
 WebrtcSecurityGuard.applyCommandLineSwitches(app, false)
@@ -438,6 +440,8 @@ function createWindow() {
       if (mainWindow && !mainWindow.isDestroyed()) {
         IpcSecurityFilter.safeSend(mainWindow.webContents, 'system:memory-trim', { reason: 'window-minimized' })
       }
+      accountManager?.purgeStaleCaches?.()
+      swrCache.pruneExpired()
       memoryPressureManager.evaluatePressure().catch(() => {})
     } catch {}
   })
@@ -454,6 +458,8 @@ function createWindow() {
       if (mainWindow && !mainWindow.isDestroyed()) {
         IpcSecurityFilter.safeSend(mainWindow.webContents, 'system:memory-trim', { reason: 'window-hidden' })
       }
+      accountManager?.purgeStaleCaches?.()
+      swrCache.pruneExpired()
     } catch {}
   })
 

@@ -567,10 +567,13 @@ export const App: React.FC = () => {
         // 2. Otherwise respect payload's MTProto notify settings.
         // 3. Channels and bot accounts are muted by default.
         // 4. Private chats (PV) and groups are unmuted by default.
+        const isLeftChat = Boolean((payload as any)?.chatInfo?.isLeft)
         const payloadMuted = (payload as any)?.chatInfo?.isMuted
         let isChatMuted = false
 
-        if (targetDialog?.isMuted !== undefined) {
+        if (isLeftChat) {
+          isChatMuted = true
+        } else if (targetDialog?.isMuted !== undefined) {
           isChatMuted = Boolean(targetDialog.isMuted)
         } else if (payloadMuted !== undefined) {
           isChatMuted = Boolean(payloadMuted)
@@ -646,7 +649,7 @@ export const App: React.FC = () => {
         )
 
         let shouldNotify = false
-        if (!isCatchUp && !isStaleMessage && !isAlreadyRead && !isOutgoing && !isService && !isSilent && !isUserLookingAtChat && notifsAllowed) {
+        if (!isLeftChat && !isCatchUp && !isStaleMessage && !isAlreadyRead && !isOutgoing && !isService && !isSilent && !isUserLookingAtChat && notifsAllowed) {
           if (isChatMuted) {
             // Muted chats in Telegram ONLY notify on direct mentions/replies
             // For bot accounts, incoming bot traffic never notifies unless explicitly unmuted
@@ -795,6 +798,14 @@ export const App: React.FC = () => {
             (currentAcc?.id && isPeerMatch(chatId, currentAcc.id))
 
           const exists = list.some((d) => d.id === chatId || isPeerMatch(d.id, chatId))
+
+          if (isLeftChat) {
+            if (!exists) return prev
+            return {
+              ...prev,
+              [accountId]: list.filter((d) => d.id !== chatId && !isPeerMatch(d.id, chatId)),
+            }
+          }
 
           let updatedList: DialogItem[]
           if (!exists) {
@@ -1345,6 +1356,19 @@ export const App: React.FC = () => {
         }
       )
 
+      const unsubscribeMemoryTrim = window.guidegram.on('system:memory-trim', () => {
+        const currentId = activeChatIdRef.current
+        recentChatOrderRef.current = currentId ? [currentId] : []
+        setMessagesByChat((prev) => {
+          const keys = Object.keys(prev)
+          if (keys.length === 0) return prev
+          if (!currentId) return {}
+          const activeMsgs = prev[currentId]
+          if (keys.length === 1 && (!activeMsgs || activeMsgs.length <= 80)) return prev
+          return activeMsgs ? { [currentId]: activeMsgs.slice(-80) } : {}
+        })
+      })
+
       return () => {
         unsubscribeMsg?.()
         unsubscribeMsgDeleted?.()
@@ -1361,6 +1385,7 @@ export const App: React.FC = () => {
         unsubscribeDialogsUpdated?.()
         unsubscribeDraftUpdated?.()
         unsubscribeDeepLink?.()
+        unsubscribeMemoryTrim?.()
       }
     }
   }, [])
@@ -1795,9 +1820,9 @@ export const App: React.FC = () => {
 
         const next: Record<string, MessageItem[]> = { ...prev, [chatId]: merged }
         const keys = Object.keys(next)
-        // Memory guard: keep up to 30 recent chats in memory without wiping active history
-        if (keys.length > 30) {
-          const toEvict = keys.filter((k) => k !== chatId).slice(0, keys.length - 30)
+        // Memory guard: keep up to 10 recent chats in memory without wiping active history
+        if (keys.length > 10) {
+          const toEvict = keys.filter((k) => k !== chatId).slice(0, keys.length - 10)
           for (const k of toEvict) {
             delete next[k]
           }
@@ -1938,15 +1963,15 @@ export const App: React.FC = () => {
     setActiveChatId(chatId)
     setInitialScrollMsgId(targetMsgId ?? null)
     // LRU prune inactive chats in RAM so switching across many chats does not leak heap
-    recentChatOrderRef.current = [chatId, ...recentChatOrderRef.current.filter((id) => id !== chatId)].slice(0, 6)
+    recentChatOrderRef.current = [chatId, ...recentChatOrderRef.current.filter((id) => id !== chatId)].slice(0, 4)
     const keepSet = new Set(recentChatOrderRef.current)
     setMessagesByChat((prev) => {
       const keys = Object.keys(prev)
-      if (keys.length <= 6) return prev
+      if (keys.length <= 4) return prev
       const next: Record<string, MessageItem[]> = {}
       for (const k of keys) {
         if (keepSet.has(k)) {
-          next[k] = k === chatId ? prev[k] : prev[k].slice(-60)
+          next[k] = k === chatId ? prev[k] : prev[k].slice(-40)
         }
       }
       return next

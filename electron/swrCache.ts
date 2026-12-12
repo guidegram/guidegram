@@ -20,6 +20,7 @@ export interface SwrResult<T> {
  */
 export class SwrCacheManager {
   private static instance: SwrCacheManager
+  private static readonly MAX_ENTRIES = 120
   private cache = new Map<string, SwrCacheEntry<any>>()
   private inFlightRevalidations = new Map<string, Promise<any>>()
 
@@ -42,12 +43,37 @@ export class SwrCacheManager {
     staleTtlMs: number = 300_000
   ): void {
     if (!key || typeof key !== 'string') return
+    if (this.cache.has(key)) {
+      this.cache.delete(key)
+    } else if (this.cache.size >= SwrCacheManager.MAX_ENTRIES) {
+      this.pruneExpired()
+      while (this.cache.size >= SwrCacheManager.MAX_ENTRIES) {
+        const oldestKey = this.cache.keys().next().value
+        if (oldestKey === undefined) break
+        this.cache.delete(oldestKey)
+      }
+    }
     this.cache.set(key, {
       data,
       createdAt: Date.now(),
       freshTtlMs,
       staleTtlMs,
     })
+  }
+
+  /**
+   * Remove all entries whose staleTtlMs has expired to reclaim heap proactively.
+   */
+  public pruneExpired(): number {
+    const now = Date.now()
+    let removed = 0
+    for (const [k, entry] of this.cache.entries()) {
+      if (now - entry.createdAt > entry.staleTtlMs) {
+        this.cache.delete(k)
+        removed++
+      }
+    }
+    return removed
   }
 
   /**

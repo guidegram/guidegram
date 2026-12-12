@@ -1614,6 +1614,14 @@ export class AccountManager {
 
     // Start active-targeted throttled profile audit queue processor
     this.startAuditQueueProcessor()
+
+    // Periodic cache hygiene every 3 minutes to prevent unbounded map growth in long-running sessions
+    const cachePurgeTimer = setInterval(() => {
+      this.purgeStaleCaches()
+    }, 3 * 60 * 1000)
+    if (cachePurgeTimer.unref) {
+      cachePurgeTimer.unref()
+    }
   }
 
   public isContactPeer(accountId: string, peerId: string): boolean {
@@ -2894,6 +2902,18 @@ export class AccountManager {
     }
   }
 
+  private isNonMemberChatEntity(chat: any): boolean {
+    if (!chat) return false
+    const isGroupOrChannel =
+      chat.chatType === 'group' ||
+      chat.chatType === 'supergroup' ||
+      chat.chatType === 'channel' ||
+      Boolean(chat.isGroup) ||
+      Boolean(chat.isChannel)
+    if (!isGroupOrChannel) return false
+    return chat.isMember === false || Boolean(chat.left) || Boolean(chat.raw?.left)
+  }
+
   public async getDialogs(
     accountId: string,
     limit = 350,
@@ -3064,6 +3084,8 @@ export class AccountManager {
     try {
       const dialogs: DialogItem[] = []
       const seenIds = new Set<string>()
+      const serverLeftIds = new Set<string>()
+      let serverDialogCount = 0
 
       const iterParams: any = { limit }
       if (offsetDate && offsetDate > 0) {
@@ -3096,10 +3118,17 @@ export class AccountManager {
       }
 
       for await (const d of holder.client.iterDialogs(iterParams)) {
+        serverDialogCount++
         const peer = d.peer as any
         const peerId = peer.id.toString()
         if (seenIds.has(peerId)) continue
         seenIds.add(peerId)
+
+        if (this.isNonMemberChatEntity(peer)) {
+          serverLeftIds.add(peerId)
+          serverLeftIds.add(peerId.replace(/^-100/, '').replace(/^-/, ''))
+          continue
+        }
 
         const rawAccessHash = (peer.raw as any)?.accessHash || (peer.inputPeer as any)?.accessHash || (peer as any).accessHash
         if (rawAccessHash) {
@@ -3472,13 +3501,24 @@ export class AccountManager {
         dialogs.push(item)
       }
 
+      const isInitialDialogLoad = (!offsetDate || offsetDate === 0) && (!offsetId || offsetId === 0)
+      const serverFetchedAll = isInitialDialogLoad && serverDialogCount < limit
+
       // Ensure all chats present in local audit store are exposed as dialogs ONLY on initial load
-      if ((!offsetDate || offsetDate === 0) && (!offsetId || offsetId === 0)) {
+      if (isInitialDialogLoad) {
         try {
           const audit = this.store.loadAccountAudit(accountId)
           const cachedDialogs = this.store.loadDialogsCache(accountId) || []
           for (const [cId, msgs] of Object.entries(audit)) {
             if (seenIds.has(cId)) continue
+            const cleanCId = cId.replace(/^-100/, '').replace(/^-/, '')
+            if (serverLeftIds.has(cId) || serverLeftIds.has(cleanCId)) continue
+
+            const existingCached = cachedDialogs.find((d) => d.id === cId || d.id.replace(/^-100/, '').replace(/^-/, '') === cleanCId)
+            // Never resurrect unjoined groups/channels (e.g. channel comment discussion groups) from audit
+            if (cId.startsWith('-') && (!existingCached || serverFetchedAll)) {
+              continue
+            }
             seenIds.add(cId)
             const msgList = Object.values(msgs).sort((a, b) => (b.date - a.date) || (b.id - a.id))
             const topMsg = msgList[0]
@@ -3492,8 +3532,6 @@ export class AccountManager {
             // NEVER use topMsg.senderName, topMsg.senderAvatarUrl, or topMsg.senderUsername if topMsg is outgoing!
             // When outgoing, topMsg.sender is the current logged-in user.
             const incomingMsg = msgList.find((m) => !m.isOutgoing && m.senderName && !m.senderName.startsWith('کاربر ') && !m.senderName.startsWith('User '))
-            const cleanCId = cId.replace(/^-100/, '').replace(/^-/, '')
-            const existingCached = cachedDialogs.find((d) => d.id === cId || d.id.replace(/^-100/, '').replace(/^-/, '') === cleanCId)
 
             const contactName = this.getContactName(accountId, cId)
             let title = ''
@@ -3581,7 +3619,14 @@ export class AccountManager {
           const existingCached = this.store.loadDialogsCache(accountId) || []
           const mergedMap = new Map<string, DialogItem>()
           for (const cd of existingCached) {
-            if (cd.id) mergedMap.set(cd.id, cd)
+            if (!cd.id) continue
+            const bareCd = cd.id.replace(/^-100/, '').replace(/^-/, '')
+            if (serverLeftIds.has(cd.id) || serverLeftIds.has(bareCd)) continue
+            // If iterDialogs returned the full dialog list, prune stale groups/channels the user is no longer in
+            if (serverFetchedAll && (cd.isGroup || cd.isChannel || cd.id.startsWith('-')) && !seenIds.has(cd.id)) {
+              continue
+            }
+            mergedMap.set(cd.id, cd)
           }
           for (const nd of dialogs) {
             if (nd.id) {
@@ -4004,16 +4049,16 @@ export class AccountManager {
   }
 
   public purgeStaleCaches(): void {
-    this.trimMapToLimit(this.rawMessagesCache, 100, 50)
-    this.trimMapToLimit(this.peerPhotos, 150, 75)
-    this.trimMapToLimit(this.peerBigPhotos, 100, 50)
-    this.trimMapToLimit(this.avatarCache, 150, 75)
-    this.trimMapToLimit(this.thumbCache, 150, 75)
-    this.trimMapToLimit(this.mediaCache, 80, 40)
-    this.trimMapToLimit(this.customEmojiCache, 120, 60)
-    this.trimMapToLimit(this.botButtonCache, 60, 20)
-    if (this.failedMediaKeys.size > 2000) {
-      const keys = Array.from(this.failedMediaKeys).slice(0, this.failedMediaKeys.size - 1000)
+    this.trimMapToLimit(this.rawMessagesCache, 60, 30)
+    this.trimMapToLimit(this.peerPhotos, 100, 50)
+    this.trimMapToLimit(this.peerBigPhotos, 60, 30)
+    this.trimMapToLimit(this.avatarCache, 100, 50)
+    this.trimMapToLimit(this.thumbCache, 100, 50)
+    this.trimMapToLimit(this.mediaCache, 50, 25)
+    this.trimMapToLimit(this.customEmojiCache, 80, 40)
+    this.trimMapToLimit(this.botButtonCache, 40, 15)
+    if (this.failedMediaKeys.size > 1000) {
+      const keys = Array.from(this.failedMediaKeys).slice(0, this.failedMediaKeys.size - 500)
       for (const k of keys) this.failedMediaKeys.delete(k)
     }
   }
@@ -5590,12 +5635,7 @@ export class AccountManager {
     if (!holder?.client) throw new Error(`Account ${accountId} is not connected.`)
 
     try {
-      let inputPeer: any
-      try {
-        inputPeer = await holder.client.resolvePeer(chatId)
-      } catch (_) {
-        inputPeer = toRawPeer(chatId)
-      }
+      const inputPeer = await this.resolveInputPeer(accountId, chatId)
       let bufferData: Buffer | undefined = undefined
       if (typeof row === 'number' && typeof col === 'number') {
         bufferData = this.botButtonCache.get(`${chatId}_${messageId}_${row}_${col}`)
@@ -8242,19 +8282,29 @@ export class AccountManager {
     if (!holder?.client) throw new Error(`Account ${accountId} is not connected.`)
     try {
       const inputPeer = await this.resolveInputPeer(accountId, chatId)
-      if (inputPeer._ === 'inputPeerChannel') {
-        await holder.client.call({
-          _: 'channels.leaveChannel',
-          channel: { _: 'inputChannel', channelId: inputPeer.channelId, accessHash: inputPeer.accessHash },
-        })
-      } else if (inputPeer._ === 'inputPeerChat') {
-        await holder.client.call({
-          _: 'messages.deleteChatUser',
-          chatId: inputPeer.chatId,
-          userId: { _: 'inputUserSelf' },
-        })
-      } else {
-        await this.deleteChatHistory(accountId, chatId, true)
+      try {
+        if (inputPeer._ === 'inputPeerChannel') {
+          await holder.client.call({
+            _: 'channels.leaveChannel',
+            channel: { _: 'inputChannel', channelId: inputPeer.channelId, accessHash: inputPeer.accessHash },
+          })
+        } else if (inputPeer._ === 'inputPeerChat') {
+          await holder.client.call({
+            _: 'messages.deleteChatUser',
+            chatId: inputPeer.chatId,
+            userId: { _: 'inputUserSelf' },
+          })
+        } else {
+          await this.deleteChatHistory(accountId, chatId, true)
+        }
+      } catch (leaveErr: any) {
+        const msg = String(leaveErr?.message || leaveErr?.text || leaveErr || '')
+        const isAlreadyLeft =
+          msg.includes('USER_NOT_PARTICIPANT') ||
+          msg.includes('CHANNEL_PRIVATE') ||
+          msg.includes('CHAT_ID_INVALID') ||
+          msg.includes('PEER_ID_INVALID')
+        if (!isAlreadyLeft) throw leaveErr
       }
       const cleanPeerId = chatId.replace(/^-100/, '').replace(/^-/, '')
       try {
@@ -8263,6 +8313,9 @@ export class AccountManager {
           const next = cached.filter((d) => d.id !== chatId && d.id.replace(/^-100/, '').replace(/^-/, '') !== cleanPeerId)
           this.store.saveDialogsCache(accountId, next)
         }
+      } catch (_) {}
+      try {
+        this.store.removeAuditChat(accountId, chatId)
       } catch (_) {}
       return true
     } catch (err) {
@@ -18397,6 +18450,7 @@ export class AccountManager {
             for (const k of keys) this.rawMessagesCache.delete(k)
           }
         }
+        const isLeftChat = this.isNonMemberChatEntity(chat)
         this.store.recordMessage(accountId, chatId, item)
         if (isBotAccount) {
           this.store.recordBotMessage(accountId, chatId, item)
@@ -18404,51 +18458,58 @@ export class AccountManager {
         try {
           const cached = this.store.loadDialogsCache(accountId) || []
           const idx = cached.findIndex((d) => d.id === chatId || isPeerMatch(d.id, chatId))
-          const contactName = this.getContactName(accountId, chatId)
-          const fallbackTitle = contactName || (chat
-            ? formatEntityName(chat, 'Chat')
-            : (!item.isOutgoing && item.senderName ? item.senderName : (chatId.startsWith('-') ? `گروه ${chatId}` : `کاربر ${chatId}`)))
-          const cleanAvatar = !item.isOutgoing && item.senderAvatarUrl && item.senderAvatarUrl.length > 2000
-            ? item.senderAvatarUrl
-            : undefined
-          const msgDateMs = item.date ? (item.date < 1e11 ? item.date * 1000 : item.date) : Date.now()
-          if (idx >= 0) {
-            const currentTitle = cached[idx].title
-            const resolvedTitle = contactName || ((currentTitle && !currentTitle.startsWith('کاربر ') && !currentTitle.startsWith('User ')) ? currentTitle : fallbackTitle)
-            cached[idx] = {
-              ...cached[idx],
-              title: resolvedTitle,
-              avatarUrl: cleanAvatar || cached[idx].avatarUrl,
-              lastMessageText: item.text || (item.mediaType ? `[${item.mediaType}]` : ''),
-              lastMessageEntities: entities,
-              lastMessageDate: msgDateMs,
-              lastMessageId: item.id,
-              lastMessageIsOutgoing: item.isOutgoing,
-              lastMessageRead: item.isOutgoing,
-              unreadCount: (cached[idx].unreadCount || 0) + (item.isOutgoing ? 0 : 1),
+          if (isLeftChat) {
+            if (idx >= 0) {
+              cached.splice(idx, 1)
+              this.store.saveDialogsCache(accountId, cached)
             }
           } else {
-            cached.unshift({
-              id: chatId,
-              accountId,
-              title: fallbackTitle,
-              avatarUrl: cleanAvatar,
-              unreadCount: item.isOutgoing ? 0 : 1,
-              lastMessageText: item.text || (item.mediaType ? `[${item.mediaType}]` : ''),
-              lastMessageEntities: entities,
-              lastMessageDate: msgDateMs,
-              lastMessageId: item.id,
-              lastMessageIsOutgoing: item.isOutgoing,
-              lastMessageRead: item.isOutgoing,
-              isUser: !chatId.startsWith('-'),
-              isGroup: chatId.startsWith('-') && !chatId.startsWith('-100'),
-              isChannel: chatId.startsWith('-100'),
-              isBot: false,
-              isPinned: false,
-              isMuted: isChatMuted,
-            })
+            const contactName = this.getContactName(accountId, chatId)
+            const fallbackTitle = contactName || (chat
+              ? formatEntityName(chat, 'Chat')
+              : (!item.isOutgoing && item.senderName ? item.senderName : (chatId.startsWith('-') ? `گروه ${chatId}` : `کاربر ${chatId}`)))
+            const cleanAvatar = !item.isOutgoing && item.senderAvatarUrl && item.senderAvatarUrl.length > 2000
+              ? item.senderAvatarUrl
+              : undefined
+            const msgDateMs = item.date ? (item.date < 1e11 ? item.date * 1000 : item.date) : Date.now()
+            if (idx >= 0) {
+              const currentTitle = cached[idx].title
+              const resolvedTitle = contactName || ((currentTitle && !currentTitle.startsWith('کاربر ') && !currentTitle.startsWith('User ')) ? currentTitle : fallbackTitle)
+              cached[idx] = {
+                ...cached[idx],
+                title: resolvedTitle,
+                avatarUrl: cleanAvatar || cached[idx].avatarUrl,
+                lastMessageText: item.text || (item.mediaType ? `[${item.mediaType}]` : ''),
+                lastMessageEntities: entities,
+                lastMessageDate: msgDateMs,
+                lastMessageId: item.id,
+                lastMessageIsOutgoing: item.isOutgoing,
+                lastMessageRead: item.isOutgoing,
+                unreadCount: (cached[idx].unreadCount || 0) + (item.isOutgoing ? 0 : 1),
+              }
+            } else {
+              cached.unshift({
+                id: chatId,
+                accountId,
+                title: fallbackTitle,
+                avatarUrl: cleanAvatar,
+                unreadCount: item.isOutgoing ? 0 : 1,
+                lastMessageText: item.text || (item.mediaType ? `[${item.mediaType}]` : ''),
+                lastMessageEntities: entities,
+                lastMessageDate: msgDateMs,
+                lastMessageId: item.id,
+                lastMessageIsOutgoing: item.isOutgoing,
+                lastMessageRead: item.isOutgoing,
+                isUser: !chatId.startsWith('-'),
+                isGroup: chatId.startsWith('-') && !chatId.startsWith('-100'),
+                isChannel: chatId.startsWith('-100'),
+                isBot: false,
+                isPinned: false,
+                isMuted: isChatMuted,
+              })
+            }
+            this.store.saveDialogsCache(accountId, cached)
           }
-          this.store.saveDialogsCache(accountId, cached)
         } catch (_) {}
 
         // Ultra-fast auto-download for incoming photos in private chats so they are preserved locally even if deleted
@@ -18496,7 +18557,8 @@ export class AccountManager {
                   this.isContactPeer(accountId, chatId) ||
                   (senderIdStr && this.isContactPeer(accountId, senderIdStr))
                 ),
-                isMuted: isChatMuted,
+                isMuted: isLeftChat ? true : isChatMuted,
+                isLeft: isLeftChat,
               }
             : undefined,
         })

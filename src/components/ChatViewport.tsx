@@ -94,29 +94,29 @@ import { DialogItem, MessageItem, ChatDetails, MessageEntityItem, WebPagePreview
 import lottie from 'lottie-web'
 import { Avatar } from './Avatar'
 import { VideoPlayer } from './VideoPlayer'
-import { InstantViewModal } from './InstantViewModal'
-import { ExportChatModal } from './ExportChatModal'
-import { GroupStatsModal } from './GroupStatsModal'
+const InstantViewModal = React.lazy(() => import('./InstantViewModal').then((m) => ({ default: m.InstantViewModal })))
+const ExportChatModal = React.lazy(() => import('./ExportChatModal').then((m) => ({ default: m.ExportChatModal })))
+const GroupStatsModal = React.lazy(() => import('./GroupStatsModal').then((m) => ({ default: m.GroupStatsModal })))
 import { ForumTopicsBar } from './ForumTopicsBar'
-import { ForumTopicsModal } from './ForumTopicsModal'
-import { ScheduledMessagesModal } from './ScheduledMessagesModal'
+const ForumTopicsModal = React.lazy(() => import('./ForumTopicsModal').then((m) => ({ default: m.ForumTopicsModal })))
+const ScheduledMessagesModal = React.lazy(() => import('./ScheduledMessagesModal').then((m) => ({ default: m.ScheduledMessagesModal })))
 import { StickerPickerDrawer } from './StickerPickerDrawer'
 import { MediaPickerDrawer } from './MediaPickerDrawer'
 import { SharedMediaDrawer } from './SharedMediaDrawer'
 import { ChatSearchResultsDrawer } from './ChatSearchResultsDrawer'
 import { PollWidget } from './PollWidget'
-import { CreatePollModal } from './CreatePollModal'
-import { MiniAppModal } from './MiniAppModal'
-import { AdminLogModal } from './AdminLogModal'
-import { ChatMembersModal } from './ChatMembersModal'
-import { ChatSettingsModal } from './ChatSettingsModal'
-import { ChatInviteLinksModal } from './ChatInviteLinksModal'
-import { PaidReactionModal } from './PaidReactionModal'
-import { StarGiftsModal } from './StarGiftsModal'
+const CreatePollModal = React.lazy(() => import('./CreatePollModal').then((m) => ({ default: m.CreatePollModal })))
+const MiniAppModal = React.lazy(() => import('./MiniAppModal').then((m) => ({ default: m.MiniAppModal })))
+const AdminLogModal = React.lazy(() => import('./AdminLogModal').then((m) => ({ default: m.AdminLogModal })))
+const ChatMembersModal = React.lazy(() => import('./ChatMembersModal').then((m) => ({ default: m.ChatMembersModal })))
+const ChatSettingsModal = React.lazy(() => import('./ChatSettingsModal').then((m) => ({ default: m.ChatSettingsModal })))
+const ChatInviteLinksModal = React.lazy(() => import('./ChatInviteLinksModal').then((m) => ({ default: m.ChatInviteLinksModal })))
+const PaidReactionModal = React.lazy(() => import('./PaidReactionModal').then((m) => ({ default: m.PaidReactionModal })))
+const StarGiftsModal = React.lazy(() => import('./StarGiftsModal').then((m) => ({ default: m.StarGiftsModal })))
 import { LiquidGiftOrbit } from './effects/LiquidGiftOrbit'
-import { SecretChatFingerprintModal } from './SecretChatFingerprintModal'
-import { GameScoreModal } from './GameScoreModal'
-import { AutoDeleteModal } from './AutoDeleteModal'
+const SecretChatFingerprintModal = React.lazy(() => import('./SecretChatFingerprintModal').then((m) => ({ default: m.SecretChatFingerprintModal })))
+const GameScoreModal = React.lazy(() => import('./GameScoreModal').then((m) => ({ default: m.GameScoreModal })))
+const AutoDeleteModal = React.lazy(() => import('./AutoDeleteModal').then((m) => ({ default: m.AutoDeleteModal })))
 import { ChatThemeModal, OFFICIAL_CHAT_THEMES } from './chat/ChatThemeModal'
 import { BusinessSettingsModal } from './chat/BusinessSettingsModal'
 import { ChannelBoostModal } from './chat/ChannelBoostModal'
@@ -130,7 +130,7 @@ import { QuickRepliesPanel } from './chat/QuickRepliesPanel'
 import { InteractiveSpoiler } from './chat/InteractiveSpoiler'
 import { SavedMessagesBar } from './SavedMessagesBar'
 import { GroupCallBar } from './GroupCallBar'
-import { GroupCallModal } from './GroupCallModal'
+const GroupCallModal = React.lazy(() => import('./GroupCallModal').then((m) => ({ default: m.GroupCallModal })))
 import { AudioResourceManager, VoiceVisualizerSession } from '../utils/audioResourceManager'
 import { audioLifecycleGuard } from '../utils/audioLifecycleGuard'
 import { BotIntroCard } from './chat/BotIntroCard'
@@ -148,9 +148,9 @@ import { computeMediaBoxDimensions } from '../utils/mediaDimensions'
 import { isAnimationMedia, partitionMediaIntoTelegramAlbums } from '../utils/telegramMediaGroupEngine'
 import { triggerReactionBurst } from '../utils/triggerReactionBurst'
 import { TelegramReactionEngine } from '../services/telegramReactionEngine'
-import { MediaViewerModal } from './MediaViewerModal'
-import { ImageEditorModal } from './media/ImageEditorModal'
-import { SendMediaPreviewModal } from './media/SendMediaPreviewModal'
+const MediaViewerModal = React.lazy(() => import('./MediaViewerModal').then((m) => ({ default: m.MediaViewerModal })))
+const ImageEditorModal = React.lazy(() => import('./media/ImageEditorModal').then((m) => ({ default: m.ImageEditorModal })))
+const SendMediaPreviewModal = React.lazy(() => import('./media/SendMediaPreviewModal').then((m) => ({ default: m.SendMediaPreviewModal })))
 import { SmartContextMenu } from './SmartContextMenu'
 
 interface ChatViewportProps {
@@ -285,7 +285,24 @@ function extractFirstUrl(text: string): string | null {
   return url
 }
 
+const MAX_RENDERER_PREVIEW_CACHE = 80
 const rendererPreviewCache = new Map<string, WebPagePreview | null>()
+function setBoundedRendererPreviewCache(key: string, value: WebPagePreview | null) {
+  if (rendererPreviewCache.has(key)) rendererPreviewCache.delete(key)
+  while (rendererPreviewCache.size >= MAX_RENDERER_PREVIEW_CACHE) {
+    const oldest = rendererPreviewCache.keys().next().value
+    if (oldest === undefined) break
+    rendererPreviewCache.delete(oldest)
+  }
+  rendererPreviewCache.set(key, value)
+}
+
+if (typeof window !== 'undefined' && (window as any).guidegram?.on) {
+  ;(window as any).guidegram.on('system:memory-trim', () => {
+    rendererPreviewCache.clear()
+    customEmojiPayloadCache.clear()
+  })
+}
 
 interface LinkPreviewCardProps {
   url: string
@@ -314,11 +331,11 @@ const LinkPreviewCard: React.FC<LinkPreviewCardProps> = React.memo(({ url, exist
         .getLinkPreview(url, accountId)
         .then((res) => {
           if (!isMounted) return
-          rendererPreviewCache.set(url, res)
+          setBoundedRendererPreviewCache(url, res)
           if (res) setPreview(res)
         })
         .catch(() => {
-          if (isMounted) rendererPreviewCache.set(url, null)
+          if (isMounted) setBoundedRendererPreviewCache(url, null)
         })
     }
     return () => {
@@ -466,13 +483,13 @@ const ComposerLinkPreviewBar: React.FC<ComposerLinkPreviewBarProps> = ({ url, on
         .getLinkPreview(url)
         .then((res) => {
           if (!isMounted) return
-          rendererPreviewCache.set(url, res)
+          setBoundedRendererPreviewCache(url, res)
           setPreview(res)
           setLoading(false)
         })
         .catch(() => {
           if (isMounted) {
-            rendererPreviewCache.set(url, null)
+            setBoundedRendererPreviewCache(url, null)
             setLoading(false)
           }
         })
@@ -11494,7 +11511,9 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
       )}
 
       {/* 5. Fullscreen Media Viewer Modal (Telegram Desktop Parity) */}
-      <MediaViewerModal
+      {Boolean(lightboxUrl) && (
+        <React.Suspense fallback={null}>
+          <MediaViewerModal
         isOpen={Boolean(lightboxUrl)}
         url={lightboxUrl || ''}
         message={activeViewerMessage}
@@ -11529,6 +11548,8 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
           handleScrollToReply(msgId)
         }}
       />
+        </React.Suspense>
+      )}
 
       {/* 6. Telegram Desktop Right-Click Context Menu */}
       <AnimatePresence>
@@ -12313,8 +12334,9 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
         </div>
       )}
 
+      <React.Suspense fallback={null}>
       {/* 7. Group Advanced Analytics & Statistics Modal */}
-      {chat.isGroup && (
+      {chat.isGroup && isStatsModalOpen && (
         <GroupStatsModal
           isOpen={isStatsModalOpen}
           onClose={() => setIsStatsModalOpen(false)}
@@ -12863,6 +12885,7 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
           onSend={handleSendFromPreviewModal}
         />
       )}
+      </React.Suspense>
 
       {/* 30. Custom Sleek Purge Deleted Messages Confirmation Modal */}
       {isPurgeModalOpen && (
