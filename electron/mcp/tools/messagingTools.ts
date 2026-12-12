@@ -45,68 +45,94 @@ export async function getDialogsHandler(
   accountManager: AccountManager,
   args: {
     accountId?: string
+    allAccounts?: boolean
     limit?: number
     filter?: 'all' | 'unread' | 'users' | 'groups' | 'channels'
     search?: string
   }
 ): Promise<{ dialogs: McpDialogSummary[]; totalCount: number; accountId: string }> {
-  const targetAccountId = resolveAccount(accountManager, args.accountId)
   const limit = Math.min(Math.max(args.limit || 30, 1), 100)
+  const hasFilterOrSearch = Boolean((args.filter && args.filter !== 'all') || args.search?.trim())
+  const fetchLimit = hasFilterOrSearch ? Math.max(limit * 4, 150) : Math.max(limit * 2, 40)
 
-  let dialogs: any[] = []
-  try {
-    dialogs = await accountManager.getDialogs(targetAccountId, limit)
-  } catch (err) {
-    Logger.warn(`[MCP] getDialogs live fetch failed for ${targetAccountId}, falling back to cache:`, err)
-    dialogs = accountManager.getCachedDialogs(targetAccountId)
+  let targetAccountIds: string[]
+  if (args.allAccounts && !args.accountId) {
+    targetAccountIds = accountManager
+      .getAccounts()
+      .filter((a) => a.status === 'connected' && !a.isBot)
+      .map((a) => a.id)
+    if (targetAccountIds.length === 0) {
+      targetAccountIds = [resolveAccount(accountManager)]
+    }
+  } else {
+    targetAccountIds = [resolveAccount(accountManager, args.accountId)]
   }
 
-  if (!dialogs || dialogs.length === 0) {
-    dialogs = accountManager.getCachedDialogs(targetAccountId) || []
-  }
+  const allSummaries: McpDialogSummary[] = []
 
-  // Filter
-  let filtered = dialogs
-  if (args.filter === 'unread') {
-    filtered = filtered.filter((d) => (d.unreadCount || 0) > 0)
-  } else if (args.filter === 'users') {
-    filtered = filtered.filter((d) => d.isUser)
-  } else if (args.filter === 'groups') {
-    filtered = filtered.filter((d) => d.isGroup)
-  } else if (args.filter === 'channels') {
-    filtered = filtered.filter((d) => d.isChannel)
-  }
+  await Promise.allSettled(
+    targetAccountIds.map(async (accId) => {
+      let dialogs: any[] = []
+      try {
+        dialogs = await accountManager.getDialogs(accId, fetchLimit)
+      } catch (err) {
+        Logger.warn(`[MCP] getDialogs live fetch failed for ${accId}, falling back to cache:`, err)
+        dialogs = accountManager.getCachedDialogs(accId)
+      }
 
-  if (args.search?.trim()) {
-    const q = args.search.trim().toLowerCase()
-    filtered = filtered.filter(
-      (d) =>
-        d.title?.toLowerCase().includes(q) ||
-        d.username?.toLowerCase().includes(q) ||
-        d.id?.includes(q)
-    )
-  }
+      if (!dialogs || dialogs.length === 0) {
+        dialogs = accountManager.getCachedDialogs(accId) || []
+      }
 
-  const summaries: McpDialogSummary[] = filtered.slice(0, limit).map((d) => ({
-    chatId: d.id,
-    title: d.title || 'Unknown Chat',
-    unreadCount: d.unreadCount || 0,
-    isUser: !!d.isUser,
-    isGroup: !!d.isGroup,
-    isChannel: !!d.isChannel,
-    isBot: !!d.isBot,
-    isMuted: !!d.isMuted,
-    lastMessageText: d.lastMessageText || '',
-    lastMessageDate: d.lastMessageDate,
-    lastMessageId: d.lastMessageId,
-    lastMessageIsOutgoing: d.lastMessageIsOutgoing,
-    username: d.username,
-  }))
+      let filtered = dialogs
+      if (args.filter === 'unread') {
+        filtered = filtered.filter((d) => (d.unreadCount || 0) > 0)
+      } else if (args.filter === 'users') {
+        filtered = filtered.filter((d) => d.isUser)
+      } else if (args.filter === 'groups') {
+        filtered = filtered.filter((d) => d.isGroup)
+      } else if (args.filter === 'channels') {
+        filtered = filtered.filter((d) => d.isChannel)
+      }
+
+      if (args.search?.trim()) {
+        const q = args.search.trim().toLowerCase()
+        filtered = filtered.filter(
+          (d) =>
+            d.title?.toLowerCase().includes(q) ||
+            d.username?.toLowerCase().includes(q) ||
+            d.id?.includes(q)
+        )
+      }
+
+      for (const d of filtered) {
+        allSummaries.push({
+          accountId: accId,
+          chatId: d.id,
+          title: d.title || 'Unknown Chat',
+          unreadCount: d.unreadCount || 0,
+          isUser: !!d.isUser,
+          isGroup: !!d.isGroup,
+          isChannel: !!d.isChannel,
+          isBot: !!d.isBot,
+          isMuted: !!d.isMuted,
+          lastMessageText: d.lastMessageText || '',
+          lastMessageDate: d.lastMessageDate,
+          lastMessageId: d.lastMessageId,
+          lastMessageIsOutgoing: d.lastMessageIsOutgoing,
+          username: d.username,
+        })
+      }
+    })
+  )
+
+  allSummaries.sort((a, b) => (b.lastMessageDate || 0) - (a.lastMessageDate || 0))
+  const sliced = allSummaries.slice(0, limit)
 
   return {
-    dialogs: summaries,
-    totalCount: summaries.length,
-    accountId: targetAccountId,
+    dialogs: sliced,
+    totalCount: sliced.length,
+    accountId: args.allAccounts && !args.accountId ? 'all' : targetAccountIds[0],
   }
 }
 
@@ -500,6 +526,10 @@ export const messagingToolsDefinitions = [
         accountId: {
           type: 'string',
           description: 'Optional Telegram account ID. If omitted, uses the currently active account.',
+        },
+        allAccounts: {
+          type: 'boolean',
+          description: 'If true (and accountId is omitted), fetches and merges dialogs across all connected user accounts sorted by latest activity.',
         },
         limit: {
           type: 'number',

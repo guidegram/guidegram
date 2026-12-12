@@ -8,7 +8,9 @@ export function getActiveAccountId(accountManager: AccountManager): string | nul
   const accounts: AccountInfo[] = accountManager.getAccounts()
   if (accounts.length === 0) return null
 
-  if (currentActiveAccountId && accounts.some((a: AccountInfo) => a.id === currentActiveAccountId && a.status === 'connected')) {
+  // Preserve explicitly selected active account as long as it still exists in configured accounts
+  // (do not silently switch away on transient reconnects)
+  if (currentActiveAccountId && accounts.some((a: AccountInfo) => a.id === currentActiveAccountId)) {
     return currentActiveAccountId
   }
 
@@ -37,6 +39,14 @@ export function resolveAccountId(accountManager: AccountManager, accountIdOrIden
       )
       if (matched) return matched.id
 
+      // Fallback: unique name match
+      const lower = raw.toLowerCase()
+      const nameMatches = accounts.filter((a: AccountInfo) => {
+        const fullName = `${a.firstName || ''} ${a.lastName || ''}`.trim().toLowerCase()
+        return fullName === lower || (a.firstName || '').toLowerCase() === lower
+      })
+      if (nameMatches.length === 1) return nameMatches[0].id
+
       throw new Error(
         `Account not found for identifier '${accountIdOrIdentifier}'. Available accounts: ${accounts
           .map((a: AccountInfo) => `${a.firstName || 'User'} (ID: ${a.id}, Phone: ${a.phone})`)
@@ -56,24 +66,53 @@ export function setActiveAccountId(accountId: string): void {
   currentActiveAccountId = accountId
 }
 
+function computeAccountUnreadStats(
+  accountManager: AccountManager,
+  acc: AccountInfo
+): { unreadTotal: number; unreadChatsCount: number } {
+  let cachedUnreadTotal = 0
+  let unreadChatsCount = 0
+  try {
+    const cachedDialogs = accountManager.getCachedDialogs(acc.id) || []
+    for (const d of cachedDialogs) {
+      const count = d?.unreadCount || 0
+      if (count > 0) {
+        unreadChatsCount++
+        if (!d.isMuted) {
+          cachedUnreadTotal += count
+        }
+      }
+    }
+  } catch {
+    // Ignore cache read errors
+  }
+
+  const unreadTotal = (acc.unreadTotal && acc.unreadTotal > 0) ? acc.unreadTotal : cachedUnreadTotal
+  return { unreadTotal, unreadChatsCount }
+}
+
 export async function listAccountsHandler(
   accountManager: AccountManager
 ): Promise<{ accounts: McpAccountSummary[]; activeAccountId: string | null }> {
   const accounts: AccountInfo[] = accountManager.getAccounts()
   const activeId = getActiveAccountId(accountManager)
 
-  const mapped: McpAccountSummary[] = accounts.map((acc: AccountInfo) => ({
-    id: acc.id,
-    phone: acc.phone,
-    firstName: acc.firstName,
-    lastName: acc.lastName,
-    username: acc.username,
-    status: acc.status,
-    unreadTotal: acc.unreadTotal || 0,
-    isPremium: acc.isPremium,
-    isBot: acc.isBot,
-    isActive: acc.id === activeId,
-  }))
+  const mapped: McpAccountSummary[] = accounts.map((acc: AccountInfo) => {
+    const { unreadTotal, unreadChatsCount } = computeAccountUnreadStats(accountManager, acc)
+    return {
+      id: acc.id,
+      phone: acc.phone,
+      firstName: acc.firstName,
+      lastName: acc.lastName,
+      username: acc.username,
+      status: acc.status,
+      unreadTotal,
+      unreadChatsCount,
+      isPremium: acc.isPremium,
+      isBot: acc.isBot,
+      isActive: acc.id === activeId,
+    }
+  })
 
   return {
     accounts: mapped,

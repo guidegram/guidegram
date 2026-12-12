@@ -5,6 +5,45 @@ import { Logger } from '../../telegram/logger'
 
 export const eventToolsDefinitions = [
   {
+    name: 'telegram_get_recent_events',
+    description:
+      'Instantly returns recent live Telegram events (new messages, reactions, edits) from the in-memory ring buffer without blocking. Useful for checking which account received a recent notification.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        accountId: {
+          type: 'string',
+          description: 'Optional account ID, phone, or username. If omitted, returns events across ALL connected accounts.',
+        },
+        chatId: {
+          type: 'string',
+          description: 'Optional chat ID to filter events.',
+        },
+        eventTypes: {
+          type: 'array',
+          items: {
+            type: 'string',
+            enum: ['new_message', 'typing', 'message_edited', 'reaction', 'message_deleted', 'read', 'all'],
+          },
+          description: 'Event types to return. Defaults to ["new_message"].',
+        },
+        query: {
+          type: 'string',
+          description: 'Optional keyword to filter event message text or sender name (case-insensitive).',
+        },
+        sinceEventId: {
+          type: 'number',
+          description: 'Optional event ID to only return events after this ID.',
+        },
+        limit: {
+          type: 'number',
+          description: 'Maximum number of recent events to return (default: 30, max: 200).',
+        },
+      },
+      required: [],
+    },
+  },
+  {
     name: 'telegram_wait_for_events',
     description:
       'Waits for real-time live events (new messages, user typing, reactions) on a chat or account. Supports burst message debouncing (aggregating quick consecutive messages) and continuous typing simulation to keep the counterpart informed.',
@@ -156,6 +195,49 @@ export const eventToolsDefinitions = [
     },
   },
 ]
+
+export async function getRecentEventsHandler(
+  accountManager: AccountManager,
+  eventBus: McpEventBus,
+  args: any
+): Promise<any> {
+  let resolvedAccId: string | undefined = undefined
+  if (args.accountId) {
+    resolvedAccId = resolveAccountId(accountManager, args.accountId)
+  }
+
+  const limit = Math.min(Math.max(typeof args.limit === 'number' ? args.limit : 30, 1), 200)
+  const types = Array.isArray(args.eventTypes) && args.eventTypes.length > 0 ? args.eventTypes : ['new_message']
+  const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : ''
+
+  let events = eventBus.getEvents({
+    sinceEventId: typeof args.sinceEventId === 'number' ? args.sinceEventId : undefined,
+    chatId: args.chatId ? String(args.chatId).trim() : undefined,
+    accountId: resolvedAccId,
+    types,
+    limit: query ? 500 : limit,
+  })
+
+  if (query) {
+    events = events.filter((e) => {
+      const text = String(e.message?.text || e.mergedText || '').toLowerCase()
+      const sender = String(e.message?.senderName || '').toLowerCase()
+      return text.includes(query) || sender.includes(query)
+    })
+    if (events.length > limit) {
+      events = events.slice(events.length - limit)
+    }
+  }
+
+  // Return newest first for immediate inspection
+  const sorted = [...events].reverse()
+  return {
+    events: sorted,
+    totalCount: sorted.length,
+    latestEventId: sorted.length > 0 ? sorted[0].id : (args.sinceEventId || 0),
+    accountId: resolvedAccId || 'all',
+  }
+}
 
 export async function waitForEventsHandler(
   accountManager: AccountManager,

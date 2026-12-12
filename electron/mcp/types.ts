@@ -19,12 +19,14 @@ export interface McpAccountSummary {
   username?: string
   status: string
   unreadTotal: number
+  unreadChatsCount?: number
   isPremium?: boolean
   isBot?: boolean
   isActive: boolean
 }
 
 export interface McpDialogSummary {
+  accountId?: string
   chatId: string
   title: string
   unreadCount: number
@@ -41,6 +43,7 @@ export interface McpDialogSummary {
 }
 
 export interface McpMessageSummary {
+  accountId?: string
   id: number
   chatId: string
   senderId?: string

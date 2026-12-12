@@ -45,6 +45,7 @@ import {
 } from './tools/universalRpcTools.js'
 import {
   eventToolsDefinitions,
+  getRecentEventsHandler,
   waitForEventsHandler,
   createWatcherHandler,
   getWatcherFeedHandler,
@@ -296,12 +297,31 @@ export class GuidegramMcpServer {
 
     // MCP JSON-RPC handler (POST / or POST /mcp)
     if (req.method === 'POST' && (pathname === '/' || pathname === '/mcp')) {
+      const MAX_BODY_BYTES = 10 * 1024 * 1024
       let body = ''
-      req.on('data', (chunk) => {
+      let bodyBytes = 0
+      let aborted = false
+      req.on('data', (chunk: Buffer | string) => {
+        if (aborted) return
+        bodyBytes += typeof chunk === 'string' ? Buffer.byteLength(chunk) : chunk.length
+        if (bodyBytes > MAX_BODY_BYTES) {
+          aborted = true
+          res.writeHead(413, { 'Content-Type': 'application/json' })
+          res.end(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: null,
+              error: { code: -32600, message: 'Payload too large (max 10MB)' },
+            })
+          )
+          req.destroy()
+          return
+        }
         body += chunk
       })
 
       req.on('end', async () => {
+        if (aborted) return
         try {
           const payload = JSON.parse(body)
           if (Array.isArray(payload)) {
@@ -538,6 +558,9 @@ export class GuidegramMcpServer {
         })
 
       // Event & Watcher Live Dual-Engine Tools
+      case 'telegram_get_recent_events':
+        return await getRecentEventsHandler(this.accountManager, this.eventBus, args)
+
       case 'telegram_wait_for_events':
         return await waitForEventsHandler(this.accountManager, this.eventBus, args)
 
