@@ -1415,6 +1415,27 @@ export class SessionStore {
   }
 
   /**
+   * Remove all locally cached audit entries for a chat (e.g. when leaving or pruning a non-member chat)
+   */
+  public removeAuditChat(accountId: string, chatId: string): boolean {
+    if (!accountId || !chatId) return false
+    const audit = this.loadAccountAudit(accountId)
+    const bare = chatId.replace(/^-100/, '').replace(/^-/, '')
+    const candidates = new Set([chatId, bare, `-${bare}`, `-100${bare}`])
+    let removed = false
+    for (const key of candidates) {
+      if (audit[key]) {
+        delete audit[key]
+        removed = true
+      }
+    }
+    if (removed) {
+      this.saveAccountAudit(accountId, audit, true)
+    }
+    return removed
+  }
+
+  /**
    * Purge the entire audit vault (both deleted messages and edit histories) for an account
    */
   public purgeAllShieldVault(accountId: string): boolean {
