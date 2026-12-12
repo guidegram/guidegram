@@ -66,9 +66,9 @@ export function detectTextDirection(text?: string | null): 'rtl' | 'ltr' | 'auto
  * Format bytes into human-readable string (KB, MB, GB)
  */
 export function formatFileSize(bytes?: number): string {
-  if (!bytes || isNaN(bytes) || bytes <= 0) return '0 B'
+  if (!bytes || isNaN(bytes) || !isFinite(bytes) || bytes <= 0) return '0 B'
   const units = ['B', 'KB', 'MB', 'GB', 'TB']
-  const i = Math.floor(Math.log(bytes) / Math.log(1024))
+  const i = Math.min(units.length - 1, Math.max(0, Math.floor(Math.log(bytes) / Math.log(1024))))
   const size = (bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)
   return `${size} ${units[i] || 'MB'}`
 }

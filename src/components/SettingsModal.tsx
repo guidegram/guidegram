@@ -2861,6 +2861,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     })
     setConfig(updated)
     onConfigUpdated?.(updated)
+
+    // Sync Auto-Download presets back to Telegram Cloud (two-way parity)
+    const activeAccId = accounts[0]?.id
+    if (activeAccId && window.guidegram?.saveAutoDownloadSettings) {
+      const profiles = autoDownload.networkProfiles || DEFAULT_NETWORK_PROFILES
+      const isGloballyDisabled = autoDownload.enabled === false
+      const toCloudSettings = (rule: AutoDownloadNetworkRule) => ({
+        _: 'autoDownloadSettings',
+        disabled: isGloballyDisabled || (!rule.photos && !rule.videos && !rule.files),
+        videoPreloadLarge: !!rule.autoPlayVideos,
+        audioPreloadNext: !!rule.voice,
+        phonecallsLessData: false,
+        storiesPreload: false,
+        photoSizeMax: rule.photos ? Math.max(1, Math.round(rule.maxPhotoSizeMB || 1)) * 1024 * 1024 : 0,
+        videoSizeMax: rule.videos ? Math.max(1, Math.round(rule.maxVideoSizeMB || 1)) * 1024 * 1024 : 0,
+        fileSizeMax: rule.files ? Math.max(1, Math.round(rule.maxFileSizeMB || 1)) * 1024 * 1024 : 0,
+        videoUploadMaxbitrate: 0,
+        smallQueueActiveOperationsMax: 5,
+        largeQueueActiveOperationsMax: 2,
+      })
+      void Promise.allSettled([
+        window.guidegram.saveAutoDownloadSettings(activeAccId, false, true, toCloudSettings(profiles.wifi)),
+        window.guidegram.saveAutoDownloadSettings(activeAccId, false, false, toCloudSettings(profiles.cellular)),
+        window.guidegram.saveAutoDownloadSettings(activeAccId, true, false, toCloudSettings(profiles.roaming)),
+      ]).catch(() => {})
+    }
+
     setSaved(true)
     setTimeout(() => setSaved(false), 2000)
   }
@@ -16972,8 +16999,48 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           try {
                             setIsSyncingCloudAutoDownload(true)
                             const cloud = await window.guidegram.getAutoDownloadSettings(accounts[0].id)
-                            if (cloud) {
-                              // Cloud settings retrieved from MTProto
+                            if (cloud && (cloud.low || cloud.medium || cloud.high)) {
+                              const mapPreset = (preset: any, fallback: AutoDownloadNetworkRule): AutoDownloadNetworkRule => {
+                                if (!preset) return fallback
+                                const disabled = Boolean(preset.disabled)
+                                const photoMB = preset.photoSizeMax > 0 ? Math.max(1, Math.round(preset.photoSizeMax / (1024 * 1024))) : fallback.maxPhotoSizeMB
+                                const videoMB = preset.videoSizeMax > 0 ? Math.max(1, Math.round(preset.videoSizeMax / (1024 * 1024))) : fallback.maxVideoSizeMB
+                                const fileMB = preset.fileSizeMax > 0 ? Math.max(1, Math.round(preset.fileSizeMax / (1024 * 1024))) : fallback.maxFileSizeMB
+                                return {
+                                  ...fallback,
+                                  photos: !disabled && Number(preset.photoSizeMax) > 0,
+                                  maxPhotoSizeMB: photoMB,
+                                  videos: !disabled && Number(preset.videoSizeMax) > 0,
+                                  maxVideoSizeMB: videoMB,
+                                  files: !disabled && Number(preset.fileSizeMax) > 0,
+                                  maxFileSizeMB: fileMB,
+                                  autoPlayVideos: typeof preset.videoPreloadLarge === 'boolean' ? preset.videoPreloadLarge : fallback.autoPlayVideos,
+                                  voice: typeof preset.audioPreloadNext === 'boolean' ? preset.audioPreloadNext : fallback.voice,
+                                }
+                              }
+                              setAutoDownload((prev) => {
+                                const baseProfiles = prev.networkProfiles || DEFAULT_NETWORK_PROFILES
+                                const activeKey = prev.activeNetworkProfile || baseProfiles.activeProfile || 'wifi'
+                                const nextWifi = mapPreset(cloud.high, baseProfiles.wifi)
+                                const nextCellular = mapPreset(cloud.medium, baseProfiles.cellular)
+                                const nextRoaming = mapPreset(cloud.low, baseProfiles.roaming)
+                                const activePreset = activeKey === 'roaming' ? cloud.low : activeKey === 'cellular' ? cloud.medium : cloud.high
+                                const activeRule = activeKey === 'roaming' ? nextRoaming : activeKey === 'cellular' ? nextCellular : nextWifi
+                                return {
+                                  ...prev,
+                                  enabled: activePreset ? !activePreset.disabled : prev.enabled,
+                                  maxPhotoSizeMB: activeRule.maxPhotoSizeMB,
+                                  maxVideoSizeMB: activeRule.maxVideoSizeMB,
+                                  maxFileSizeMB: activeRule.maxFileSizeMB,
+                                  networkProfiles: {
+                                    ...baseProfiles,
+                                    activeProfile: activeKey,
+                                    wifi: nextWifi,
+                                    cellular: nextCellular,
+                                    roaming: nextRoaming,
+                                  },
+                                }
+                              })
                             }
                           } catch (e) {
                             console.error('Failed to sync autodownload cloud settings', e)
@@ -16988,6 +17055,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <RefreshCw className={`w-3 h-3 ${isSyncingCloudAutoDownload ? 'animate-spin' : ''}`} />
                       <span>{isSyncingCloudAutoDownload ? 'Syncing...' : 'Sync Cloud'}</span>
                     </button>
+                  </div>
+
+                  {/* Master Auto-Download Toggle */}
+                  <div
+                    className="p-2.5 px-3 rounded-xl hover:bg-white/5 flex items-center justify-between cursor-pointer transition-colors select-none"
+                    onClick={() => setAutoDownload(p => ({ ...p, enabled: p.enabled === false }))}
+                  >
+                    <div className="flex items-center gap-3">
+                      <Download className="w-4 h-4 text-accent-cyan" />
+                      <span className="text-xs font-medium text-gray-200">Enable automatic media download</span>
+                    </div>
+                    <div
+                      className={`w-10 h-5 rounded-full p-0.5 transition-colors flex items-center ${
+                        autoDownload.enabled !== false ? 'bg-primary-600 justify-end' : 'bg-dark-950 justify-start border border-white/10'
+                      }`}
+                    >
+                      <div className="w-4 h-4 rounded-full bg-white shadow-sm" />
+                    </div>
                   </div>
 
                   {/* Network Profiles Selector (Telegram Desktop Parity: Wi-Fi, Cellular, Roaming) */}
