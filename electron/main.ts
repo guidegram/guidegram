@@ -57,6 +57,16 @@ protocol.registerSchemesAsPrivileged([
       bypassCSP: true,
     },
   },
+  {
+    scheme: 'telegram-photo',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+      bypassCSP: true,
+    },
+  },
 ])
 
 // Enforce App Identity and Windows Taskbar grouping
@@ -871,6 +881,30 @@ app.whenReady().then(async () => {
     } catch (err) {
       Logger.error('[Protocol] Failed to serve guidegram-media request:', err)
       return new Response('Media error', { status: 500 })
+    }
+  })
+
+  // Serve rich message / instant view pageBlockPhoto URLs (telegram-photo://<photoId>)
+  protocol.handle('telegram-photo', async (request) => {
+    try {
+      const url = new URL(request.url)
+      const rawId = url.hostname || url.pathname.replace(/^\/+/, '')
+      const photoId = decodeURIComponent(rawId).trim()
+      if (!photoId || !accountManager) {
+        return new Response('Photo not found', { status: 404 })
+      }
+      const filePath = await accountManager.resolveRichPhoto(photoId)
+      if (!filePath || !fs.existsSync(filePath)) {
+        return new Response('Photo not found', { status: 404 })
+      }
+      try {
+        return await net.fetch(pathToFileURL(filePath).toString())
+      } catch (_) {
+        return await MediaStreamValidator.createMediaResponse(filePath, null)
+      }
+    } catch (err) {
+      Logger.error('[Protocol] Failed to serve telegram-photo request:', err)
+      return new Response('Photo error', { status: 500 })
     }
   })
 

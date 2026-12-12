@@ -1133,7 +1133,7 @@ export function extractRichMessagePayload(m: any): RichMessagePayload | undefine
       if (parsed) blocks.push(parsed)
     }
     if (blocks.length > 0) {
-      return { blocks, rtl: typeof richObj?.rtl === 'boolean' ? richObj.rtl : true }
+      return { blocks, rtl: typeof richObj?.rtl === 'boolean' ? richObj.rtl : undefined }
     }
   }
   return undefined
@@ -1488,6 +1488,8 @@ export class AccountManager {
       this.savePhotoIdsTimer.unref()
     }
   }
+  private richPhotoCache = new Map<string, { accountId: string; photo: any }>()
+  private inFlightRichPhotos = new Map<string, Promise<string | null>>()
   private pendingPhotoDownloads = new Map<string, Promise<string | null>>()
   private peerAccessHashes = new Map<string, Long>()
   private rawMessagesCache = new Map<string, any>()
@@ -4649,6 +4651,7 @@ export class AccountManager {
           date: forwardDate,
         } : undefined
 
+        this.registerRichPhotosFromMessage(accountId, m)
         const richMsgPayload = extractRichMessagePayload(m)
         let richMessage = richMsgPayload
         if (!richMessage && text) {
@@ -5090,6 +5093,114 @@ export class AccountManager {
     }
 
     return results
+  }
+
+  private registerRichPhotosFromMessage(accountId: string, m: any): void {
+    if (!m) return
+    const collectPhoto = (photo: any) => {
+      if (!photo || photo._ === 'photoEmpty') return
+      const id = photo.id != null ? String(photo.id) : ''
+      if (!id) return
+      if (!this.richPhotoCache.has(id)) {
+        this.richPhotoCache.set(id, { accountId, photo })
+      }
+    }
+
+    const richObj = m.richMessage || m.rich_message
+    const photoLists = [
+      richObj?.photos,
+      m.media?.webpage?.cachedPage?.photos,
+      m.media?.webpage?.cached_page?.photos,
+      m.media?.webPage?.cachedPage?.photos,
+      m.cachedPage?.photos,
+    ]
+    for (const list of photoLists) {
+      if (Array.isArray(list)) {
+        for (const p of list) collectPhoto(p)
+      }
+    }
+    if (m.media?.photo) {
+      collectPhoto(m.media.photo)
+    }
+    const rawBlocks =
+      richObj?.blocks ||
+      m.media?.webpage?.cachedPage?.blocks ||
+      m.media?.webpage?.cached_page?.blocks ||
+      m.media?.webPage?.cachedPage?.blocks ||
+      m.cachedPage?.blocks
+    if (Array.isArray(rawBlocks)) {
+      for (const b of rawBlocks) {
+        if (b?.photo) collectPhoto(b.photo)
+        if (b?.cover?.photo) collectPhoto(b.cover.photo)
+      }
+    }
+  }
+
+  public async resolveRichPhoto(photoId: string): Promise<string | null> {
+    if (!photoId) return null
+    const safeId = String(photoId).replace(/[^a-zA-Z0-9_-]/g, '')
+    if (!safeId) return null
+
+    const exts = ['.jpg', '.png', '.webp']
+    for (const ext of exts) {
+      const candidatePath = path.join(this.mediaDir, `rich_photo_${safeId}${ext}`)
+      if (fs.existsSync(candidatePath)) {
+        try {
+          if (fs.statSync(candidatePath).size > 0) return candidatePath
+        } catch {}
+      }
+    }
+
+    if (this.inFlightRichPhotos.has(safeId)) {
+      return this.inFlightRichPhotos.get(safeId)!
+    }
+
+    const downloadPromise = (async (): Promise<string | null> => {
+      try {
+        const entry = this.richPhotoCache.get(photoId) || this.richPhotoCache.get(safeId)
+        if (!entry?.photo) return null
+        const holder = this.clients.get(entry.accountId)
+        if (!holder?.client) return null
+
+        const photo = entry.photo
+        const sizes: any[] = Array.isArray(photo.sizes) ? photo.sizes : []
+        const usableSizes = sizes.filter((s: any) => s && s._ !== 'photoStrippedSize' && s._ !== 'photoPathSize' && s.type)
+        const bestSize =
+          usableSizes.find((s: any) => s.type === 'y') ||
+          usableSizes.find((s: any) => s.type === 'x') ||
+          usableSizes[usableSizes.length - 1]
+
+        const fileLocation = {
+          _: 'inputPhotoFileLocation',
+          id: photo.id,
+          accessHash: photo.accessHash,
+          fileReference: photo.fileReference || Buffer.alloc(0),
+          thumbSize: bestSize?.type || 'x',
+        }
+
+        const destPath = path.join(this.mediaDir, `rich_photo_${safeId}.jpg`)
+        await holder.client.downloadToFile(destPath, fileLocation as any, {
+          partSize: 512,
+          dcId: photo.dcId,
+        })
+
+        if (fs.existsSync(destPath) && fs.statSync(destPath).size > 0) {
+          return destPath
+        }
+        try {
+          if (fs.existsSync(destPath)) fs.unlinkSync(destPath)
+        } catch {}
+        return null
+      } catch (err: any) {
+        Logger.warn(`[AccountManager] resolveRichPhoto(${safeId}) failed:`, err?.message || err)
+        return null
+      } finally {
+        this.inFlightRichPhotos.delete(safeId)
+      }
+    })()
+
+    this.inFlightRichPhotos.set(safeId, downloadPromise)
+    return downloadPromise
   }
 
   public async downloadMedia(
@@ -18392,6 +18503,7 @@ export class AccountManager {
           }
         }
 
+        this.registerRichPhotosFromMessage(accountId, msg.raw || msg)
         const richMsgPayload = extractRichMessagePayload(msg.raw || msg)
         let richMessage = richMsgPayload
         if (!richMessage && text) {
@@ -18588,6 +18700,7 @@ export class AccountManager {
           this.botButtonCache.set(key, data)
         })
 
+        this.registerRichPhotosFromMessage(accountId, msg.raw || msg)
         const richMsgPayload = extractRichMessagePayload(msg.raw || msg)
         let richMessage = richMsgPayload
         if (!richMessage && text) {
@@ -18663,6 +18776,13 @@ export class AccountManager {
             actionType === 'sendMessageTextDraftAction' && rawAction?.text?.entities
               ? parseMtprotoEntities(rawAction.text.entities)
               : undefined
+          if (
+            (actionType === 'sendMessageRichMessageDraftAction' ||
+              actionType === 'inputSendMessageRichMessageDraftAction') &&
+            rawAction?.richMessage
+          ) {
+            this.registerRichPhotosFromMessage(accountId, { richMessage: rawAction.richMessage })
+          }
           const draftRichMessage =
             (actionType === 'sendMessageRichMessageDraftAction' ||
               actionType === 'inputSendMessageRichMessageDraftAction') &&

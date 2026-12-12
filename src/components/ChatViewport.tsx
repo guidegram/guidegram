@@ -139,7 +139,7 @@ import { ReplyKeyboardPanel, ReplyKeyboardToggleButton } from './chat/ReplyKeybo
 import { RichMessageRenderer, extractRichMessageText } from './chat/RichMessageRenderer'
 import { useI18n } from '../i18n'
 import { copyTextToClipboard, copyImageToClipboard } from '../utils/clipboard'
-import { isRTL, formatFileSize, formatDuration, formatUserStatus } from '../utils/textUtils'
+import { isRTL, detectTextDirection, formatFileSize, formatDuration, formatUserStatus } from '../utils/textUtils'
 import { parseTelegramUrl, normalizeExternalUrl, safeOpenExternalUrl } from '../utils/telegramLink'
 import { remuxWebmOpusToOgg, isWebmBuffer } from '../utils/webmOpusToOgg'
 import { ThanosDisintegrationOverlay } from './effects/ThanosDisintegrationOverlay'
@@ -5575,13 +5575,14 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
 
           return grp.lines.map((para, pIdx) => {
             if (!para) return <div key={`p-${gIdx}-${pIdx}`} className="h-2" />
-            const paraIsRtl = isRTL(para)
+            const paraDir = detectTextDirection(para)
+            const paraIsRtl = paraDir === 'rtl'
             return (
               <div
                 key={`p-${gIdx}-${pIdx}`}
-                dir={paraIsRtl ? 'rtl' : 'ltr'}
+                dir={paraDir}
                 className={`leading-relaxed break-words ${
-                  paraIsRtl ? 'text-right font-persian' : 'text-left font-latin'
+                  paraDir === 'rtl' ? 'text-right font-persian' : paraDir === 'ltr' ? 'text-left font-latin' : ''
                 }`}
               >
                 {renderInlineTokens(para, `p-${gIdx}-${pIdx}`)}
@@ -8164,6 +8165,7 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                     {/* Native Telegram RichMessage (Bot API 10.x sendRichMessage / PageBlocks) */}
                     {msg.richMessage && msg.richMessage.blocks && msg.richMessage.blocks.length > 0 && (
                       <RichMessageRenderer
+                        message={msg}
                         rich={msg.richMessage}
                         accountId={msg.accountId || chat?.accountId}
                         searchQuery={searchQuery}
@@ -8869,23 +8871,36 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
         })
         )}
         {streamingDrafts.map((draft) => {
-          const isDraftRtl = draft.text ? isRTL(draft.text) : Boolean(draft.richMessage?.rtl)
+          const draftDir: 'rtl' | 'ltr' | 'auto' = draft.text
+            ? detectTextDirection(draft.text)
+            : typeof draft.richMessage?.rtl === 'boolean'
+            ? draft.richMessage.rtl
+              ? 'rtl'
+              : 'ltr'
+            : 'auto'
           return (
             <div key={`stream-${draft.draftId}`} className="flex w-full justify-start px-1 py-1 animate-in fade-in duration-150">
               <div
-                dir={isDraftRtl ? 'rtl' : 'ltr'}
-                className="max-w-[78%] rounded-2xl bg-dark-800/90 border border-primary-500/35 px-3.5 py-2.5 text-sm text-gray-100 shadow-lg backdrop-blur-sm"
+                dir={draftDir}
+                className={`max-w-[78%] rounded-2xl bg-dark-800/90 border border-primary-500/35 px-3.5 py-2.5 text-sm text-gray-100 shadow-lg backdrop-blur-sm ${
+                  draftDir === 'rtl' ? 'text-right font-persian' : draftDir === 'ltr' ? 'text-left font-latin' : ''
+                }`}
               >
                 {draft.richMessage && draft.richMessage.blocks && draft.richMessage.blocks.length > 0 ? (
                   <RichMessageRenderer
                     rich={draft.richMessage}
                     accountId={chat?.accountId}
-                    isRtl={isDraftRtl}
+                    isRtl={draftDir === 'auto' ? undefined : draftDir === 'rtl'}
                     onSafeOpenUrl={handleSafeOpenUrl}
                     onSelectUserOrChat={onSelectUserOrChat}
                   />
                 ) : draft.text ? (
-                  <div className="whitespace-pre-wrap break-words leading-relaxed">
+                  <div
+                    dir={draftDir}
+                    className={`whitespace-pre-wrap break-words leading-relaxed ${
+                      draftDir === 'rtl' ? 'text-right font-persian' : draftDir === 'ltr' ? 'text-left font-latin' : ''
+                    }`}
+                  >
                     {renderFormattedText(draft.text, draft.entities, chat?.accountId)}
                     <span className="inline-block w-1.5 h-4 ml-1 align-middle bg-primary-400 animate-pulse rounded-xs" />
                   </div>

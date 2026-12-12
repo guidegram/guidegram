@@ -5,7 +5,7 @@
  */
 
 import { MessageEntityItem, RichMessagePayload, RichBlock, InlineButton } from '../../electron/telegram/types'
-import { isRTL } from './textUtils'
+import { isRTL, detectTextDirection } from './textUtils'
 
 // --- MTProto Layer 180+ PageBlock Contract Definitions ---
 
@@ -621,10 +621,15 @@ export function parseRichMessage(input: any): ParsedRichMessage {
   let rtl = input.rtl
   if (rtl === undefined && parsedBlocks.length > 0) {
     const firstTextBlock = parsedBlocks.find(
-      (b) => b.type === 'paragraph' || b.type === 'header' || b.type === 'subheader'
+      (b) => b.type === 'paragraph' || b.type === 'header' || b.type === 'subheader' || b.type === 'blockquote'
     ) as HeaderBlock | ParagraphBlock | undefined
     if (firstTextBlock && firstTextBlock.text) {
-      rtl = isRTL(firstTextBlock.text)
+      rtl = detectTextDirection(firstTextBlock.text) === 'rtl'
+    } else {
+      const photoWithCaption = parsedBlocks.find((b) => b.type === 'photo' && b.caption) as { caption?: string } | undefined
+      if (photoWithCaption?.caption) {
+        rtl = detectTextDirection(photoWithCaption.caption) === 'rtl'
+      }
     }
   }
 

@@ -28,6 +28,41 @@ export function isRTL(text?: string | null): boolean {
 }
 
 /**
+ * Progressive BiDi direction detector for streaming and mixed-language text.
+ * Starts with 'auto' before strong directional letters appear, then locks to
+ * 'rtl' or 'ltr' based on dominant script so an English opening word doesn't
+ * scramble a Persian/Arabic sentence.
+ */
+export function detectTextDirection(text?: string | null): 'rtl' | 'ltr' | 'auto' {
+  if (!text) return 'auto'
+  // Strip URLs, @mentions, and non-letter characters so they don't skew direction
+  const stripped = text
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/@[A-Za-z0-9_]+/g, ' ')
+    .trim()
+  if (!stripped) return 'auto'
+
+  const rtlMatches = stripped.match(/[\u0590-\u05FF\u0600-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/g)
+  const ltrMatches = stripped.match(/[A-Za-z\u00C0-\u024F\u0400-\u04FF]/g)
+  const rtlCount = rtlMatches ? rtlMatches.length : 0
+  const ltrCount = ltrMatches ? ltrMatches.length : 0
+
+  if (rtlCount === 0 && ltrCount === 0) return 'auto'
+  if (rtlCount === 0) return 'ltr'
+  if (ltrCount === 0) return 'rtl'
+
+  // Check first strong directional character
+  const firstStrong = stripped.match(/[\u0590-\u05FF\u0600-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]|[A-Za-z\u00C0-\u024F\u0400-\u04FF]/)
+  const startsRtl = firstStrong ? /[\u0590-\u05FF\u0600-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(firstStrong[0]) : false
+
+  const rtlRatio = rtlCount / (rtlCount + ltrCount)
+  if (startsRtl) {
+    return rtlRatio >= 0.15 ? 'rtl' : 'ltr'
+  }
+  return rtlRatio >= 0.25 ? 'rtl' : 'ltr'
+}
+
+/**
  * Format bytes into human-readable string (KB, MB, GB)
  */
 export function formatFileSize(bytes?: number): string {

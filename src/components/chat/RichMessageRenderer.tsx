@@ -37,7 +37,7 @@ import {
   MessageItem,
   InlineButton,
 } from '../../../electron/telegram/types'
-import { isRTL } from '../../utils/textUtils'
+import { isRTL, detectTextDirection } from '../../utils/textUtils'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { safeOpenExternalUrl, normalizeExternalUrl } from '../../utils/telegramLink'
 import { SpoilerNoiseOverlay } from '../effects/SpoilerNoiseOverlay'
@@ -814,21 +814,31 @@ export const PageBlockTableView: React.FC<{
 
 export const PageBlockPhotoView: React.FC<{
   block: PhotoBlock
+  isRtl?: boolean
   onSafeOpenUrl?: (url: string) => void
-}> = ({ block, onSafeOpenUrl }) => {
+}> = ({ block, isRtl, onSafeOpenUrl }) => {
   const [spoilerRevealed, setSpoilerRevealed] = useState(!block.spoiler)
   const [lightboxOpen, setLightboxOpen] = useState(false)
+  const [imgError, setImgError] = useState(false)
 
   const photoSrc = block.url || (block.photoId ? `telegram-photo://${block.photoId}` : '')
+
+  useEffect(() => {
+    setImgError(false)
+  }, [photoSrc])
+
+  const captionDir = block.caption ? detectTextDirection(block.caption) : (isRtl ? 'rtl' : 'ltr')
+  const captionIsRtl = captionDir === 'rtl' || (captionDir === 'auto' && Boolean(isRtl))
 
   return (
     <div className="my-2.5 rounded-xl overflow-hidden border border-white/10 bg-dark-900/50 shadow-md">
       <div className="relative group overflow-hidden flex items-center justify-center bg-black/40 min-h-[140px]">
-        {photoSrc ? (
+        {photoSrc && !imgError ? (
           <img
             src={photoSrc}
             alt={block.caption || 'Photo'}
             loading="lazy"
+            onError={() => setImgError(true)}
             className={`w-full max-h-[420px] object-contain transition-all duration-300 cursor-pointer ${
               !spoilerRevealed
                 ? 'blur-[16px] scale-105 pointer-events-none'
@@ -837,9 +847,9 @@ export const PageBlockPhotoView: React.FC<{
             onClick={() => spoilerRevealed && setLightboxOpen(true)}
           />
         ) : (
-          <div className="p-8 text-center text-xs text-gray-400">
-            <FileText className="w-8 h-8 mx-auto mb-2 opacity-50" />
-            <span>Photo block (ID: {block.photoId})</span>
+          <div className="p-6 text-center text-xs text-gray-400">
+            <FileText className="w-7 h-7 mx-auto mb-1.5 opacity-50" />
+            <span>{block.photoId ? `Photo unavailable (ID: ${block.photoId})` : 'Photo unavailable'}</span>
           </div>
         )}
 
@@ -858,10 +868,15 @@ export const PageBlockPhotoView: React.FC<{
 
       {/* Caption & Credit */}
       {(block.caption || block.credit) && (
-        <div className="p-2.5 bg-dark-850/80 border-t border-white/5 text-xs text-gray-300 flex items-center justify-between">
-          <span>{block.caption}</span>
+        <div
+          dir={captionIsRtl ? 'rtl' : 'ltr'}
+          className={`p-2.5 bg-dark-850/80 border-t border-white/5 text-xs text-gray-300 flex items-center justify-between gap-2 ${
+            captionIsRtl ? 'text-right font-persian' : 'text-left font-latin'
+          }`}
+        >
+          <span className="leading-relaxed">{block.caption}</span>
           {block.credit && (
-            <span className="text-[11px] text-gray-400 italic">© {block.credit}</span>
+            <span className="text-[11px] text-gray-400 italic shrink-0">© {block.credit}</span>
           )}
         </div>
       )}
@@ -1153,7 +1168,7 @@ export const PageBlockRenderer: React.FC<{
     case 'table':
       return <PageBlockTableView block={block} isRtl={isRtl} />
     case 'photo':
-      return <PageBlockPhotoView block={block} onSafeOpenUrl={onSafeOpenUrl} />
+      return <PageBlockPhotoView block={block} isRtl={isRtl} onSafeOpenUrl={onSafeOpenUrl} />
     case 'video':
       return <PageBlockVideoView block={block} />
     case 'embed':
@@ -1382,13 +1397,13 @@ export const RichMessageRenderer: React.FC<RichMessageRendererProps> = ({
     return parseRichMessage(targetRich)
   }, [translatedRich, rich, message?.richMessage])
 
-  const globalRtl = isRtl ?? parsedRich?.rtl ?? (effectiveText ? isRTL(effectiveText) : false)
+  const globalRtl = isRtl ?? parsedRich?.rtl ?? (effectiveText ? detectTextDirection(effectiveText) === 'rtl' : false)
   const rawWidget = (message as any)?.widget || (message as any)?.media?.widget
 
   // 1. If rich message with blocks is present, render blocks container
   if (parsedRich && parsedRich.blocks && parsedRich.blocks.length > 0) {
     return (
-      <div className={`w-full my-1.5 space-y-2 ${className}`}>
+      <div dir={globalRtl ? 'rtl' : 'ltr'} className={`w-full my-1.5 space-y-2 ${className}`}>
         {parsedRich.blocks.map((block, idx) => (
           <PageBlockRenderer
             key={idx}
