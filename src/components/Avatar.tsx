@@ -114,9 +114,9 @@ export const Avatar: React.FC<AvatarProps> = ({
   // Lazy fetch full photo only when missing or when requested for large avatar views (lg, xl)
   useEffect(() => {
     if (!accountId || !peerId || !cacheKey || !window.guidegram?.getProfilePhoto) return
-    // If already cached (including negative result) or valid prop provided for regular sizes, skip IPC fetch
+    // If already cached (including negative result) or an HD prop is provided for regular sizes, skip IPC fetch
     if (avatarMemoryCache.has(cacheKey)) return
-    if (isPropValid && size !== 'lg' && size !== 'xl') return
+    if (isHdPhoto(avatarUrl) && size !== 'lg' && size !== 'xl') return
 
     let isMounted = true
     const reqKey = `${accountId}_${peerId}`
@@ -149,7 +149,7 @@ export const Avatar: React.FC<AvatarProps> = ({
     return () => {
       isMounted = false
     }
-  }, [accountId, peerId, cacheKey, isPropValid, size])
+  }, [accountId, peerId, cacheKey, isPropValid, avatarUrl, size])
 
   const safeInitials =
     initials ||
