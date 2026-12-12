@@ -86,10 +86,12 @@ export const Avatar: React.FC<AvatarProps> = ({
 
     const unsubAvatarUpdated = window.guidegram.on(
       'telegram:user-avatar-updated',
-      (payload: { accountId: string; userId: string; avatarUrl?: string }) => {
-        if (payload?.accountId === accountId && payload?.userId === peerId) {
+      (payload: { accountId: string; userId?: string; peerId?: string; avatarUrl?: string }) => {
+        if (payload?.accountId === accountId && (payload?.userId === peerId || payload?.peerId === peerId)) {
           if (payload.avatarUrl) {
-            avatarMemoryCache.set(cacheKey, payload.avatarUrl)
+            if (isHdPhoto(payload.avatarUrl)) {
+              avatarMemoryCache.set(cacheKey, payload.avatarUrl)
+            }
             setCurrentUrl(payload.avatarUrl)
             setHasError(false)
           } else {
@@ -133,16 +135,19 @@ export const Avatar: React.FC<AvatarProps> = ({
 
     fetchPromise.then((photoDataUrl) => {
       if (!isMounted) return
-      if (photoDataUrl && photoDataUrl.length > 30) {
-        avatarMemoryCache.set(cacheKey, photoDataUrl)
-        setCurrentUrl(photoDataUrl)
+      if (isHdPhoto(photoDataUrl)) {
+        avatarMemoryCache.set(cacheKey, photoDataUrl!)
+        setCurrentUrl(photoDataUrl!)
         setHasError(false)
-      } else {
-        // Negative caching: remember that this peer has no photo to prevent infinite fetch storm
-        avatarMemoryCache.set(cacheKey, 'NO_PHOTO')
+      } else if (photoDataUrl && photoDataUrl.length > 30) {
         if (!isPropValid) {
-          setCurrentUrl(null)
+          setCurrentUrl(photoDataUrl)
+          setHasError(false)
         }
+      } else if (!isPropValid) {
+        // Negative caching only when peer has no photo/thumb at all; keep retryable if a strippedThumb exists
+        avatarMemoryCache.set(cacheKey, 'NO_PHOTO')
+        setCurrentUrl(null)
       }
     })
 

@@ -3723,29 +3723,36 @@ export class AccountManager {
   }
 
   /**
-   * Background prefetch high-resolution avatars for visible chats so they are crystal clear
+   * Background prefetch high-resolution avatars for visible chats with bounded concurrency
    */
   private prefetchAvatars(accountId: string, dialogs: DialogItem[]): void {
     setTimeout(async () => {
-      for (const d of dialogs) {
-        try {
-          const cacheKey = `${accountId}_${d.id}`
-          const baseName = `${cacheKey}.jpg`
-          const avatarFile = path.join(this.avatarsDir, `avatar_${baseName}`)
-          const recordedPhotoId = this.peerPhotoIds.get(cacheKey)
-          const needsRefresh = Boolean(
-            !fs.existsSync(avatarFile) ||
-            !d.avatarUrl ||
-            d.avatarUrl.length < 2000 ||
-            (d.photoId && recordedPhotoId && recordedPhotoId !== d.photoId) ||
-            (d.photoId && !recordedPhotoId)
-          )
+      const concurrency = 4
+      let index = 0
+      const worker = async () => {
+        while (index < dialogs.length) {
+          const d = dialogs[index++]
+          if (!d) continue
+          try {
+            const cacheKey = `${accountId}_${d.id}`
+            const baseName = `${cacheKey}.jpg`
+            const avatarFile = path.join(this.avatarsDir, `avatar_${baseName}`)
+            const recordedPhotoId = this.peerPhotoIds.get(cacheKey)
+            const needsRefresh = Boolean(
+              !fs.existsSync(avatarFile) ||
+              !d.avatarUrl ||
+              d.avatarUrl.length < 2000 ||
+              (d.photoId && recordedPhotoId && recordedPhotoId !== d.photoId) ||
+              (d.photoId && !recordedPhotoId)
+            )
 
-          if (needsRefresh) {
-            await this.getProfilePhoto(accountId, d.id, false, true).catch(() => {})
-          }
-        } catch (_) {}
+            if (needsRefresh) {
+              await this.getProfilePhoto(accountId, d.id, false, true).catch(() => {})
+            }
+          } catch (_) {}
+        }
       }
+      await Promise.all(Array.from({ length: Math.min(concurrency, dialogs.length) }, () => worker()))
     }, 150)
   }
 
@@ -4747,6 +4754,34 @@ export class AccountManager {
   }
 
 
+  private async downloadPhotoToFile(client: any, destPath: string, photoOrLoc: any, isBig: boolean): Promise<void> {
+    if (!photoOrLoc) return
+    if (photoOrLoc._ === 'photo' || (Array.isArray(photoOrLoc.sizes) && !photoOrLoc.dcId && photoOrLoc.id)) {
+      const sizes: any[] = Array.isArray(photoOrLoc.sizes) ? photoOrLoc.sizes : []
+      const usableSizes = sizes.filter((s: any) => s && s._ !== 'photoStrippedSize' && s._ !== 'photoPathSize' && s.type)
+      const bestSize = isBig
+        ? (usableSizes.find((s: any) => s.type === 'c') ||
+           usableSizes.find((s: any) => s.type === 'y') ||
+           usableSizes.find((s: any) => s.type === 'x') ||
+           usableSizes[usableSizes.length - 1])
+        : (usableSizes.find((s: any) => s.type === 'b') ||
+           usableSizes.find((s: any) => s.type === 'a') ||
+           usableSizes.find((s: any) => s.type === 'm') ||
+           usableSizes[0])
+
+      const fileLocation = {
+        _: 'inputPhotoFileLocation',
+        id: photoOrLoc.id,
+        accessHash: photoOrLoc.accessHash,
+        fileReference: photoOrLoc.fileReference || Buffer.alloc(0),
+        thumbSize: bestSize?.type || (isBig ? 'c' : 'a'),
+      }
+      await client.downloadToFile(destPath, fileLocation as any, { dcId: photoOrLoc.dcId })
+      return
+    }
+    await client.downloadToFile(destPath, photoOrLoc)
+  }
+
   public async getProfilePhoto(accountId: string, peerId: string, isBig = false, forceRefresh = false): Promise<string | null> {
     const holder = this.clients.get(accountId)
     if (!holder?.client) return null
@@ -4865,7 +4900,7 @@ export class AccountManager {
             }).catch(() => null)
             const firstPhoto = userPhotos?.photos?.[0]
             if (firstPhoto && firstPhoto._ === 'photo') {
-              await client.downloadToFile(avatarFile, firstPhoto).catch(() => {})
+              await this.downloadPhotoToFile(client, avatarFile, firstPhoto, isBig).catch(() => {})
             }
           }
 
@@ -4877,7 +4912,7 @@ export class AccountManager {
             }).catch(() => null)
             const photo = fullRes?.fullUser?.profilePhoto || fullRes?.fullUser?.profile_photo || fullRes?.fullUser?.fallbackPhoto
             if (photo && (photo._ === 'photo' || (photo as any).sizes)) {
-              await client.downloadToFile(avatarFile, photo).catch(() => {})
+              await this.downloadPhotoToFile(client, avatarFile, photo, isBig).catch(() => {})
             }
           }
         } else if (!fs.existsSync(avatarFile) && !isSelf) {
@@ -4897,7 +4932,7 @@ export class AccountManager {
             }).catch(() => null)
             const firstPhoto = userPhotos?.photos?.[0]
             if (firstPhoto && firstPhoto._ === 'photo') {
-              await client.downloadToFile(avatarFile, firstPhoto).catch(() => {})
+              await this.downloadPhotoToFile(client, avatarFile, firstPhoto, isBig).catch(() => {})
             }
             if (!fs.existsSync(avatarFile)) {
               const fullRes: any = await client.call({
@@ -4906,7 +4941,7 @@ export class AccountManager {
               }).catch(() => null)
               const photo = fullRes?.fullUser?.profilePhoto || fullRes?.fullUser?.profile_photo || fullRes?.fullUser?.fallbackPhoto
               if (photo && (photo._ === 'photo' || (photo as any).sizes)) {
-                await client.downloadToFile(avatarFile, photo).catch(() => {})
+                await this.downloadPhotoToFile(client, avatarFile, photo, isBig).catch(() => {})
               }
             }
           } else if (inputPeer._ === 'inputPeerChannel') {
@@ -4921,7 +4956,7 @@ export class AccountManager {
             }).catch(() => null)
             const photo = res?.fullChat?.chatPhoto
             if (photo && photo._ === 'photo') {
-              await client.downloadToFile(avatarFile, photo).catch(() => {})
+              await this.downloadPhotoToFile(client, avatarFile, photo, isBig).catch(() => {})
             }
           } else if (inputPeer._ === 'inputPeerChat') {
             const res: any = await client.call({
@@ -4930,7 +4965,7 @@ export class AccountManager {
             }).catch(() => null)
             const photo = res?.fullChat?.chatPhoto
             if (photo && photo._ === 'photo') {
-              await client.downloadToFile(avatarFile, photo).catch(() => {})
+              await this.downloadPhotoToFile(client, avatarFile, photo, isBig).catch(() => {})
             }
           }
         }
@@ -4955,13 +4990,6 @@ export class AccountManager {
                 : (peerObj.photo.small || peerObj.photo.big)
               if (targetLoc) {
                 await client.downloadToFile(avatarFile, targetLoc).catch(() => {})
-              }
-              if (!fs.existsSync(avatarFile)) {
-                const thumb = extractStrippedThumb(peerObj.photo)
-                if (thumb) {
-                  this.avatarCache.set(cacheKey, thumb)
-                  return thumb
-                }
               }
             }
           } catch (_) {}
@@ -4999,11 +5027,6 @@ export class AccountManager {
           }
         }
 
-        // Fast fallback to cached thumbnail if full photo is unavailable
-        const thumb = this.thumbCache.get(`${accountId}_${peerId}`)
-        if (thumb) {
-          return thumb
-        }
       } catch (err: any) {
         Logger.warn(`[AccountManager] getProfilePhoto error for ${peerId}:`, err?.message || err)
       }
@@ -5419,13 +5442,16 @@ export class AccountManager {
               abortSignal: abortController.signal,
               isCancelled: () => abortController.signal.aborted,
               onProgress: (progress, received, total) => {
+                const safeTotal = Number.isFinite(total) && total > 0 ? total : 0
+                const safeProgress = Number.isFinite(progress) ? progress : 0
                 this.onEventCallback?.('telegram:download-progress', {
                   accountId,
                   chatId,
                   messageId,
-                  progress,
-                  bytesReceived: received,
-                  totalBytes: total,
+                  isThumb: false,
+                  progress: safeProgress,
+                  bytesReceived: Number.isFinite(received) && received > 0 ? received : 0,
+                  totalBytes: safeTotal,
                 })
               },
             })
@@ -5436,14 +5462,17 @@ export class AccountManager {
               dcId,
               abortSignal: abortController.signal,
               progressCallback: (received, total) => {
-                const progress = total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0
+                const safeTotal = Number.isFinite(total) && total > 0 ? total : 0
+                const safeReceived = Number.isFinite(received) && received > 0 ? received : 0
+                const progress = safeTotal > 0 ? Math.min(100, Math.round((safeReceived / safeTotal) * 100)) : 0
                 this.onEventCallback?.('telegram:download-progress', {
                   accountId,
                   chatId,
                   messageId,
+                  isThumb: Boolean(thumb),
                   progress,
-                  bytesReceived: received,
-                  totalBytes: total,
+                  bytesReceived: safeReceived,
+                  totalBytes: safeTotal,
                 })
               },
             })
