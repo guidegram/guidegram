@@ -228,6 +228,7 @@ interface CommandPaletteModalProps {
   isOpen: boolean
   onClose: () => void
   onSelectCommand: (cmd: string) => void
+  containerRef?: React.RefObject<HTMLDivElement | null>
 }
 
 const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
@@ -236,6 +237,7 @@ const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   isOpen,
   onClose,
   onSelectCommand,
+  containerRef,
 }) => {
   const [searchQuery, setSearchQuery] = useState('')
   const modalRef = useRef<HTMLDivElement>(null)
@@ -251,19 +253,30 @@ const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     )
   }, [commands, searchQuery])
 
-  // Click outside to close
+  // Click outside & Escape to close (ignore clicks on the Menu toggle button itself)
   useEffect(() => {
     if (!isOpen) return
     const handleClickOutside = (e: MouseEvent) => {
-      if (modalRef.current && !modalRef.current.contains(e.target as Node)) {
+      const target = e.target as Node
+      if (containerRef?.current && containerRef.current.contains(target)) {
+        return
+      }
+      if (modalRef.current && !modalRef.current.contains(target)) {
+        onClose()
+      }
+    }
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
         onClose()
       }
     }
     document.addEventListener('mousedown', handleClickOutside)
+    document.addEventListener('keydown', handleEscape)
     return () => {
       document.removeEventListener('mousedown', handleClickOutside)
+      document.removeEventListener('keydown', handleEscape)
     }
-  }, [isOpen, onClose])
+  }, [isOpen, onClose, containerRef])
 
   if (!isOpen) return null
 
@@ -271,17 +284,17 @@ const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     <div
       ref={modalRef}
       onClick={(e) => e.stopPropagation()}
-      className="absolute bottom-full start-0 mb-2 w-80 max-h-96 overflow-hidden bg-dark-850/95 border border-white/10 rounded-2xl shadow-2xl backdrop-blur-md flex flex-col z-[70] animate-in fade-in zoom-in-95 duration-150 select-none text-xs"
+      className="absolute bottom-full start-0 mb-2.5 w-[340px] max-w-[calc(100vw-2rem)] max-h-96 overflow-hidden bg-[#0f141d] border border-white/15 rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.75)] ring-1 ring-white/5 flex flex-col z-[80] animate-in fade-in zoom-in-95 duration-150 select-none text-xs"
     >
       {/* Header */}
-      <div className="p-3 border-b border-white/5 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <div className="w-6 h-6 rounded-lg bg-primary-500/20 border border-primary-500/30 flex items-center justify-center text-primary-400">
+      <div className="px-3.5 py-2.5 border-b border-white/10 bg-[#141b26] flex items-center justify-between">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-6 h-6 rounded-lg bg-primary-500/20 border border-primary-500/30 flex items-center justify-center text-primary-400 shrink-0">
             <Bot className="w-3.5 h-3.5" />
           </div>
           <span className="font-bold text-gray-100 text-xs">Bot Commands</span>
           {botUsername && (
-            <span className="font-mono text-[10px] text-primary-400/80 bg-primary-500/10 px-1.5 py-0.5 rounded-md">
+            <span className="font-mono text-[10px] text-primary-400/90 bg-primary-500/10 border border-primary-500/20 px-1.5 py-0.5 rounded-md truncate">
               @{botUsername.replace(/^@/, '')}
             </span>
           )}
@@ -289,7 +302,7 @@ const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         <button
           type="button"
           onClick={onClose}
-          className="p-1 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white transition-colors cursor-pointer"
+          className="p-1 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white transition-colors cursor-pointer shrink-0"
         >
           <X className="w-4 h-4" />
         </button>
@@ -297,7 +310,7 @@ const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
 
       {/* Search Bar if multiple commands */}
       {commands.length > 4 && (
-        <div className="p-2 border-b border-white/5 bg-dark-900/40">
+        <div className="p-2 border-b border-white/5 bg-[#111722]">
           <div className="relative flex items-center">
             <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -305,7 +318,7 @@ const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search commands..."
-              className="w-full bg-dark-800 border border-white/5 rounded-xl pl-8 pr-7 py-1.5 text-xs text-gray-200 placeholder-gray-500 focus:outline-none focus:border-primary-500/50"
+              className="no-focus-outline w-full bg-dark-850 border border-white/10 rounded-xl pl-8 pr-7 py-1.5 text-xs text-gray-200 placeholder-gray-500 focus:border-primary-500/50"
             />
             {searchQuery && (
               <button
@@ -386,6 +399,7 @@ export const BotMenuDrawer: React.FC<BotMenuDrawerProps> = ({
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false)
   const [isLaunchingApp, setIsLaunchingApp] = useState(false)
   const [lazyCommands, setLazyCommands] = useState<BotCommandItem[]>([])
+  const containerRef = useRef<HTMLDivElement>(null)
 
   // Resolve bot commands from props or chatDetails
   const propCommands = useMemo<BotCommandItem[]>(() => {
@@ -554,7 +568,7 @@ export const BotMenuDrawer: React.FC<BotMenuDrawerProps> = ({
   const isGroupChat = Boolean(chat.isGroup || (chat as any).isSupergroup || (chat as any).type === 'group' || (chat as any).type === 'supergroup')
 
   return (
-    <div className={`relative shrink-0 ${className}`}>
+    <div ref={containerRef} className={`relative shrink-0 ${className}`}>
       {/* 1. Slash Command Autocomplete Drawer (Triggered by typing "/") */}
       <CommandAutocompleteDrawer
         inputText={inputText}
@@ -574,6 +588,7 @@ export const BotMenuDrawer: React.FC<BotMenuDrawerProps> = ({
         isOpen={isCommandPaletteOpen}
         onClose={() => setIsCommandPaletteOpen(false)}
         onSelectCommand={handleSelectCommand}
+        containerRef={containerRef}
       />
 
       {/* 3. Bottom-Left Bot Menu Button */}
@@ -582,12 +597,12 @@ export const BotMenuDrawer: React.FC<BotMenuDrawerProps> = ({
           type="button"
           disabled={disabled || isLaunchingApp}
           onClick={handleMenuButtonClick}
-          className={`p-2 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 select-none ${
+          className={`h-10 px-3 rounded-2xl transition-all cursor-pointer flex items-center gap-1.5 select-none ${
             isCommandPaletteOpen
-              ? 'bg-primary-500/25 text-primary-300 border border-primary-500/40 shadow-glow'
+              ? 'bg-primary-500/20 text-primary-300 border border-primary-400/50 shadow-[0_0_16px_rgba(14,165,233,0.2)]'
               : menuConfig.mode === 'web_app'
               ? 'bg-gradient-to-r from-primary-600/20 to-sky-600/20 hover:from-primary-600/30 hover:to-sky-600/30 text-primary-300 hover:text-white border border-primary-500/30'
-              : 'bg-dark-800 hover:bg-dark-750 text-gray-300 hover:text-white border border-white/5'
+              : 'bg-dark-800/80 hover:bg-dark-750 text-gray-300 hover:text-white border border-white/10'
           } ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
           title={menuConfig.label}
         >

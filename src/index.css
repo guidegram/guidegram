@@ -636,18 +636,24 @@ html.light ::-webkit-scrollbar-thumb:hover {
 }
 
 /* Enhanced Focus Visible Rings for Keyboard Navigation (WCAG 2.4.7 Focus Visible) */
-:focus-visible {
+:focus-visible:not(.no-focus-outline) {
   outline: 2px solid var(--color-primary-400, #38bdf8);
   outline-offset: 2px;
 }
 
 /* High-Contrast Interactive Accessible Elements */
-[role="button"]:focus-visible,
-button:focus-visible,
-input:focus-visible,
-textarea:focus-visible {
+[role="button"]:focus-visible:not(.no-focus-outline),
+button:focus-visible:not(.no-focus-outline),
+input:focus-visible:not(.no-focus-outline),
+textarea:focus-visible:not(.no-focus-outline) {
   outline: 2px solid #38bdf8 !important;
   outline-offset: 2px !important;
+}
+
+.no-focus-outline:focus,
+.no-focus-outline:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
 }
 
 /* Reduced motion preference respect (WCAG 2.3.3 Animation from Interactions) */

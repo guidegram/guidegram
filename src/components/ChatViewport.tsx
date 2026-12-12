@@ -2361,7 +2361,7 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
   useEffect(() => {
     if (!window.guidegram?.on) return
     const unsub = window.guidegram.on('telegram:download-progress', (payload: any) => {
-      if (!payload || !payload.messageId) return
+      if (!payload || !payload.messageId || payload.isThumb) return
       if (payload.progress === -1 || payload.progress >= 100) {
         setDownloadProgress((prev) => {
           const next = { ...prev }
@@ -2372,9 +2372,9 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
         setDownloadProgress((prev) => ({
           ...prev,
           [payload.messageId]: {
-            progress: payload.progress,
-            bytesReceived: payload.bytesReceived,
-            totalBytes: payload.totalBytes,
+            progress: Number.isFinite(payload.progress) ? payload.progress : 0,
+            bytesReceived: Number.isFinite(payload.bytesReceived) ? payload.bytesReceived : 0,
+            totalBytes: Number.isFinite(payload.totalBytes) ? payload.totalBytes : 0,
           },
         }))
       }
@@ -5875,10 +5875,16 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
             if (isChannel && !profile.peers.channels) return false
             if (isGroup && !profile.peers.groups) return false
             if (isPrivate && !profile.peers.privateChats) return false
+            if (msg.mediaFileSize && profile.maxPhotoSizeMB > 0 && msg.mediaFileSize > profile.maxPhotoSizeMB * 1024 * 1024) {
+              return false
+            }
             return true
           }
         }
 
+        if (msg.mediaFileSize && cfg.maxPhotoSizeMB > 0 && msg.mediaFileSize > cfg.maxPhotoSizeMB * 1024 * 1024) {
+          return false
+        }
         if (isChannel) return !!cfg.photosInChannels
         if (isGroup) return !!cfg.photosInGroups
         if (isPrivate) return !!cfg.photosInPrivate
@@ -5988,12 +5994,45 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
       const thumbUrl = highResThumb || msg.mediaUrl || msg.strippedThumb
       const isThisVideoPlaying = activeVideoId === msg.id
 
-      // Automatically trigger background download of high-resolution video thumbnail
-      if (!highResThumb && !autoDownloadedIdsRef.current.has(`${msg.id}_thumb`)) {
+      // Respect auto-download policy for video thumbnails & full video auto-download
+      const isChannel = !!chat?.isChannel
+      const isGroup = !!chat?.isGroup
+      const isPrivate = !isChannel && !isGroup
+      const activeProfileKey = autoDownload?.activeNetworkProfile || autoDownload?.networkProfiles?.activeProfile || 'wifi'
+      const activeProfile = autoDownload?.networkProfiles?.[activeProfileKey]
+      const peerAllowsThumb = activeProfile
+        ? ((isChannel && activeProfile.peers.channels) || (isGroup && activeProfile.peers.groups) || (isPrivate && activeProfile.peers.privateChats))
+        : (isChannel ? !!autoDownload?.photosInChannels : isGroup ? !!autoDownload?.photosInGroups : autoDownload?.photosInPrivate !== false)
+      const shouldAutoDownloadThumb = autoDownload?.enabled !== false && (!activeProfile || activeProfile.photos) && peerAllowsThumb
+      const shouldAutoDownloadVideo = (() => {
+        if (!autoDownload || autoDownload.enabled === false) return false
+        const maxVideoBytes = (activeProfile?.maxVideoSizeMB ?? autoDownload.maxVideoSizeMB ?? 10) * 1024 * 1024
+        if (msg.mediaFileSize && maxVideoBytes > 0 && msg.mediaFileSize > maxVideoBytes) return false
+        if (activeProfile) {
+          if (!activeProfile.videos) return false
+          if (isChannel && !activeProfile.peers.channels) return false
+          if (isGroup && !activeProfile.peers.groups) return false
+          if (isPrivate && !activeProfile.peers.privateChats) return false
+          return true
+        }
+        if (isChannel) return !!autoDownload.videosInChannels
+        if (isGroup) return !!autoDownload.videosInGroups
+        if (isPrivate) return !!autoDownload.videosInPrivate
+        return false
+      })()
+
+      // Automatically trigger background download of high-resolution video thumbnail only when auto-download permits
+      if (!highResThumb && shouldAutoDownloadThumb && !autoDownloadedIdsRef.current.has(`${msg.id}_thumb`)) {
         autoDownloadedIdsRef.current.add(`${msg.id}_thumb`)
         setTimeout(() => {
           requestMediaDownload(msg, true)
         }, 50)
+      }
+      if (!fullVideoUrl && shouldAutoDownloadVideo && !autoDownloadedIdsRef.current.has(msg.id)) {
+        autoDownloadedIdsRef.current.add(msg.id)
+        setTimeout(() => {
+          requestMediaDownload(msg, false)
+        }, 100)
       }
 
       // If active video is playing and we have the video URL
@@ -6145,7 +6184,7 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                   </button>
                 </div>
                 <div className="px-2.5 py-0.5 rounded-full bg-black/75 backdrop-blur-md text-[10px] font-mono text-white/90 border border-white/15 shadow-md whitespace-nowrap">
-                  {Math.round(currentDl.progress)}% • {formatFileSize(currentDl.bytesReceived)} / {formatFileSize(currentDl.totalBytes || msg.mediaFileSize || 0)}
+                  {Math.round(Number.isFinite(currentDl.progress) ? currentDl.progress : 0)}% • {formatFileSize(currentDl.bytesReceived)} / {formatFileSize((currentDl.totalBytes && Number.isFinite(currentDl.totalBytes) ? currentDl.totalBytes : 0) || msg.mediaFileSize || 0)}
                 </div>
               </div>
             ) : (
@@ -9125,7 +9164,7 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
     </div>
 
       {/* 3. Input Box OR Broadcast Channel Bottom Action Bar */}
-      <div className="shrink-0 bg-dark-850/90 border-t border-white/5 backdrop-blur-md relative">
+      <div className="shrink-0 bg-dark-900/95 border-t border-white/10 backdrop-blur-xl relative z-30">
         {/* Docked Reply Bar above Input (Feature 15) */}
         {replyMessage && (
           <div className="px-4 py-2 bg-dark-800/90 border-b border-white/10 flex items-center justify-between gap-3 animate-in slide-in-from-bottom-2 duration-150 backdrop-blur-md">
@@ -9727,12 +9766,12 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                     disabled={!canSendMedia}
                     aria-label="Attach Photo, Video or Document"
                     onClick={() => canSendMedia && setIsAttachMenuOpen((prev) => !prev)}
-                    className={`p-2.5 rounded-xl transition-colors shrink-0 touch-hit-slop min-w-[36px] min-h-[36px] flex items-center justify-center ${
+                    className={`w-10 h-10 rounded-2xl border transition-colors shrink-0 flex items-center justify-center ${
                       !canSendMedia
-                        ? 'opacity-30 cursor-not-allowed text-gray-600'
+                        ? 'opacity-30 cursor-not-allowed text-gray-600 border-transparent'
                         : isAttachMenuOpen
-                        ? 'text-primary-400 bg-dark-750 cursor-pointer'
-                        : 'text-gray-400 hover:text-gray-200 hover:bg-dark-800 cursor-pointer'
+                        ? 'text-primary-400 bg-primary-500/15 border-primary-500/30 cursor-pointer'
+                        : 'text-gray-400 hover:text-gray-200 bg-dark-800/70 hover:bg-dark-750 border-white/5 cursor-pointer'
                     }`}
                     title={!canSendMedia ? 'Sending media is restricted in this group' : 'Attach Photo, Video or Document'}
                   >
@@ -9746,12 +9785,12 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                   disabled={!canSendStickers}
                   aria-label="Emojis, Stickers & Animated Packs"
                   onClick={() => canSendStickers && setIsStickerDrawerOpen((prev) => !prev)}
-                  className={`p-2.5 rounded-xl transition-colors shrink-0 touch-hit-slop min-w-[36px] min-h-[36px] flex items-center justify-center ${
+                  className={`w-10 h-10 rounded-2xl border transition-colors shrink-0 flex items-center justify-center ${
                     !canSendStickers
-                      ? 'opacity-30 cursor-not-allowed text-gray-600'
+                      ? 'opacity-30 cursor-not-allowed text-gray-600 border-transparent'
                       : isStickerDrawerOpen
-                      ? 'text-accent-violet bg-dark-750 cursor-pointer'
-                      : 'text-gray-400 hover:text-accent-violet hover:bg-dark-800 cursor-pointer'
+                      ? 'text-accent-violet bg-accent-violet/15 border-accent-violet/30 cursor-pointer'
+                      : 'text-gray-400 hover:text-accent-violet bg-dark-800/70 hover:bg-dark-750 border-white/5 cursor-pointer'
                   }`}
                   title={!canSendStickers ? 'Sending stickers/emojis is restricted in this group' : 'Emojis, Stickers & Animated Packs'}
                 >
@@ -9761,7 +9800,7 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
 
 
                 {/* Multi-line Auto-expanding Textarea with Telegram Desktop Shortcuts */}
-                <div className="flex-1 bg-dark-800 border border-white/5 rounded-2xl px-3.5 py-2 transition-colors flex items-center relative">
+                <div className="flex-1 min-h-[40px] bg-dark-800/90 border border-white/10 focus-within:border-primary-500/40 focus-within:bg-dark-800 rounded-2xl px-3.5 py-2 transition-colors flex items-center relative">
                   {/* Floating Contextual Formatting Toolbar (Telegram Desktop v7.0+) */}
                   {formatBar.visible && (
                     <div
@@ -10121,7 +10160,7 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                         handleSend()
                       }
                     }}
-                    className="w-full bg-transparent text-xs text-gray-100 placeholder-gray-500 resize-none outline-none focus:outline-none focus-visible:outline-none ring-0 focus:ring-0 focus-visible:ring-0 border-none shadow-none leading-relaxed"
+                    className="no-focus-outline w-full bg-transparent text-xs text-gray-100 placeholder-gray-500 resize-none outline-none focus:outline-none focus-visible:outline-none ring-0 focus:ring-0 focus-visible:ring-0 border-none shadow-none leading-relaxed"
                   />
 
                   {/* Official Telegram 4-Dots Reply Keyboard Toggle Button */}
