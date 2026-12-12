@@ -44,6 +44,7 @@ import type {
 import { Avatar } from './Avatar'
 import { SmartContextMenu } from './SmartContextMenu'
 import { useI18n } from '../i18n'
+import { useModalStack } from '../utils/modalStack'
 
 interface ContactChangesModalProps {
   isOpen: boolean
@@ -708,7 +709,7 @@ export const ContactChangesModal: React.FC<ContactChangesModalProps> = ({
     timelineData?.users?.filter((u) => u.currentStatus === 'online').length || 0
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-4">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <motion.div
         layout
         initial={{ opacity: 0, scale: 0.95, y: 12 }}

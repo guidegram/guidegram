@@ -118,6 +118,7 @@ import { useI18n } from '../i18n'
 import { copyTextToClipboard } from '../utils/clipboard'
 import { ActiveSessionsModal } from './ActiveSessionsModal'
 import { useIsMobile } from '../utils/useIsMobile'
+import { useModalStack } from '../utils/modalStack'
 
 interface SettingsModalProps {
   isOpen: boolean
@@ -2681,9 +2682,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       })
       const list = Array.isArray(res) ? res : (Array.isArray(res?.languages) ? res.languages : [])
       setLangPackLanguagesList(list)
-      setLangPackStatus({ type: 'success', message: `تعداد ${list.length} زبان رسمی تلگرام دریافت شد (langpack.getLanguages)` })
+      setLangPackStatus({ type: 'success', message: isPersian ? `تعداد ${list.length} زبان رسمی تلگرام دریافت شد (langpack.getLanguages)` : `Fetched ${list.length} official Telegram languages (langpack.getLanguages)` })
     } catch (err: any) {
-      setLangPackStatus({ type: 'error', message: err?.message || 'خطا در دریافت زبان‌ها' })
+      setLangPackStatus({ type: 'error', message: err?.message || (isPersian ? 'خطا در دریافت زبان‌ها' : 'Failed to fetch languages') })
     } finally {
       setLangPackLoadingOp(null)
     }
@@ -2701,9 +2702,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         langCode: langPackCode.trim() || 'fa',
       })
       setLangPackActiveLanguageInfo(res)
-      setLangPackStatus({ type: 'success', message: `مشخصات زبان ${res?.name || langPackCode} دریافت شد (langpack.getLanguage)` })
+      setLangPackStatus({ type: 'success', message: isPersian ? `مشخصات زبان ${res?.name || langPackCode} دریافت شد (langpack.getLanguage)` : `Fetched language info for ${res?.name || langPackCode} (langpack.getLanguage)` })
     } catch (err: any) {
-      setLangPackStatus({ type: 'error', message: err?.message || 'خطا در دریافت مشخصات زبان' })
+      setLangPackStatus({ type: 'error', message: err?.message || (isPersian ? 'خطا در دریافت مشخصات زبان' : 'Failed to fetch language info') })
     } finally {
       setLangPackLoadingOp(null)
     }
@@ -2715,7 +2716,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!targetId) return
     const keys = langPackQueryKeys.split(/[,;\s]+/).map(k => k.trim()).filter(Boolean)
     if (keys.length === 0) {
-      setLangPackStatus({ type: 'error', message: 'حداقل یک کلید ترجمه الزامی است' })
+      setLangPackStatus({ type: 'error', message: isPersian ? 'حداقل یک کلید ترجمه الزامی است' : 'At least one translation key is required' })
       return
     }
     setLangPackLoadingOp('getStrings')
@@ -2728,9 +2729,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       })
       const strings = Array.isArray(res) ? res : []
       setLangPackStringsResult(strings)
-      setLangPackStatus({ type: 'success', message: `تعداد ${strings.length} رشته ترجمه دریافت شد (langpack.getStrings)` })
+      setLangPackStatus({ type: 'success', message: isPersian ? `تعداد ${strings.length} رشته ترجمه دریافت شد (langpack.getStrings)` : `Fetched ${strings.length} translation strings (langpack.getStrings)` })
     } catch (err: any) {
-      setLangPackStatus({ type: 'error', message: err?.message || 'خطا در استعلام رشته‌های ترجمه' })
+      setLangPackStatus({ type: 'error', message: err?.message || (isPersian ? 'خطا در استعلام رشته‌های ترجمه' : 'Failed to query translation strings') })
     } finally {
       setLangPackLoadingOp(null)
     }
@@ -2750,9 +2751,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       })
       setLangPackDiffResult(res)
       const count = Array.isArray(res?.strings) ? res.strings.length : 0
-      setLangPackStatus({ type: 'success', message: `تفاوت‌های نسخه با ${count} رشته جدید دریافت شد (langpack.getDifference)` })
+      setLangPackStatus({ type: 'success', message: isPersian ? `تفاوت‌های نسخه با ${count} رشته جدید دریافت شد (langpack.getDifference)` : `Fetched version diff with ${count} new strings (langpack.getDifference)` })
     } catch (err: any) {
-      setLangPackStatus({ type: 'error', message: err?.message || 'خطا در دریافت تفاوت‌های بسته زبان' })
+      setLangPackStatus({ type: 'error', message: err?.message || (isPersian ? 'خطا در دریافت تفاوت‌های بسته زبان' : 'Failed to fetch language pack difference') })
     } finally {
       setLangPackLoadingOp(null)
     }
@@ -2771,9 +2772,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       })
       setLangPackDiffResult(res)
       const count = Array.isArray(res?.strings) ? res.strings.length : 0
-      setLangPackStatus({ type: 'success', message: `کل بسته زبان با ${count} رشته دانلود شد (langpack.getLangPack)` })
+      setLangPackStatus({ type: 'success', message: isPersian ? `کل بسته زبان با ${count} رشته دانلود شد (langpack.getLangPack)` : `Downloaded full language pack with ${count} strings (langpack.getLangPack)` })
     } catch (err: any) {
-      setLangPackStatus({ type: 'error', message: err?.message || 'خطا در دریافت کامل بسته زبان' })
+      setLangPackStatus({ type: 'error', message: err?.message || (isPersian ? 'خطا در دریافت کامل بسته زبان' : 'Failed to download full language pack') })
     } finally {
       setLangPackLoadingOp(null)
     }
@@ -12276,7 +12277,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <motion.div
         initial={{ opacity: 0, scale: 0.94, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -12328,8 +12329,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               { id: 'notifications' as SettingsTab, label: t('settings.notifications'), icon: <Bell className="w-4 h-4" /> },
               { id: 'privacy' as SettingsTab, label: t('settings.privacy'), icon: <ShieldCheck className="w-4 h-4" /> },
               { id: 'chat' as SettingsTab, label: t('settings.chat_settings'), icon: <MessageSquare className="w-4 h-4" /> },
-              { id: 'features' as SettingsTab, label: t('settings.auto_migrated_2'), icon: <Sparkles className="w-4 h-4 text-accent-cyan" /> },
-              { id: 'mcp' as SettingsTab, label: 'AI & MCP Agents', icon: <Zap className="w-4 h-4 text-amber-400" /> },
+              { id: 'features' as SettingsTab, label: isPersian ? 'قابلیت‌های گایدگرام' : 'Guidegram Features', icon: <Sparkles className="w-4 h-4 text-accent-cyan" /> },
+              { id: 'mcp' as SettingsTab, label: isPersian ? 'هوش مصنوعی و ایجنت‌های MCP' : 'AI & MCP Agents', icon: <Zap className="w-4 h-4 text-amber-400" /> },
               { id: 'advanced' as SettingsTab, label: t('settings.advanced'), icon: <HardDrive className="w-4 h-4" /> },
             ].map((tab) => {
               const isActive = activeTab === tab.id
@@ -14014,10 +14015,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div>
                       <div className="text-xs font-bold text-gray-200 flex items-center gap-2">
                         <Globe className="w-4 h-4 text-sky-400" />
-                        <span>پروتکل رسمی بسته‌های زبان تلگرام (Langpack Domain Suite - Microphase 114)</span>
+                        <span>{isPersian ? 'پروتکل رسمی بسته‌های زبان تلگرام (Langpack Domain Suite - Microphase 114)' : 'Official Telegram Langpack Protocol (Langpack Domain Suite - Microphase 114)'}</span>
                       </div>
                       <div className="text-[11px] text-gray-400">
-                        همگام‌سازی مستقیم بسته‌های محلی‌سازی، استعلام رشته‌های ترجمه و اطلاعات زبان‌ها با سرور MTProto تلگرام
+                        {isPersian
+                          ? 'همگام‌سازی مستقیم بسته‌های محلی‌سازی، استعلام رشته‌های ترجمه و اطلاعات زبان‌ها با سرور MTProto تلگرام'
+                          : 'Direct localization pack sync, translation string queries, and language metadata with Telegram MTProto servers'}
                       </div>
                     </div>
                     <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-400 border border-sky-500/20">
@@ -14028,7 +14031,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {/* Config Inputs */}
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
                     <div>
-                      <label className="block text-[11px] text-gray-400 mb-1">شناسه پلتفرم (Platform Pack)</label>
+                      <label className="block text-[11px] text-gray-400 mb-1">{isPersian ? 'شناسه پلتفرم (Platform Pack)' : 'Platform Pack'}</label>
                       <input
                         type="text"
                         value={langPackPlatform}
@@ -14038,7 +14041,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] text-gray-400 mb-1">کد زبان (Language Code)</label>
+                      <label className="block text-[11px] text-gray-400 mb-1">{isPersian ? 'کد زبان (Language Code)' : 'Language Code'}</label>
                       <input
                         type="text"
                         value={langPackCode}
@@ -14048,7 +14051,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] text-gray-400 mb-1">نسخه پایه تفاوت (From Version)</label>
+                      <label className="block text-[11px] text-gray-400 mb-1">{isPersian ? 'نسخه پایه تفاوت (From Version)' : 'From Version'}</label>
                       <input
                         type="number"
                         value={langPackFromVersion}
@@ -14067,10 +14070,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onClick={handleLangpackGetLanguages}
                       disabled={langPackLoadingOp === 'getLanguages'}
                       className="py-2 px-3 rounded-xl bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/20 text-sky-300 text-xs font-medium transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                      title="دریافت لیست تمام زبان‌های رسمی این پلتفرم"
+                      title={isPersian ? 'دریافت لیست تمام زبان‌های رسمی این پلتفرم' : 'Fetch all official languages for this platform'}
                     >
                       {langPackLoadingOp === 'getLanguages' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Globe className="w-3.5 h-3.5" />}
-                      <span>زبان‌های رسمی</span>
+                      <span>{isPersian ? 'زبان‌های رسمی' : 'Official Languages'}</span>
                     </button>
 
                     {/* 2. langpack.getLanguage */}
@@ -14079,10 +14082,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onClick={handleLangpackGetLanguage}
                       disabled={langPackLoadingOp === 'getLanguage'}
                       className="py-2 px-3 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/20 text-indigo-300 text-xs font-medium transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                      title="استعلام مشخصات و قوانین جمع زبان انتخابی"
+                      title={isPersian ? 'استعلام مشخصات و قوانین جمع زبان انتخابی' : 'Query metadata and pluralization rules for the selected language'}
                     >
                       {langPackLoadingOp === 'getLanguage' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
-                      <span>مشخصات زبان</span>
+                      <span>{isPersian ? 'مشخصات زبان' : 'Language Info'}</span>
                     </button>
 
                     {/* 3. langpack.getDifference */}
@@ -14091,10 +14094,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onClick={handleLangpackGetDifference}
                       disabled={langPackLoadingOp === 'getDifference'}
                       className="py-2 px-3 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 text-emerald-300 text-xs font-medium transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                      title="دریافت تغییرات و رشته‌های جدید نسبت به نسخه قبلی"
+                      title={isPersian ? 'دریافت تغییرات و رشته‌های جدید نسبت به نسخه قبلی' : 'Fetch changes and new strings since the previous version'}
                     >
                       {langPackLoadingOp === 'getDifference' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-                      <span>تفاوت نسخه</span>
+                      <span>{isPersian ? 'تفاوت نسخه' : 'Version Diff'}</span>
                     </button>
 
                     {/* 4. langpack.getLangPack */}
@@ -14103,10 +14106,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onClick={handleLangpackGetLangPack}
                       disabled={langPackLoadingOp === 'getLangPack'}
                       className="py-2 px-3 rounded-xl bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/20 text-purple-300 text-xs font-medium transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                      title="دانلود کامل تمام رشته‌های زبان از سرور تلگرام"
+                      title={isPersian ? 'دانلود کامل تمام رشته‌های زبان از سرور تلگرام' : 'Download all language pack strings from Telegram servers'}
                     >
                       {langPackLoadingOp === 'getLangPack' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                      <span>دانلود کل پَک</span>
+                      <span>{isPersian ? 'دانلود کل پَک' : 'Download Full Pack'}</span>
                     </button>
                   </div>
 
@@ -14114,14 +14117,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div className="p-3 rounded-xl bg-dark-900/60 border border-white/5 space-y-2">
                     <div className="text-[11px] font-semibold text-gray-300 flex items-center gap-1.5">
                       <Code className="w-3.5 h-3.5 text-amber-400" />
-                      <span>استعلام رشته‌های مشخص زبان (langpack.getStrings)</span>
+                      <span>{isPersian ? 'استعلام رشته‌های مشخص زبان (langpack.getStrings)' : 'Query Specific Language Strings (langpack.getStrings)'}</span>
                     </div>
                     <div className="flex items-center gap-2">
                       <input
                         type="text"
                         value={langPackQueryKeys}
                         onChange={(e) => setLangPackQueryKeys(e.target.value)}
-                        placeholder="کلیدهای رشته با کاما (مثلاً lng_intro, lng_settings_general)"
+                        placeholder={isPersian ? 'کلیدهای رشته با کاما (مثلاً lng_intro, lng_settings_general)' : 'Comma-separated string keys (e.g. lng_intro, lng_settings_general)'}
                         className="flex-1 px-3 py-1.5 rounded-xl bg-dark-850 border border-white/10 text-xs text-gray-200 font-mono focus:outline-none focus:border-amber-500"
                       />
                       <button
@@ -14131,7 +14134,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         className="py-1.5 px-3 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 text-xs font-semibold transition-all flex items-center gap-1 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                       >
                         {langPackLoadingOp === 'getStrings' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Code className="w-3.5 h-3.5" />}
-                        <span>استعلام رشته‌ها</span>
+                        <span>{isPersian ? 'استعلام رشته‌ها' : 'Query Strings'}</span>
                       </button>
                     </div>
                   </div>

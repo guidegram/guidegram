@@ -9,6 +9,7 @@ import { ChatViewport } from './components/ChatViewport'
 import type { DirectForwardPayload } from './components/DirectForwardModal'
 import { UpdateBanner } from './components/UpdateBanner'
 import { useIsMobile } from './utils/useIsMobile'
+import { handleGlobalModalKeyDown } from './utils/modalStack'
 
 // Performance: Code-split heavy modals with React.lazy to reduce initial bundle and startup V8 parse time
 const DirectForwardModal = React.lazy(() => import('./components/DirectForwardModal').then((m) => ({ default: m.DirectForwardModal })))
@@ -2854,6 +2855,33 @@ export const App: React.FC = () => {
   // Global keyboard shortcut handler (Escape key)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (handleGlobalModalKeyDown(e)) {
+        return
+      }
+
+      if (e.key === 'Backspace') {
+        const target = e.target as HTMLElement | null
+        const isEditable =
+          target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable ||
+            Boolean(target.closest('[contenteditable="true"]')))
+        if (!isEditable) {
+          if (isUnifiedInboxOpen) {
+            e.preventDefault()
+            setIsUnifiedInboxOpen(false)
+            return
+          }
+          if (activeChatId) {
+            e.preventDefault()
+            setActiveChatId(null)
+            return
+          }
+        }
+      }
+
       if (e.key === 'Escape') {
         // Priority 1: Close topmost modals / overlays
         if (forwardMessage) {

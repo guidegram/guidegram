@@ -2,6 +2,7 @@ import React from 'react'
 import { motion, AnimatePresence } from 'motion/react'
 import { Sparkles, ShieldCheck, Zap, Shield, Smartphone, ArrowRight, ArrowLeft, X, Minimize2, ExternalLink } from 'lucide-react'
 import { useI18n } from '../i18n'
+import { useModalStack } from '../utils/modalStack'
 
 interface WhatsNewModalProps {
   isOpen: boolean
@@ -402,7 +403,7 @@ export const WhatsNewModal: React.FC<WhatsNewModalProps> = ({
     <div
       dir={isRTL ? 'rtl' : 'ltr'}
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md select-none"
-    >
+     onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <motion.div
         initial={{ opacity: 0, scale: 0.94, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}

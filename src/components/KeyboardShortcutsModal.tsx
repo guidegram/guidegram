@@ -2,6 +2,7 @@ import React from 'react'
 import { motion } from 'motion/react'
 import { Command, X, Navigation, MessageSquare, Settings, Keyboard } from 'lucide-react'
 import { useI18n } from '../i18n'
+import { useModalStack } from '../utils/modalStack'
 
 interface KeyboardShortcutsModalProps {
   isOpen: boolean
@@ -49,7 +50,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
   const systemShortcuts = KEYBOARD_SHORTCUTS.filter((s) => s.category === 'system')
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 select-none">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 select-none" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <motion.div
         initial={{ opacity: 0, scale: 0.94, y: 16 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}

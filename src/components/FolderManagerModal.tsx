@@ -8,6 +8,7 @@ import {
 import { CloudFolderItem } from '../types/telegram'
 import { useI18n } from '../i18n'
 import { TELEGRAM_FOLDER_TAG_COLORS } from './ChatTabs'
+import { useModalStack } from '../utils/modalStack'
 
 interface FolderManagerModalProps {
   isOpen: boolean
@@ -431,7 +432,7 @@ export const FolderManagerModal: React.FC<FolderManagerModalProps> = ({
       aria-modal="true"
       aria-labelledby="folder-modal-title"
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm select-none"
-    >
+     onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <motion.div
         initial={{ opacity: 0, scale: 0.95, y: 10 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}

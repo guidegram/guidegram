@@ -21,6 +21,7 @@ import {
 import { DialogItem, MessageItem, ContactItem } from '../types/telegram'
 import { useI18n } from '../i18n'
 import { isRTL } from '../utils/textUtils'
+import { useModalStack } from '../utils/modalStack'
 
 export interface DirectForwardPayload {
   toChatIds: string[]
@@ -388,7 +389,7 @@ export const DirectForwardModal: React.FC<DirectForwardModalProps> = ({
   const hasMultipleMessages = messageCount > 1
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 select-none">
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 select-none" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <motion.div
         initial={{ opacity: 0, scale: 0.95, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}

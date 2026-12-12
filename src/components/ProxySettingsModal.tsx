@@ -24,6 +24,7 @@ import {
 } from 'lucide-react'
 import { ProxyConfig, AccountInfo, AutoHarvestStatus, WarpStatus } from '../types/telegram'
 import { useI18n } from '../i18n'
+import { useModalStack } from '../utils/modalStack'
 
 interface ProxySettingsModalProps {
   isOpen: boolean
@@ -156,6 +157,7 @@ export const ProxySettingsModal: React.FC<ProxySettingsModalProps> = ({
   onUpdateAccountProxy,
 }) => {
   const { t, formatNumber } = useI18n()
+  useModalStack(isOpen, onClose)
   const [activeTab, setActiveTab] = useState<ProxyTab>('hunter')
   const [harvestStatus, setHarvestStatus] = useState<AutoHarvestStatus>({
     enabled: true,
@@ -650,7 +652,12 @@ export const ProxySettingsModal: React.FC<ProxySettingsModalProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+    >
       <motion.div
         initial={{ opacity: 0, scale: 0.94, y: 16 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}

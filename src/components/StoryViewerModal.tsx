@@ -38,6 +38,7 @@ import { PeerStoriesPayload } from '../types/telegram'
 import { motion, AnimatePresence } from 'motion/react'
 import { Avatar } from './Avatar'
 import { useI18n } from '../i18n'
+import { useModalStack } from '../utils/modalStack'
 
 interface StoryViewerModalProps {
   isOpen: boolean
@@ -1020,7 +1021,7 @@ export const StoryViewerModal: React.FC<StoryViewerModalProps> = ({
       exit={{ opacity: 0 }}
       className="fixed inset-0 z-[80] flex items-center justify-center bg-black/95 p-0 sm:p-6"
       dir="ltr"
-    >
+     onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <motion.div
         drag="y"
         dragConstraints={{ top: 0, bottom: 0 }}

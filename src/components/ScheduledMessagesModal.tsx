@@ -4,6 +4,7 @@ import { Clock, Send, Trash2, X, FileText, Image, Mic, Edit3, Copy, Check, Spark
 import { ScheduledMessageItem } from '../types/telegram'
 import { useI18n } from '../i18n'
 import { isRTL } from '../utils/textUtils'
+import { useModalStack } from '../utils/modalStack'
 
 interface ScheduledMessagesModalProps {
   isOpen: boolean
@@ -147,7 +148,7 @@ export const ScheduledMessagesModal: React.FC<ScheduledMessagesModalProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 select-none animate-in fade-in duration-150">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 select-none animate-in fade-in duration-150" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <motion.div
         initial={{ opacity: 0, scale: 0.94, y: 16 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}

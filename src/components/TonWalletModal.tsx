@@ -35,6 +35,7 @@ import {
   Activity,
 } from 'lucide-react'
 import { useI18n } from '../i18n'
+import { useModalStack } from '../utils/modalStack'
 
 export interface TonWalletModalProps {
   isOpen: boolean
@@ -777,7 +778,7 @@ export const TonWalletModal: React.FC<TonWalletModalProps> = ({
       role="dialog"
       aria-modal="true"
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4 select-none animate-in fade-in duration-200"
-    >
+     onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div className="w-full max-w-xl bg-dark-900 border border-white/10 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
         {/* Header */}
         <header className="px-6 py-4 border-b border-white/10 flex items-center justify-between bg-dark-850/80 shrink-0">

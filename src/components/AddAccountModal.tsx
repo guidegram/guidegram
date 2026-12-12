@@ -19,6 +19,7 @@ import {
 import clsx from 'clsx'
 import { ProxyConfig, AccountInfo, QrTokenPayload } from '../types/telegram'
 import { useI18n } from '../i18n'
+import { useModalStack } from '../utils/modalStack'
 
 interface AddAccountModalProps {
   isOpen: boolean
@@ -365,7 +366,7 @@ export const AddAccountModal: React.FC<AddAccountModalProps> = ({
   if (!isOpen) return null
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <motion.div
         initial={{ opacity: 0, scale: 0.94, y: 16 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}

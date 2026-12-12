@@ -47,6 +47,7 @@ import {
 import { GroupCallInfo, GroupCallParticipantItem } from '../types/telegram'
 import { useI18n } from '../i18n'
 import { AudioResourceManager, VoiceVisualizerSession } from '../utils/audioResourceManager'
+import { useModalStack } from '../utils/modalStack'
 
 export interface GroupCallModalProps {
   isOpen: boolean
@@ -1723,7 +1724,7 @@ export const GroupCallModal: React.FC<GroupCallModalProps> = ({
   if (!isOpen) return null
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xl" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <motion.div
         layout
         initial={{ opacity: 0, scale: 0.94, y: 16 }}

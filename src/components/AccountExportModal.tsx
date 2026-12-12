@@ -21,6 +21,7 @@ import QRCode from 'qrcode'
 import { AccountInfo, PreparedExportResult } from '../types/telegram'
 import { Avatar } from './Avatar'
 import { useI18n } from '../i18n'
+import { useModalStack } from '../utils/modalStack'
 
 interface AccountExportModalProps {
   isOpen: boolean
@@ -159,7 +160,7 @@ export const AccountExportModal: React.FC<AccountExportModalProps> = ({
   if (!isOpen) return null
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md select-none animate-fadeIn">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md select-none animate-fadeIn" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <motion.div
         initial={{ opacity: 0, scale: 0.95, y: 10 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}

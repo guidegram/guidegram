@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'motion/react'
 import { Trophy, X, Medal, Play, Loader2, Sparkles, RefreshCw } from 'lucide-react'
 import { GameHighScoreItem } from '../types/telegram'
 import { useI18n } from '../i18n'
+import { useModalStack } from '../utils/modalStack'
 
 interface GameScoreModalProps {
   isOpen: boolean
@@ -57,7 +58,7 @@ export const GameScoreModal: React.FC<GameScoreModalProps> = ({
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
         <motion.div
           initial={{ opacity: 0, scale: 0.95 }}
           animate={{ opacity: 1, scale: 1 }}

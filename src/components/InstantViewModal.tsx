@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { InstantViewArticle, InstantViewBlock, InstantViewRichText } from '../types/telegram'
 import { safeOpenExternalUrl } from '../utils/telegramLink'
+import { useModalStack } from '../utils/modalStack'
 
 export interface InstantViewModalProps {
   isOpen: boolean

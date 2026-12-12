@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react'
+import { useModalStack } from '../utils/modalStack'
 import {
   X,
   Compass,
@@ -154,7 +155,7 @@ export const FeedModal: React.FC<FeedModalProps> = ({ isOpen, accountId, onClose
   }
 
   return (
-    <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" dir={isRtl ? 'rtl' : 'ltr'}>
+    <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" dir={isRtl ? 'rtl' : 'ltr'} onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div className="w-full max-w-3xl max-h-[86vh] flex flex-col rounded-2xl bg-[var(--tg-surface-elevated)] border border-[var(--tg-border)] shadow-2xl overflow-hidden text-[var(--tg-text-primary)]">
         <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--tg-border)]">
           <div className="flex items-center gap-2.5">

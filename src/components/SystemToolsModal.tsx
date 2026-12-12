@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react'
+import { useModalStack } from '../utils/modalStack'
 import {
   X,
   Shield,
@@ -81,7 +82,7 @@ export const SystemToolsModal: React.FC<SystemToolsModalProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/65 backdrop-blur-sm p-4" dir={isRtl ? 'rtl' : 'ltr'}>
+    <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/65 backdrop-blur-sm p-4" dir={isRtl ? 'rtl' : 'ltr'} onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div className="w-full max-w-4xl max-h-[88vh] flex flex-col rounded-2xl bg-[#111822] border border-white/10 shadow-2xl overflow-hidden text-gray-100">
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
           <div className="flex items-center gap-2.5">

@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { motion } from 'motion/react'
 import { Minimize2, Power, X, CheckSquare, Square } from 'lucide-react'
 import { useI18n } from '../i18n'
+import { useModalStack } from '../utils/modalStack'
 
 interface CloseConfirmModalProps {
   isOpen: boolean
@@ -24,7 +25,7 @@ export const CloseConfirmModal: React.FC<CloseConfirmModalProps> = ({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm select-none"
       dir={isRTL ? 'rtl' : 'ltr'}
-    >
+     onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <motion.div
         initial={{ opacity: 0, scale: 0.94, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}

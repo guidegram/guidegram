@@ -15,6 +15,7 @@ import {
 import { ChatJoinRequestAction, ChatJoinRequestItem } from '../types/telegram'
 import { useI18n } from '../i18n'
 import { Avatar } from './Avatar'
+import { useModalStack } from '../utils/modalStack'
 
 export interface JoinRequestsModalProps {
   isOpen: boolean
@@ -137,7 +138,7 @@ export const JoinRequestsModal: React.FC<JoinRequestsModalProps> = ({
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
           <motion.div
             initial={{ opacity: 0, scale: 0.94, y: 16 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}

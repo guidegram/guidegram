@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { DialogItem, ExportChatHistoryOptions } from '../types/telegram'
 import { useI18n } from '../i18n'
+import { useModalStack } from '../utils/modalStack'
 
 interface ExportChatModalProps {
   isOpen: boolean
@@ -115,7 +116,7 @@ export const ExportChatModal: React.FC<ExportChatModalProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 select-none">
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 select-none" onClick={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <motion.div
         initial={{ opacity: 0, scale: 0.95, y: 16 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
