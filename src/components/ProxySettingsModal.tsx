@@ -247,8 +247,9 @@ export const ProxySettingsModal: React.FC<ProxySettingsModalProps> = ({
       }).catch(() => {})
     }
 
+    const effectiveWarpId = targetAccount?.id || accounts[0]?.id || 'global'
     if (window.guidegram?.getWarpStatus) {
-      window.guidegram.getWarpStatus().then((w) => {
+      window.guidegram.getWarpStatus(effectiveWarpId).then((w) => {
         if (w) setWarpStatus(w)
       }).catch(() => {})
     }
@@ -357,9 +358,10 @@ export const ProxySettingsModal: React.FC<ProxySettingsModalProps> = ({
 
   const handleToggleWarp = async () => {
     setIsTogglingWarp(true)
+    const effectiveWarpId = targetAccount?.id || accounts[0]?.id || 'global'
     try {
       if (window.guidegram?.toggleWarp) {
-        const res = await window.guidegram.toggleWarp(!warpStatus.enabled)
+        const res = await window.guidegram.toggleWarp(!warpStatus.enabled, effectiveWarpId)
         setWarpStatus(res)
       }
     } catch (e) {

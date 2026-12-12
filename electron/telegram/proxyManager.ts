@@ -164,15 +164,15 @@ export class ProxyManager {
   /**
    * Toggle Cloudflare WARP tunnel
    */
-  public static async toggleWarp(enable?: boolean): Promise<WarpStatus> {
-    return WarpManager.toggleWarp(enable)
+  public static async toggleWarp(enable?: boolean, accountId?: string): Promise<WarpStatus> {
+    return WarpManager.toggleWarp(enable, accountId || 'global')
   }
 
   /**
    * Get Cloudflare WARP status
    */
-  public static getWarpStatus(): WarpStatus {
-    return WarpManager.getStatus()
+  public static getWarpStatus(accountId?: string): WarpStatus {
+    return WarpManager.getStatus(accountId || 'global')
   }
 
   /**
@@ -396,6 +396,85 @@ export class ProxyManager {
       }
     }
     return undefined
+  }
+
+  /**
+   * Probes general internet (1.1.1.1:443 / 8.8.8.8:443) vs direct Telegram DC2 (149.154.167.50:443)
+   * to distinguish between full internet outage and a VPN drop / Telegram filtering.
+   */
+  public static async detectVpnDropVsOffline(timeoutMs: number = 2200): Promise<'vpn_dropped' | 'internet_offline' | 'telegram_reachable'> {
+    const net = await import('net')
+    const tcpProbe = (host: string, port: number): Promise<boolean> =>
+      new Promise((resolve) => {
+        const sock = new net.Socket()
+        let settled = false
+        const done = (ok: boolean) => {
+          if (settled) return
+          settled = true
+          try { sock.destroy() } catch { /* ignore */ }
+          resolve(ok)
+        }
+        sock.setTimeout(timeoutMs)
+        sock.once('connect', () => done(true))
+        sock.once('timeout', () => done(false))
+        sock.once('error', () => done(false))
+        sock.connect(port, host)
+      })
+
+    const [cfOk, googleOk, tgOk] = await Promise.all([
+      tcpProbe('1.1.1.1', 443),
+      tcpProbe('8.8.8.8', 443),
+      tcpProbe('149.154.167.50', 443),
+    ])
+
+    if (tgOk) return 'telegram_reachable'
+    if (cfOk || googleOk) return 'vpn_dropped'
+    return 'internet_offline'
+  }
+
+  /**
+   * Finds a distinct proxy for an account and verifies with a LIVE ping right now
+   * so stale/dead cached proxies from hours ago are never blindly applied.
+   */
+  public static async getVerifiedLiveProxyForAccount(
+    accountId: string,
+    accounts: Array<{ id: string; proxyConfig?: ProxyConfig }>,
+    maxCandidates: number = 6
+  ): Promise<(ProxyConfig & { pingMs: number }) | null> {
+    const allProxies = ProxyHarvester.getCachedProxies()
+    if (!allProxies || allProxies.length === 0) return null
+
+    const usedKeys = new Set<string>()
+    for (const acc of accounts) {
+      if (acc.id !== accountId && acc.proxyConfig?.enabled) {
+        usedKeys.add(`${acc.proxyConfig.host}:${acc.proxyConfig.port}`)
+      }
+    }
+
+    const candidates = allProxies
+      .filter((p) => (p.failCount || 0) < 2)
+      .sort((a, b) => {
+        const aUsed = usedKeys.has(`${a.host}:${a.port}`) ? 1 : 0
+        const bUsed = usedKeys.has(`${b.host}:${b.port}`) ? 1 : 0
+        if (aUsed !== bUsed) return aUsed - bUsed
+        return (a.pingMs || 9999) - (b.pingMs || 9999)
+      })
+      .slice(0, maxCandidates)
+
+    if (candidates.length === 0) return null
+
+    const results = await Promise.all(
+      candidates.map(async (p) => {
+        const pingMs = await this.testProxyPing(p)
+        return pingMs >= 0 ? { ...p, enabled: true, pingMs, lastChecked: Date.now() } : null
+      })
+    )
+
+    const alive = results
+      .filter((r): r is NonNullable<typeof r> => r !== null)
+      .sort((a, b) => a.pingMs - b.pingMs)
+
+    return alive[0] || null
   }
 }
 

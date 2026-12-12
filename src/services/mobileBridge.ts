@@ -240,8 +240,8 @@ export function initMobileBridge(): void {
 
     // Proxy & Harvest Engine
     getHarvestStatus: async (): Promise<AutoHarvestStatus> => defaultHarvestStatus,
-    getWarpStatus: async (): Promise<WarpStatus> => defaultWarpStatus,
-    toggleWarp: async (enabled?: boolean): Promise<WarpStatus> => {
+    getWarpStatus: async (_accountId?: string): Promise<WarpStatus> => defaultWarpStatus,
+    toggleWarp: async (enabled?: boolean, _accountId?: string): Promise<WarpStatus> => {
       const next = { enabled: Boolean(enabled), connected: Boolean(enabled) }
       return next
     },

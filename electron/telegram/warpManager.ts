@@ -1097,96 +1097,124 @@ export class Socks5BridgeServer {
 // Primary Cloudflare WARP Data-Plane Manager
 // ----------------------------------------------------------------------------
 
-export class WarpManager {
-  private static status: WarpStatus = {
-    enabled: false,
-    connected: false,
-  }
-  private static registrationData: WarpRegistrationResult | null = null
-  private static privateKeyRaw: Buffer | null = null
-  private static publicKeyRaw: Buffer | null = null
-  private static clientIdRaw: Buffer | null = null
-  private static peerPublicKeyRaw: Buffer | null = null
-  private static tunnel: WireGuardTunnel | null = null
-  private static tcpStack: UserspaceTcpStack | null = null
-  private static socksServer: Socks5BridgeServer | null = null
-  private static socksPort: number = 24080
+export interface WarpInstance {
+  accountId: string
+  status: WarpStatus
+  registrationData: WarpRegistrationResult | null
+  privateKeyRaw: Buffer | null
+  publicKeyRaw: Buffer | null
+  clientIdRaw: Buffer | null
+  peerPublicKeyRaw: Buffer | null
+  tunnel: WireGuardTunnel | null
+  tcpStack: UserspaceTcpStack | null
+  socksServer: Socks5BridgeServer | null
+  socksPort: number
+}
 
+export class WarpManager {
+  private static instances = new Map<string, WarpInstance>()
   public static SOCKS_PORT = 24080
 
-  public static getStatus(): WarpStatus {
+  private static getOrCreateInstance(accountId: string = 'global'): WarpInstance {
+    const key = accountId || 'global'
+    let inst = this.instances.get(key)
+    if (!inst) {
+      // Allocate distinct preferred port per account (0 lets OS pick if busy)
+      const offset = this.instances.size
+      inst = {
+        accountId: key,
+        status: { enabled: false, connected: false },
+        registrationData: null,
+        privateKeyRaw: null,
+        publicKeyRaw: null,
+        clientIdRaw: null,
+        peerPublicKeyRaw: null,
+        tunnel: null,
+        tcpStack: null,
+        socksServer: null,
+        socksPort: 24080 + offset,
+      }
+      this.instances.set(key, inst)
+    }
+    return inst
+  }
+
+  public static getStatus(accountId: string = 'global'): WarpStatus {
+    const inst = this.getOrCreateInstance(accountId)
     return {
-      ...this.status,
-      port: this.socksPort,
-      bytesSent: this.tunnel ? this.tunnel.bytesSent : 0,
-      bytesReceived: this.tunnel ? this.tunnel.bytesReceived : 0,
+      ...inst.status,
+      port: inst.socksPort,
+      bytesSent: inst.tunnel ? inst.tunnel.bytesSent : 0,
+      bytesReceived: inst.tunnel ? inst.tunnel.bytesReceived : 0,
     }
   }
 
-  public static getSocksPort(): number {
-    return this.socksPort
+  public static getSocksPort(accountId: string = 'global'): number {
+    return this.getOrCreateInstance(accountId).socksPort
   }
 
-  public static getPrivateKeyRaw(): Buffer | null {
-    return this.privateKeyRaw
+  public static getPrivateKeyRaw(accountId: string = 'global'): Buffer | null {
+    return this.getOrCreateInstance(accountId).privateKeyRaw
   }
 
-  public static getPublicKeyRaw(): Buffer | null {
-    return this.publicKeyRaw
+  public static getPublicKeyRaw(accountId: string = 'global'): Buffer | null {
+    return this.getOrCreateInstance(accountId).publicKeyRaw
   }
 
-  public static getClientIdRaw(): Buffer | null {
-    return this.clientIdRaw
+  public static getClientIdRaw(accountId: string = 'global'): Buffer | null {
+    return this.getOrCreateInstance(accountId).clientIdRaw
   }
 
-  public static getPeerPublicKeyRaw(): Buffer | null {
-    return this.peerPublicKeyRaw
+  public static getPeerPublicKeyRaw(accountId: string = 'global'): Buffer | null {
+    return this.getOrCreateInstance(accountId).peerPublicKeyRaw
   }
 
-  public static getRegistrationData(): WarpRegistrationResult | null {
-    return this.registrationData
+  public static getRegistrationData(accountId: string = 'global'): WarpRegistrationResult | null {
+    return this.getOrCreateInstance(accountId).registrationData
   }
 
-  public static getTunnel(): WireGuardTunnel | null {
-    return this.tunnel
+  public static getTunnel(accountId: string = 'global'): WireGuardTunnel | null {
+    return this.getOrCreateInstance(accountId).tunnel
   }
 
-  public static getTcpStack(): UserspaceTcpStack | null {
-    return this.tcpStack
+  public static getTcpStack(accountId: string = 'global'): UserspaceTcpStack | null {
+    return this.getOrCreateInstance(accountId).tcpStack
   }
 
-  public static getSocksServer(): Socks5BridgeServer | null {
-    return this.socksServer
+  public static getSocksServer(accountId: string = 'global'): Socks5BridgeServer | null {
+    return this.getOrCreateInstance(accountId).socksServer
   }
 
   /**
    * Directly sets registration data and ephemeral keys (useful for testing or importing profiles)
    */
-  public static setRegistrationData(data: WarpRegistrationResult, privKeyRaw?: Buffer): void {
-    this.registrationData = data
+  public static setRegistrationData(data: WarpRegistrationResult, privKeyRaw?: Buffer, accountId: string = 'global'): void {
+    const inst = this.getOrCreateInstance(accountId)
+    inst.registrationData = data
     if (privKeyRaw) {
-      this.privateKeyRaw = privKeyRaw
+      inst.privateKeyRaw = privKeyRaw
     }
     if (data.config?.client_id) {
       try {
-        this.clientIdRaw = Buffer.from(data.config.client_id, 'base64').subarray(0, 3)
+        inst.clientIdRaw = Buffer.from(data.config.client_id, 'base64').subarray(0, 3)
       } catch {
-        this.clientIdRaw = Buffer.alloc(3)
+        inst.clientIdRaw = Buffer.alloc(3)
       }
     }
     if (data.config?.peers?.[0]?.public_key) {
       try {
-        this.peerPublicKeyRaw = Buffer.from(data.config.peers[0].public_key, 'base64')
+        inst.peerPublicKeyRaw = Buffer.from(data.config.peers[0].public_key, 'base64')
       } catch {
-        this.peerPublicKeyRaw = null
+        inst.peerPublicKeyRaw = null
       }
     }
   }
 
   /**
-   * Register ephemeral zero-credential identity with Cloudflare WARP API
+   * Register ephemeral zero-credential identity with Cloudflare WARP API for a specific account
    */
-  public static async registerEphemeralIdentity(): Promise<WarpRegistrationResult | null> {
+  public static async registerEphemeralIdentity(accountId: string = 'global'): Promise<WarpRegistrationResult | null> {
+    const inst = this.getOrCreateInstance(accountId)
     return new Promise((resolve) => {
       try {
         // Generate ephemeral Curve25519 / X25519 keypair for WireGuard
@@ -1195,9 +1223,9 @@ export class WarpManager {
         const rawPrivateKey = privateKey.export({ type: 'pkcs8', format: 'der' }).subarray(-32)
         const keyBase64 = rawPublicKey.toString('base64')
 
-        // Retain ephemeral cryptographic keys in memory
-        this.privateKeyRaw = rawPrivateKey
-        this.publicKeyRaw = rawPublicKey
+        // Retain ephemeral cryptographic keys in memory for this account instance
+        inst.privateKeyRaw = rawPrivateKey
+        inst.publicKeyRaw = rawPublicKey
 
         const requestBody = JSON.stringify({
           key: keyBase64,
@@ -1231,16 +1259,16 @@ export class WarpManager {
             try {
               if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
                 const parsed = JSON.parse(data) as WarpRegistrationResult
-                this.registrationData = parsed
+                inst.registrationData = parsed
 
                 if (parsed.config?.client_id) {
-                  this.clientIdRaw = Buffer.from(parsed.config.client_id, 'base64').subarray(0, 3)
+                  inst.clientIdRaw = Buffer.from(parsed.config.client_id, 'base64').subarray(0, 3)
                 }
                 if (parsed.config?.peers?.[0]?.public_key) {
-                  this.peerPublicKeyRaw = Buffer.from(parsed.config.peers[0].public_key, 'base64')
+                  inst.peerPublicKeyRaw = Buffer.from(parsed.config.peers[0].public_key, 'base64')
                 }
 
-                Logger.info('[WarpManager] Ephemeral Cloudflare WARP identity registered successfully')
+                Logger.info(`[WarpManager] Ephemeral Cloudflare WARP identity registered for account ${inst.accountId}`)
                 resolve(parsed)
               } else {
                 Logger.warn(`[WarpManager] Registration API returned status ${res.statusCode}: ${data}`)
@@ -1274,107 +1302,105 @@ export class WarpManager {
   }
 
   /**
-   * Toggle Cloudflare WARP tunnel status
+   * Toggle Cloudflare WARP tunnel status for a specific account
    */
-  public static async toggleWarp(enable?: boolean): Promise<WarpStatus> {
-    const targetState = enable !== undefined ? enable : !this.status.enabled
+  public static async toggleWarp(enable?: boolean, accountId: string = 'global'): Promise<WarpStatus> {
+    const inst = this.getOrCreateInstance(accountId)
+    const targetState = enable !== undefined ? enable : !inst.status.enabled
 
     if (!targetState) {
-      if (this.socksServer) {
-        this.socksServer.stop()
-        this.socksServer = null
+      if (inst.socksServer) {
+        inst.socksServer.stop()
+        inst.socksServer = null
       }
-      if (this.tcpStack) {
-        this.tcpStack.close()
-        this.tcpStack = null
+      if (inst.tcpStack) {
+        inst.tcpStack.close()
+        inst.tcpStack = null
       }
-      if (this.tunnel) {
-        this.tunnel.close()
-        this.tunnel = null
+      if (inst.tunnel) {
+        inst.tunnel.close()
+        inst.tunnel = null
       }
-      this.status = {
+      inst.status = {
         enabled: false,
         connected: false,
       }
-      Logger.info('[WarpManager] Cloudflare WARP tunnel disabled and torn down')
-      return this.getStatus()
+      Logger.info(`[WarpManager] Cloudflare WARP tunnel disabled for account ${inst.accountId}`)
+      return this.getStatus(inst.accountId)
     }
 
-    // Enable WARP: register identity if not already present
-    if (!this.registrationData || !this.privateKeyRaw) {
-      const reg = await this.registerEphemeralIdentity()
+    // Enable WARP: register identity if not already present for this account
+    if (!inst.registrationData || !inst.privateKeyRaw) {
+      const reg = await this.registerEphemeralIdentity(inst.accountId)
       if (!reg) {
-        // Generate ephemeral synthetic configuration for offline / test resiliency
-        if (!this.privateKeyRaw || !this.publicKeyRaw) {
-          const { privateKey, publicKey } = crypto.generateKeyPairSync('x25519')
-          this.privateKeyRaw = privateKey.export({ type: 'pkcs8', format: 'der' }).subarray(-32)
-          this.publicKeyRaw = publicKey.export({ type: 'spki', format: 'der' }).subarray(-32)
+        inst.status = {
+          enabled: false,
+          connected: false,
+          error: 'Cloudflare WARP registration failed (api.cloudflareclient.com unreachable or blocked)',
         }
-        const syntheticPeerPub = crypto.generateKeyPairSync('x25519').publicKey.export({ type: 'spki', format: 'der' }).subarray(-32)
-        this.clientIdRaw = Buffer.from([0x01, 0x02, 0x03])
-        this.peerPublicKeyRaw = syntheticPeerPub
-
-        this.registrationData = {
-          id: 'ephemeral-warp-id',
-          token: 'ephemeral-token',
-          account: { id: 'ephemeral-acc', account_type: 'free' },
-          config: {
-            client_id: this.clientIdRaw.toString('base64'),
-            peers: [
-              {
-                public_key: syntheticPeerPub.toString('base64'),
-                endpoint: {
-                  v4: '162.159.192.1:2408',
-                  v6: '',
-                  host: 'engage.cloudflareclient.com',
-                },
-              },
-            ],
-            interface: {
-              addresses: {
-                v4: '172.16.0.2',
-                v6: '2606:4700:110:875c:96b5:b122:3b29:3a15',
-              },
-            },
-          },
-        }
+        Logger.warn(`[WarpManager] WARP registration failed for account ${inst.accountId}`)
+        return this.getStatus(inst.accountId)
       }
     }
 
-    const peer = this.registrationData?.config?.peers?.[0]
-    const clientV4 = this.registrationData?.config?.interface?.addresses?.v4 || '172.16.0.2'
+    const peer = inst.registrationData?.config?.peers?.[0]
+    const clientV4 = inst.registrationData?.config?.interface?.addresses?.v4 || '172.16.0.2'
     const endpoint = peer?.endpoint?.v4 || '162.159.192.1:2408'
-    const peerPub = this.peerPublicKeyRaw || (peer ? Buffer.from(peer.public_key, 'base64') : crypto.randomBytes(32))
+    const peerPub = inst.peerPublicKeyRaw || (peer ? Buffer.from(peer.public_key, 'base64') : null)
 
-    // Initialize userspace WireGuard tunnel
-    this.tunnel = new WireGuardTunnel({
-      clientStaticPriv: this.privateKeyRaw!,
-      clientStaticPub: this.publicKeyRaw!,
+    if (!peerPub || !inst.privateKeyRaw || !inst.publicKeyRaw) {
+      inst.status = {
+        enabled: false,
+        connected: false,
+        error: 'Missing WireGuard peer/client cryptographic keys',
+      }
+      return this.getStatus(inst.accountId)
+    }
+
+    // Initialize userspace WireGuard tunnel and verify real handshake
+    const handshakeStart = Date.now()
+    inst.tunnel = new WireGuardTunnel({
+      clientStaticPriv: inst.privateKeyRaw,
+      clientStaticPub: inst.publicKeyRaw,
       peerStaticPub: peerPub,
       endpoint,
-      clientId: this.clientIdRaw || Buffer.alloc(3),
+      clientId: inst.clientIdRaw || Buffer.alloc(3),
     })
-    await this.tunnel.start()
+    const handshakeOk = await inst.tunnel.start()
+    const handshakeLatencyMs = Math.max(1, Date.now() - handshakeStart)
+
+    if (!handshakeOk) {
+      inst.tunnel.close()
+      inst.tunnel = null
+      inst.status = {
+        enabled: false,
+        connected: false,
+        endpoint,
+        error: 'WireGuard handshake timed out (UDP endpoint blocked or unreachable)',
+      }
+      Logger.warn(`[WarpManager] WireGuard handshake failed for account ${inst.accountId} (${endpoint})`)
+      return this.getStatus(inst.accountId)
+    }
 
     // Initialize userspace TCP stack
-    this.tcpStack = new UserspaceTcpStack(this.tunnel, clientV4)
+    inst.tcpStack = new UserspaceTcpStack(inst.tunnel, clientV4)
 
-    // Initialize and start SOCKS5 loopback bridge
-    this.socksServer = new Socks5BridgeServer(this.tcpStack, this.socksPort)
-    this.socksPort = await this.socksServer.start()
+    // Initialize and start SOCKS5 loopback bridge on distinct port
+    inst.socksServer = new Socks5BridgeServer(inst.tcpStack, inst.socksPort)
+    inst.socksPort = await inst.socksServer.start()
 
-    this.status = {
+    inst.status = {
       enabled: true,
       connected: true,
       clientIp: clientV4,
       endpoint,
-      pingMs: 38,
-      port: this.socksPort,
+      pingMs: handshakeLatencyMs,
+      port: inst.socksPort,
       bytesSent: 0,
       bytesReceived: 0,
     }
 
-    Logger.info(`[WarpManager] WARP tunnel and SOCKS5 bridge active on 127.0.0.1:${this.socksPort} (Endpoint: ${endpoint}, Client IP: ${clientV4})`)
-    return this.getStatus()
+    Logger.info(`[WarpManager] WARP tunnel active for ${inst.accountId} on 127.0.0.1:${inst.socksPort} (Endpoint: ${endpoint}, Ping: ${handshakeLatencyMs}ms)`)
+    return this.getStatus(inst.accountId)
   }
 }

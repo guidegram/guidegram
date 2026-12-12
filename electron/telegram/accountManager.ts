@@ -2033,19 +2033,35 @@ export class AccountManager {
       this.clients.set(savedAcc.id, { client, session: sessionString, info: disconnectedInfo })
       this.onEventCallback?.('telegram:account-updated', { account: disconnectedInfo, error: err?.message })
 
-      // Auto-connect to healthy harvested proxy if VPN dropped / direct connection failed (respecting manual direct mode)
+      // Auto-connect to verified live proxy if VPN dropped (internet reachable, Telegram blocked)
       const autoConnectOnVpnDrop = config.autoConnectOnVpnDrop !== false
       const isManualDirect = this.manualDirectAccounts.has(savedAcc.id)
-      if (autoConnectOnVpnDrop && !isManualDirect && (!savedAcc.proxyConfig?.enabled || (savedAcc.proxyConfig.failCount && savedAcc.proxyConfig.failCount > 0))) {
-        const fallbackProxy = ProxyManager.getDistinctProxyForAccount(savedAcc.id, config.accounts)
-        if (fallbackProxy && fallbackProxy.host !== savedAcc.proxyConfig?.host) {
-          Logger.info(`[AccountManager] Direct/failed connection on ${savedAcc.id}. Auto-fallback to healthy proxy ${fallbackProxy.host}:${fallbackProxy.port}...`)
-          setTimeout(() => {
-            this.setAccountProxy(savedAcc.id, fallbackProxy).catch((proxyErr) => {
-              Logger.warn(`[AccountManager] Auto-proxy fallback attempt failed for ${savedAcc.id}:`, proxyErr)
-            })
-          }, 800)
-          return disconnectedInfo
+      if (!savedAcc.proxyConfig?.enabled || (savedAcc.proxyConfig.failCount && savedAcc.proxyConfig.failCount > 0)) {
+        const netState = await ProxyManager.detectVpnDropVsOffline()
+        if (netState === 'vpn_dropped') {
+          const liveProxy = await ProxyManager.getVerifiedLiveProxyForAccount(savedAcc.id, config.accounts)
+          if (liveProxy && liveProxy.host !== savedAcc.proxyConfig?.host) {
+            if (autoConnectOnVpnDrop && !isManualDirect) {
+              Logger.info(`[AccountManager] VPN drop detected on ${savedAcc.id}. Auto-switching to verified live proxy ${liveProxy.host}:${liveProxy.port} (${liveProxy.pingMs}ms)...`)
+              this.onEventCallback?.('telegram:vpn-drop-detected', {
+                accountId: savedAcc.id,
+                autoConnected: true,
+                proxy: liveProxy,
+              })
+              setTimeout(() => {
+                this.setAccountProxy(savedAcc.id, liveProxy).catch((proxyErr) => {
+                  Logger.warn(`[AccountManager] Auto-proxy fallback attempt failed for ${savedAcc.id}:`, proxyErr)
+                })
+              }, 500)
+              return disconnectedInfo
+            } else {
+              this.onEventCallback?.('telegram:vpn-drop-detected', {
+                accountId: savedAcc.id,
+                autoConnected: false,
+                proxy: liveProxy,
+              })
+            }
+          }
         }
       }
 
@@ -18088,15 +18104,31 @@ export class AccountManager {
           const autoConnect = config.autoConnectOnVpnDrop !== false
           const isManualDirect = this.manualDirectAccounts.has(accountId)
           const currentAcc = config.accounts.find((a) => a.id === accountId)
-          if (autoConnect && !isManualDirect && currentAcc && !currentAcc.proxyConfig?.enabled) {
-            const fallbackProxy = ProxyManager.getDistinctProxyForAccount(accountId, config.accounts)
-            if (fallbackProxy) {
-              Logger.info(`[AccountManager] Network went offline (VPN dropped). Auto-switching account ${accountId} to healthy proxy ${fallbackProxy.host}:${fallbackProxy.port}...`)
-              this.setAccountProxy(accountId, fallbackProxy).catch((err) => {
-                Logger.warn(`[AccountManager] Auto-switch proxy on offline failed:`, err)
-              })
-              return
-            }
+          if (currentAcc && !currentAcc.proxyConfig?.enabled) {
+            void (async () => {
+              const netState = await ProxyManager.detectVpnDropVsOffline()
+              if (netState !== 'vpn_dropped') return
+              const liveProxy = await ProxyManager.getVerifiedLiveProxyForAccount(accountId, config.accounts)
+              if (!liveProxy) return
+              if (autoConnect && !isManualDirect) {
+                Logger.info(`[AccountManager] VPN drop detected on ${accountId}. Auto-switching to verified live proxy ${liveProxy.host}:${liveProxy.port} (${liveProxy.pingMs}ms)...`)
+                this.onEventCallback?.('telegram:vpn-drop-detected', {
+                  accountId,
+                  autoConnected: true,
+                  proxy: liveProxy,
+                })
+                this.setAccountProxy(accountId, liveProxy).catch((err) => {
+                  Logger.warn(`[AccountManager] Auto-switch proxy on VPN drop failed:`, err)
+                })
+              } else {
+                this.onEventCallback?.('telegram:vpn-drop-detected', {
+                  accountId,
+                  autoConnected: false,
+                  proxy: liveProxy,
+                })
+              }
+            })()
+            return
           }
 
           networkReconnectManager.scheduleReconnect(
