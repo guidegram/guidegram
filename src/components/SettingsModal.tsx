@@ -426,7 +426,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     try {
       if ((window as any).guidegram?.smsjobsIsEligibleToJoinRaw) {
         const res = await (window as any).guidegram.smsjobsIsEligibleToJoinRaw(targetAcc, {})
-        setSmsEligibility(res)
+        if (res !== undefined) {
+          setSmsEligibility(res ?? false)
+        }
       }
     } catch (_) {
     } finally {
@@ -508,6 +510,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         if (ok) {
           setSmsAllowInternational(val)
           setSmsFeedbackToast(isPersian ? 'تنظیمات ارسال بین‌المللی ذخیره شد' : 'International SMS setting updated')
+        } else {
+          setSmsFeedbackToast(isPersian ? 'تغییر این تنظیم فقط پس از عضویت در شبکه رله امکان‌پذیر است' : 'You must join the SMS relay network before updating settings')
         }
       }
     } catch (err: any) {
@@ -13136,7 +13140,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div className="font-bold text-xs mt-0.5 text-gray-200 flex items-center gap-1.5">
                         {loadingEligibility ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin text-gray-400" />
-                        ) : smsEligibility ? (
+                        ) : smsEligibility === true ? (
+                          <span className="text-emerald-400 flex items-center gap-1">
+                            <CheckCircle2 className="w-3 h-3" /> {isPersian ? 'تأیید شده' : 'Eligible'}
+                          </span>
+                        ) : smsEligibility === false ? (
+                          <span className="text-rose-400 flex items-center gap-1">
+                            <AlertCircle className="w-3 h-3" /> {isPersian ? 'غیرمجاز / غیرفعال' : 'Not Eligible'}
+                          </span>
+                        ) : false ? (
                           <span className="text-emerald-400 flex items-center gap-1">
                             <CheckCircle2 className="w-3 h-3" /> {isPersian ? 'تأیید شده' : 'Eligible'}
                           </span>
@@ -13209,14 +13221,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
 
                     {/* Toggle International SMS */}
-                    <label className="flex items-center gap-2 cursor-pointer select-none">
+                    <label className="flex items-center gap-2 cursor-pointer select-none group">
                       <input
                         type="checkbox"
                         checked={smsAllowInternational}
                         onChange={(e) => handleToggleSmsInternational(e.target.checked)}
                         disabled={isUpdatingSmsSettings}
-                        className="w-4 h-4 rounded bg-dark-900 border-white/20 text-primary-500 focus:ring-0 focus:ring-offset-0"
+                        className="sr-only"
                       />
+                      <span
+                        className={`w-4 h-4 rounded-md border flex items-center justify-center transition-colors ${
+                          smsAllowInternational
+                            ? 'bg-emerald-500 border-emerald-500 text-white'
+                            : 'bg-dark-900 border-white/20 group-hover:border-white/40'
+                        } ${isUpdatingSmsSettings ? 'opacity-50' : ''}`}
+                      >
+                        {smsAllowInternational && (
+                          <svg className="w-3 h-3" viewBox="0 0 12 12" fill="none">
+                            <path d="M2.5 6L5 8.5L9.5 3.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                          </svg>
+                        )}
+                      </span>
                       <span className="text-xs text-gray-300">
                         {isPersian ? 'اجازه ارسال به شماره‌های بین‌المللی' : 'Allow International SMS'}
                       </span>
