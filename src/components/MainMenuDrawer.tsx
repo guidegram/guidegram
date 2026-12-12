@@ -502,7 +502,7 @@ export const MainMenuDrawer: React.FC<MainMenuDrawerProps> = ({
               >
                 <div className="flex items-center gap-4">
                   <Layers className="w-4 h-4 text-amber-400 group-hover:scale-110 transition-transform" />
-                  <span>{isRTL ? 'کانال‌ها، گروه‌ها و ربات‌های من' : 'My Channels, Groups & Bots'}</span>
+                  <span>{isRTL ? 'دارایی‌های من' : 'My Assets'}</span>
                 </div>
                 <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-400/25 font-bold">
                   {isRTL ? 'مدیریت' : 'Admin'}

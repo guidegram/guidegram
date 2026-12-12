@@ -172,7 +172,7 @@ export const OwnedAssetsModal: React.FC<OwnedAssetsModalProps> = ({
               </div>
               <div>
                 <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                  <span>{isRTL ? 'دارایی‌ها و مدیریت‌های من' : 'My Owned & Admin Assets'}</span>
+                  <span>{isRTL ? 'دارایی‌های من' : 'My Assets'}</span>
                   <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-400/25 font-semibold">
                     {formatNumber(stats.total)}
                   </span>
