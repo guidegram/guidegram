@@ -26,6 +26,7 @@ import {
   Smartphone,
   Wallet,
   Compass,
+  Layers,
 } from 'lucide-react'
 import { AccountInfo } from '../types/telegram'
 import { Avatar } from './Avatar'
@@ -65,6 +66,7 @@ interface MainMenuDrawerProps {
   onToggleGhostMode?: () => void
   onOpenAccountExport?: () => void
   onOpenTonWallet?: () => void
+  onOpenOwnedAssets?: () => void
 }
 
 export const MainMenuDrawer: React.FC<MainMenuDrawerProps> = ({
@@ -95,6 +97,7 @@ export const MainMenuDrawer: React.FC<MainMenuDrawerProps> = ({
   onToggleGhostMode,
   onOpenAccountExport,
   onOpenTonWallet,
+  onOpenOwnedAssets,
 }) => {
   const { t, isRTL, formatNumber } = useI18n()
   const [isAccountsExpanded, setIsAccountsExpanded] = useState(true)
@@ -486,6 +489,24 @@ export const MainMenuDrawer: React.FC<MainMenuDrawerProps> = ({
               >
                 <Compass className="w-4 h-4 text-sky-400" />
                 <span>{isRTL ? 'فید و پیشنهادی‌ها' : 'Feed & For You'}</span>
+              </button>
+
+              {/* Owned & Admin Assets */}
+              <button
+                type="button"
+                onClick={() => {
+                  onClose()
+                  onOpenOwnedAssets?.()
+                }}
+                className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl hover:bg-white/5 text-gray-200 hover:text-white transition-colors text-xs font-medium cursor-pointer group"
+              >
+                <div className="flex items-center gap-4">
+                  <Layers className="w-4 h-4 text-amber-400 group-hover:scale-110 transition-transform" />
+                  <span>{isRTL ? 'کانال‌ها، گروه‌ها و ربات‌های من' : 'My Channels, Groups & Bots'}</span>
+                </div>
+                <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-400/25 font-bold">
+                  {isRTL ? 'مدیریت' : 'Admin'}
+                </span>
               </button>
 
               {/* Account Export / Transfer */}

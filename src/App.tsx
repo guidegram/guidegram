@@ -28,6 +28,7 @@ const CloseConfirmModal = React.lazy(() => import('./components/CloseConfirmModa
 const WhatsNewModal = React.lazy(() => import('./components/WhatsNewModal').then((m) => ({ default: m.WhatsNewModal })))
 const SupportModal = React.lazy(() => import('./components/SupportModal').then((m) => ({ default: m.SupportModal })))
 const McpHubModal = React.lazy(() => import('./components/McpHubModal').then((m) => ({ default: m.McpHubModal })))
+const OwnedAssetsModal = React.lazy(() => import('./components/OwnedAssetsModal').then((m) => ({ default: m.OwnedAssetsModal })))
 const KeyboardShortcutsModal = React.lazy(() => import('./components/KeyboardShortcutsModal').then((m) => ({ default: m.KeyboardShortcutsModal })))
 const ContactChangesModal = React.lazy(() => import('./components/ContactChangesModal').then((m) => ({ default: m.ContactChangesModal })))
 const FolderManagerModal = React.lazy(() => import('./components/FolderManagerModal').then((m) => ({ default: m.FolderManagerModal })))
@@ -157,6 +158,7 @@ export const App: React.FC = () => {
   const [settingsInitialTab, setSettingsInitialTab] = useState<'general' | 'mcp' | 'business' | 'profile' | 'notifications' | 'privacy' | 'chat' | 'advanced' | 'features'>('general')
   const [isContactChangesOpen, setIsContactChangesOpen] = useState(false)
   const [isMcpHubOpen, setIsMcpHubOpen] = useState(false)
+  const [isOwnedAssetsOpen, setIsOwnedAssetsOpen] = useState(false)
   const [isUnifiedInboxOpen, setIsUnifiedInboxOpen] = useState(false)
   const [isCloseConfirmOpen, setIsCloseConfirmOpen] = useState(false)
   const [isMainMenuOpen, setIsMainMenuOpen] = useState(false)
@@ -3320,6 +3322,10 @@ export const App: React.FC = () => {
               setIsMainMenuOpen(false)
               setIsMcpHubOpen(true)
             }}
+            onOpenOwnedAssets={() => {
+              setIsMainMenuOpen(false)
+              setIsOwnedAssetsOpen(true)
+            }}
             onOpenProxyModal={() => {
               setIsMainMenuOpen(false)
               setIsProxyModalOpen(true)
@@ -3577,6 +3583,22 @@ export const App: React.FC = () => {
               setIsMcpHubOpen(false)
               setSettingsInitialTab(tab || 'mcp')
               setIsSettingsOpen(true)
+            }}
+          />
+        )}
+
+        {isOwnedAssetsOpen && (
+          <OwnedAssetsModal
+            isOpen={isOwnedAssetsOpen}
+            onClose={() => setIsOwnedAssetsOpen(false)}
+            accounts={accounts}
+            activeAccountId={activeAccountId}
+            dialogsByAccount={dialogsByAccount}
+            onSelectChat={(accountId, chatId) => {
+              if (accountId && accountId !== activeAccountId) {
+                handleSelectAccount(accountId)
+              }
+              setActiveChatId(chatId)
             }}
           />
         )}
