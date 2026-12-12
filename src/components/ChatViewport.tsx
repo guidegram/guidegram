@@ -136,7 +136,7 @@ import { audioLifecycleGuard } from '../utils/audioLifecycleGuard'
 import { BotIntroCard } from './chat/BotIntroCard'
 import { BotMenuDrawer, BotMenuButtonType } from './chat/BotMenuDrawer'
 import { ReplyKeyboardPanel, ReplyKeyboardToggleButton } from './chat/ReplyKeyboardPanel'
-import { RichMessageRenderer } from './chat/RichMessageRenderer'
+import { RichMessageRenderer, extractRichMessageText } from './chat/RichMessageRenderer'
 import { useI18n } from '../i18n'
 import { copyTextToClipboard, copyImageToClipboard } from '../utils/clipboard'
 import { isRTL, formatFileSize, formatDuration, formatUserStatus } from '../utils/textUtils'
@@ -7692,9 +7692,9 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                     </button>
                   )}
 
-                  {/* Outgoing Message Action Bar - Floating Glassmorphic Pill (Takes 0px flex width) */}
+                  {/* Outgoing Message Action Bar - Vertical Floating Glassmorphic Menu */}
                   {msg.isOutgoing && (
-                    <div className={`opacity-0 group-hover:opacity-100 ${activeReactionPickerMsgId === msg.id ? '!opacity-100 !pointer-events-auto !scale-100' : ''} absolute -top-3.5 end-0 z-30 transition-all duration-150 pointer-events-none group-hover:pointer-events-auto flex items-center gap-0.5 bg-dark-850 px-1.5 py-1 rounded-xl border border-white/15 group-hover:backdrop-blur-md group-hover:shadow-xl scale-95 group-hover:scale-100 origin-top-right ${isSelectionMode ? '!hidden' : ''}`}>
+                    <div className={`opacity-0 translate-y-1.5 scale-95 group-hover:opacity-100 group-hover:translate-y-0 group-hover:scale-100 ${activeReactionPickerMsgId === msg.id ? '!opacity-100 !pointer-events-auto !translate-y-0 !scale-100' : ''} absolute top-0 right-full mr-2 z-30 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] pointer-events-none group-hover:pointer-events-auto flex flex-col items-center gap-0.5 bg-dark-850/95 p-1 rounded-2xl border border-white/15 group-hover:backdrop-blur-xl group-hover:shadow-2xl origin-top-right ${isSelectionMode ? '!hidden' : ''}`}>
                       {/* Reaction Picker Button */}
                       {allowedReactions.length > 0 && (
                         <div className="relative">
@@ -7815,11 +7815,16 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                         type="button"
                         onClick={async (e) => {
                           e.stopPropagation()
-                          if (!msg.text || !msg.text.trim()) {
+                          const richText = msg.richMessage ? extractRichMessageText(msg.richMessage) : ''
+                          const plainText = msg.text?.trim() || ''
+                          const textToCopy = plainText && richText && !richText.includes(plainText)
+                            ? `${plainText}\n\n${richText}`
+                            : (plainText || richText)
+                          if (!textToCopy) {
                             showToast(`Message #${msg.id} has no text to copy`)
                             return
                           }
-                          const ok = await copyTextToClipboard(msg.text)
+                          const ok = await copyTextToClipboard(textToCopy)
                           if (ok) {
                             showToast(`Copied message #${msg.id} text`)
                           } else {
@@ -7831,6 +7836,27 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                       >
                         <Copy className="w-3.5 h-3.5" />
                       </button>
+
+                      {/* Edit Own Message Button */}
+                      {!msg.isService &&
+                        (msg.isOutgoing || chat?.isSavedMessages || chat?.id === 'saved_messages') &&
+                        (Boolean(msg.text?.trim()) || Boolean(msg.mediaType || msg.mediaUrl)) && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              editingDraftBackupRef.current = inputText
+                              setEditingMessage(msg)
+                              setReplyMessage(null)
+                              setInputText(msg.text || '')
+                              setTimeout(() => textareaRef.current?.focus(), 50)
+                            }}
+                            title={!msg.text?.trim() && (msg.mediaType || msg.mediaUrl) ? (t('chat.add_caption') || 'Add Caption') : (t('chat.edit_message') || 'Edit Message')}
+                            className="p-1.5 rounded-lg text-gray-400 hover:text-accent-cyan hover:bg-dark-750 transition-colors cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        )}
 
                       {/* Translate Button (MTProto messages.translateText) */}
                       {msg.text && (
@@ -8534,9 +8560,9 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                       )}
                   </div>
 
-                  {/* Incoming Message Action Bar - Floating Glassmorphic Pill (Takes 0px flex width) */}
+                  {/* Incoming Message Action Bar - Vertical Floating Glassmorphic Menu on Right */}
                   {!msg.isOutgoing && (
-                    <div className={`opacity-0 group-hover:opacity-100 ${activeReactionPickerMsgId === msg.id ? '!opacity-100 !pointer-events-auto !scale-100' : ''} absolute -top-3.5 start-0 z-30 transition-all duration-150 pointer-events-none group-hover:pointer-events-auto flex items-center gap-0.5 bg-dark-850 px-1.5 py-1 rounded-xl border border-white/15 group-hover:backdrop-blur-md group-hover:shadow-xl scale-95 group-hover:scale-100 origin-top-left ${isSelectionMode ? '!hidden' : ''}`}>
+                    <div className={`opacity-0 translate-y-1.5 scale-95 group-hover:opacity-100 group-hover:translate-y-0 group-hover:scale-100 ${activeReactionPickerMsgId === msg.id ? '!opacity-100 !pointer-events-auto !translate-y-0 !scale-100' : ''} absolute top-0 left-full ml-2 z-30 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] pointer-events-none group-hover:pointer-events-auto flex flex-col items-center gap-0.5 bg-dark-850/95 p-1 rounded-2xl border border-white/15 group-hover:backdrop-blur-xl group-hover:shadow-2xl origin-top-left ${isSelectionMode ? '!hidden' : ''}`}>
                       {/* Reaction Picker Button */}
                       {allowedReactions.length > 0 && (
                         <div className="relative">
@@ -8672,11 +8698,16 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                         type="button"
                         onClick={async (e) => {
                           e.stopPropagation()
-                          if (!msg.text || !msg.text.trim()) {
+                          const richText = msg.richMessage ? extractRichMessageText(msg.richMessage) : ''
+                          const plainText = msg.text?.trim() || ''
+                          const textToCopy = plainText && richText && !richText.includes(plainText)
+                            ? `${plainText}\n\n${richText}`
+                            : (plainText || richText)
+                          if (!textToCopy) {
                             showToast(`Message #${msg.id} has no text to copy`)
                             return
                           }
-                          const ok = await copyTextToClipboard(msg.text)
+                          const ok = await copyTextToClipboard(textToCopy)
                           if (ok) {
                             showToast(`Copied message #${msg.id} text`)
                           } else {
@@ -8688,6 +8719,27 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                       >
                         <Copy className="w-3.5 h-3.5" />
                       </button>
+
+                      {/* Edit Own Message Button */}
+                      {!msg.isService &&
+                        (msg.isOutgoing || chat?.isSavedMessages || chat?.id === 'saved_messages') &&
+                        (Boolean(msg.text?.trim()) || Boolean(msg.mediaType || msg.mediaUrl)) && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              editingDraftBackupRef.current = inputText
+                              setEditingMessage(msg)
+                              setReplyMessage(null)
+                              setInputText(msg.text || '')
+                              setTimeout(() => textareaRef.current?.focus(), 50)
+                            }}
+                            title={!msg.text?.trim() && (msg.mediaType || msg.mediaUrl) ? (t('chat.add_caption') || 'Add Caption') : (t('chat.edit_message') || 'Edit Message')}
+                            className="p-1.5 rounded-lg text-gray-400 hover:text-accent-cyan hover:bg-dark-750 transition-colors cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        )}
 
                       {/* Translate Button (MTProto messages.translateText) */}
                       {msg.text && (

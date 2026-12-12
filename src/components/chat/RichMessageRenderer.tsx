@@ -1469,4 +1469,58 @@ export const RichMessageRenderer: React.FC<RichMessageRendererProps> = ({
   return null
 }
 
+export function extractRichMessageText(rich?: RichMessagePayload | null): string {
+  if (!rich?.blocks?.length) return ''
+  const parts: string[] = []
+
+  const walkBlock = (block: NonNullable<RichMessagePayload['blocks']>[number]) => {
+    switch (block.type) {
+      case 'header':
+      case 'subheader':
+      case 'paragraph':
+      case 'blockquote':
+      case 'pre':
+      case 'thinking':
+        if (block.text?.trim()) parts.push(block.text.trim())
+        break
+      case 'list':
+        if (block.items?.length) {
+          parts.push(
+            block.items
+              .map((item, idx) => `${block.ordered ? `${idx + 1}.` : '•'} ${item || ''}`.trim())
+              .filter(Boolean)
+              .join('\n')
+          )
+        }
+        break
+      case 'table':
+        if (block.rows?.length) {
+          parts.push(
+            block.rows
+              .map((row) => row.cells.map((cell) => cell.text || '').join(' | ').trim())
+              .filter(Boolean)
+              .join('\n')
+          )
+        }
+        break
+      case 'details':
+        if (block.title?.trim()) parts.push(block.title.trim())
+        if (block.blocks?.length) block.blocks.forEach(walkBlock)
+        break
+      case 'photo':
+      case 'video':
+      case 'document':
+        if ('caption' in block && typeof block.caption === 'string' && block.caption.trim()) {
+          parts.push(block.caption.trim())
+        }
+        break
+      default:
+        break
+    }
+  }
+
+  rich.blocks.forEach(walkBlock)
+  return parts.join('\n\n').trim()
+}
+
 export default RichMessageRenderer
