@@ -20,6 +20,7 @@ interface TitleBarProps {
   onLockApp?: () => void
   onOpenProxyModal?: () => void
   onOpenNotificationHistory?: () => void
+  onOpenGlobalTrashVault?: () => void
   unreadNotificationsCount?: number
 }
 
@@ -37,6 +38,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   isCheckingUpdate = false,
   onOpenProxyModal,
   onOpenNotificationHistory,
+  onOpenGlobalTrashVault,
   unreadNotificationsCount = 0,
 }) => {
   const { t } = useI18n()
@@ -137,6 +139,21 @@ export const TitleBar: React.FC<TitleBarProps> = ({
             <Sparkles className="w-4 h-4 text-accent-cyan" />
           </motion.button>
 
+          {onOpenGlobalTrashVault && (
+            <button
+              type="button"
+              onClick={onOpenGlobalTrashVault}
+              className="p-1.5 rounded-lg text-gray-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+              title="Global Trash Vault"
+              aria-label="Global Trash Vault"
+            >
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3 6h18" />
+                <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
+                <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+              </svg>
+            </button>
+          )}
           {onOpenNotificationHistory && (
             <motion.button
               whileTap={{ scale: 0.94 }}

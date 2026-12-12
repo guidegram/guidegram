@@ -2578,12 +2578,12 @@ function setupIpcHandlers() {
     return ProxyManager.getDetailedHealth()
   })
 
-  ipcMain.handle('proxy:toggle-warp', async (_event, { enabled } = {}) => {
-    return await ProxyManager.toggleWarp(enabled)
+  ipcMain.handle('proxy:toggle-warp', async (_event, { enabled, accountId } = {}) => {
+    return await ProxyManager.toggleWarp(enabled, accountId)
   })
 
-  ipcMain.handle('proxy:get-warp-status', async () => {
-    return ProxyManager.getWarpStatus()
+  ipcMain.handle('proxy:get-warp-status', async (_event, { accountId } = {}) => {
+    return ProxyManager.getWarpStatus(accountId)
   })
 
   ipcMain.handle('proxy:benchmark-proxies', async (_event, { proxies } = {}) => {
@@ -12203,6 +12203,15 @@ function setupIpcHandlers() {
     } catch (err: any) {
       Logger.error('[IPC] purge-all-shield-vault error:', err)
       return false
+    }
+  })
+
+  ipcMain.handle('telegram:get-shield-vault-summary', async (_event, { accountId }: { accountId: string }) => {
+    try {
+      return sessionStore.getShieldVaultSummary(accountId)
+    } catch (err: any) {
+      Logger.error('[IPC] get-shield-vault-summary error:', err)
+      return { totalDeletedCount: 0, totalEditedCount: 0, estimatedDiskBytes: 0, estimatedRamBytes: 0, chats: [] }
     }
   })
 

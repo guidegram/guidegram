@@ -3785,10 +3785,10 @@ const guidegramAPI = {
     ipcRenderer.invoke('proxy:get-harvest-status'),
   getProxyHealthReport: (): Promise<ProxyHealthReport> =>
     ipcRenderer.invoke('proxy:get-detailed-health'),
-  toggleWarp: (enabled?: boolean): Promise<WarpStatus> =>
-    ipcRenderer.invoke('proxy:toggle-warp', { enabled }),
-  getWarpStatus: (): Promise<WarpStatus> =>
-    ipcRenderer.invoke('proxy:get-warp-status'),
+  toggleWarp: (enabled?: boolean, accountId?: string): Promise<WarpStatus> =>
+    ipcRenderer.invoke('proxy:toggle-warp', { enabled, accountId }),
+  getWarpStatus: (accountId?: string): Promise<WarpStatus> =>
+    ipcRenderer.invoke('proxy:get-warp-status', { accountId }),
   benchmarkProxies: (proxies?: ProxyConfig[]): Promise<Array<ProxyConfig & { pingMs: number }>> =>
     ipcRenderer.invoke('proxy:benchmark-proxies', { proxies }),
   rotateAccountProxy: (accountId: string): Promise<ProxyConfig | null> =>
@@ -3848,6 +3848,26 @@ const guidegramAPI = {
     ipcRenderer.invoke('telegram:purge-single-audit-message', { accountId, chatId, messageId }),
   purgeAllShieldVault: (accountId: string): Promise<boolean> =>
     ipcRenderer.invoke('telegram:purge-all-shield-vault', { accountId }),
+  getShieldVaultSummary: (accountId: string): Promise<{
+    totalDeletedCount: number
+    totalEditedCount: number
+    estimatedDiskBytes: number
+    estimatedRamBytes: number
+    chats: Array<{
+      chatId: string
+      deletedCount: number
+      editedCount: number
+      estimatedBytes: number
+      deletedMessages: Array<{
+        id: number
+        text: string
+        date: number
+        deletedAt?: number
+        senderName?: string
+        mediaType?: string
+      }>
+    }>
+  }> => ipcRenderer.invoke('telegram:get-shield-vault-summary', { accountId }),
 
   // Software Updates
   getAppVersion: (): Promise<string> =>

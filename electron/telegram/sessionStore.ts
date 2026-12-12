@@ -1426,6 +1426,112 @@ export class SessionStore {
   }
 
   /**
+   * Get a categorized summary of all deleted messages and edit histories in the local audit vault
+   */
+  public getShieldVaultSummary(accountId: string): {
+    totalDeletedCount: number
+    totalEditedCount: number
+    estimatedDiskBytes: number
+    estimatedRamBytes: number
+    chats: Array<{
+      chatId: string
+      deletedCount: number
+      editedCount: number
+      estimatedBytes: number
+      deletedMessages: Array<{
+        id: number
+        text: string
+        date: number
+        deletedAt?: number
+        senderName?: string
+        mediaType?: string
+      }>
+    }>
+  } {
+    if (!accountId) {
+      return { totalDeletedCount: 0, totalEditedCount: 0, estimatedDiskBytes: 0, estimatedRamBytes: 0, chats: [] }
+    }
+    const audit = this.loadAccountAudit(accountId)
+    let totalDeletedCount = 0
+    let totalEditedCount = 0
+    let estimatedDiskBytes = 0
+    const chats: Array<{
+      chatId: string
+      deletedCount: number
+      editedCount: number
+      estimatedBytes: number
+      deletedMessages: Array<{
+        id: number
+        text: string
+        date: number
+        deletedAt?: number
+        senderName?: string
+        mediaType?: string
+      }>
+    }> = []
+
+    for (const [chatId, msgs] of Object.entries(audit)) {
+      if (!msgs) continue
+      const chatJson = JSON.stringify(msgs)
+      const chatBytes = Buffer.byteLength(chatJson, 'utf8')
+      estimatedDiskBytes += chatBytes
+
+      let deletedCount = 0
+      let editedCount = 0
+      const deletedMessages: Array<{
+        id: number
+        text: string
+        date: number
+        deletedAt?: number
+        senderName?: string
+        mediaType?: string
+      }> = []
+
+      for (const m of Object.values(msgs)) {
+        if (m.isDeletedLocally) {
+          deletedCount++
+          totalDeletedCount++
+          deletedMessages.push({
+            id: m.id,
+            text: (m.text || '').slice(0, 160),
+            date: m.date,
+            deletedAt: m.deletedAt,
+            senderName: m.senderName,
+            mediaType: m.mediaType
+          })
+        }
+        if (m.editHistory && m.editHistory.length > 0) {
+          editedCount++
+          totalEditedCount++
+        }
+      }
+
+      if (deletedCount > 0 || editedCount > 0) {
+        deletedMessages.sort((a, b) => (b.deletedAt || b.date) - (a.deletedAt || a.date))
+        chats.push({
+          chatId,
+          deletedCount,
+          editedCount,
+          estimatedBytes: chatBytes,
+          deletedMessages
+        })
+      }
+    }
+
+    chats.sort((a, b) => b.deletedCount - a.deletedCount || b.estimatedBytes - a.estimatedBytes)
+    // In-memory JS object overhead is roughly ~2.5x serialized JSON size
+    const estimatedRamBytes = Math.round(estimatedDiskBytes * 2.5)
+
+    return {
+      totalDeletedCount,
+      totalEditedCount,
+      estimatedDiskBytes,
+      estimatedRamBytes,
+      chats
+    }
+  }
+
+  /**
    * Save dialog list cache to disk for instant zero-latency startup (< 10ms read)
    * Debounced with atomic async writes and heavy base64 avatar stripping to prevent event-loop freeze
    */

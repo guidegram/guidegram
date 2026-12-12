@@ -207,6 +207,7 @@ interface ChatViewportProps {
   initialScrollMsgId?: number | null
   onClearInitialScroll?: () => void
   onMergeHistoricalMessages?: (newMessages: MessageItem[]) => void
+  onPurgeLocalDeletedMessages?: (chatId: string, messageId?: number) => void
   onUpdateUnreadCount?: (chatId: string, unreadCount: number) => void
   onOpenProxyModal?: (url?: string) => void
 }
@@ -817,6 +818,7 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
   initialScrollMsgId,
   onClearInitialScroll,
   onMergeHistoricalMessages,
+  onPurgeLocalDeletedMessages,
   onUpdateUnreadCount,
   onOpenProxyModal,
 }) => {
@@ -3571,28 +3573,41 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
 
   // Message Shield & Local Vault: Count and purge deleted messages for current chat
   const localDeletedCount = useMemo(() => messages.filter((m) => m.isDeletedLocally).length, [messages])
+  const [isPurgeModalOpen, setIsPurgeModalOpen] = useState(false)
+  const [isPurgingChat, setIsPurgingChat] = useState(false)
 
-  const handlePurgeChatDeleted = useCallback(async () => {
+  const handlePurgeChatDeleted = useCallback(() => {
     if (!chat?.accountId || !chat?.id) return
     const count = messages.filter((m) => m.isDeletedLocally).length
     if (count === 0) return
-    const confirmMsg = isFa
-      ? `آیا از حذف ${count} پیام دیلیت‌شده از حافظه محلی این چت اطمینان دارید؟`
-      : `Purge ${count} deleted message${count > 1 ? 's' : ''} from local memory of this chat?`
-    if (!window.confirm(confirmMsg)) return
+    setIsPurgeModalOpen(true)
+  }, [chat?.accountId, chat?.id, messages])
 
+  const executePurgeChatDeleted = useCallback(async () => {
+    if (!chat?.accountId || !chat?.id) return
+    const count = messages.filter((m) => m.isDeletedLocally).length
+    if (count === 0) {
+      setIsPurgeModalOpen(false)
+      return
+    }
+    setIsPurgingChat(true)
     try {
       if (window.guidegram?.purgeChatDeletedMessages) {
         await window.guidegram.purgeChatDeletedMessages(chat.accountId, chat.id)
       }
-      if (onMergeHistoricalMessages) {
+      if (onPurgeLocalDeletedMessages) {
+        onPurgeLocalDeletedMessages(chat.id)
+      } else if (onMergeHistoricalMessages) {
         onMergeHistoricalMessages(messages.filter((m) => !m.isDeletedLocally))
       }
+      setIsPurgeModalOpen(false)
       showToast(isFa ? `${count} پیام دیلیت‌شده از این چت پاکسازی شد` : `Purged ${count} deleted messages from local view`)
     } catch {
       showToast('Failed to purge deleted messages')
+    } finally {
+      setIsPurgingChat(false)
     }
-  }, [chat?.accountId, chat?.id, messages, isFa])
+  }, [chat?.accountId, chat?.id, messages, isFa, onPurgeLocalDeletedMessages, onMergeHistoricalMessages])
 
   // Message Multi-Selection Handlers (Telegram Desktop Pattern)
   const toggleSelectMessage = useCallback((msgId: number) => {
@@ -12847,6 +12862,66 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
           onClose={() => setSendMediaModalState(null)}
           onSend={handleSendFromPreviewModal}
         />
+      )}
+
+      {/* 30. Custom Sleek Purge Deleted Messages Confirmation Modal */}
+      {isPurgeModalOpen && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/65 backdrop-blur-sm p-4 animate-in fade-in duration-150"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => !isPurgingChat && setIsPurgeModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl bg-[#11151f]/95 border border-rose-500/25 shadow-2xl shadow-rose-950/30 p-5 text-gray-100 animate-in zoom-in-95 duration-150"
+            dir={isFa ? 'rtl' : 'ltr'}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3.5">
+              <div className="w-11 h-11 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center shrink-0 text-rose-400">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <h3 className="text-sm font-bold text-white">
+                  {isFa ? 'پاکسازی پیام‌های حذف‌شده' : 'Purge Deleted Messages'}
+                </h3>
+                <p className="text-xs text-gray-400 mt-1.5 leading-relaxed">
+                  {isFa
+                    ? `آیا از حذف کامل ${localDeletedCount} پیام دیلیت‌شده از حافظه محلی این چت اطمینان دارید؟ این عملیات قابل بازگشت نیست.`
+                    : `Permanently purge ${localDeletedCount} deleted message${localDeletedCount > 1 ? 's' : ''} from local memory of this chat? This cannot be undone.`}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={isPurgingChat}
+                onClick={() => setIsPurgeModalOpen(false)}
+                className="px-3.5 py-2 rounded-xl text-xs font-semibold text-gray-300 bg-white/5 hover:bg-white/10 border border-white/10 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {isFa ? 'انصراف' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={isPurgingChat}
+                onClick={() => void executePurgeChatDeleted()}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 shadow-lg shadow-rose-600/25 transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>
+                  {isPurgingChat
+                    ? isFa
+                      ? 'در حال پاکسازی...'
+                      : 'Purging...'
+                    : isFa
+                      ? `حذف (${localDeletedCount})`
+                      : `Purge (${localDeletedCount})`}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )

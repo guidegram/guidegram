@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { TitleBar } from './components/TitleBar'
+import { GlobalTrashVaultModal } from './components/GlobalTrashVaultModal'
 import { PasscodeLockOverlay } from './components/PasscodeLockOverlay'
 import { WelcomeScreen } from './components/WelcomeScreen'
 import { AccountDock } from './components/AccountDock'
@@ -135,6 +136,7 @@ export const App: React.FC = () => {
     }
   })
   const [isNotificationHistoryOpen, setIsNotificationHistoryOpen] = useState(false)
+  const [isGlobalTrashVaultOpen, setIsGlobalTrashVaultOpen] = useState(false)
   const [initialScrollMsgId, setInitialScrollMsgId] = useState<number | null>(null)
   const [messagesByChat, setMessagesByChat] = useState<Record<string, MessageItem[]>>({})
   const messagesByChatRef = useRef<Record<string, MessageItem[]>>({})
@@ -174,6 +176,11 @@ export const App: React.FC = () => {
   // Master Passcode Lock & Security Shield
   const [isAppLocked, setIsAppLocked] = useState(false)
   const [isPasscodeConfigured, setIsPasscodeConfigured] = useState(false)
+  const [vpnDropPrompt, setVpnDropPrompt] = useState<{
+    accountId: string
+    autoConnected: boolean
+    proxy: ProxyConfig & { pingMs?: number }
+  } | null>(null)
 
   useEffect(() => {
     const checkPasscode = async () => {
@@ -919,6 +926,16 @@ export const App: React.FC = () => {
       })
 
       // Real-time Account Status and Hydration Listener
+      const unsubscribeVpnDrop = window.guidegram.on('telegram:vpn-drop-detected', (payload: { accountId: string; autoConnected: boolean; proxy: ProxyConfig & { pingMs?: number } }) => {
+        if (!payload?.proxy) return
+        setVpnDropPrompt(payload)
+        if (payload.autoConnected) {
+          setTimeout(() => {
+            setVpnDropPrompt((curr) => (curr?.accountId === payload.accountId ? null : curr))
+          }, 6000)
+        }
+      })
+
       unsubscribeAccountUpdated = window.guidegram.on('telegram:account-updated', (payload: { account: AccountInfo }) => {
         const updated = payload.account
         if (!updated) return
@@ -1839,6 +1856,29 @@ export const App: React.FC = () => {
       }
       const merged = Array.from(existingMap.values()).sort((a, b) => (a.date - b.date) || (a.id - b.id))
       return { ...prev, [activeChatId]: merged }
+    })
+  }
+
+  const handlePurgeLocalDeletedMessages = (chatId: string, messageId?: number) => {
+    setMessagesByChat((prev) => {
+      const existing = prev[chatId]
+      if (!existing) return prev
+      const updated = existing
+        .filter((m) => {
+          if (messageId !== undefined) return m.id !== messageId
+          if (m.isDeletedLocally) {
+            return Boolean(m.editHistory && m.editHistory.length > 0)
+          }
+          return true
+        })
+        .map((m) => {
+          if (messageId === undefined && m.isDeletedLocally && m.editHistory && m.editHistory.length > 0) {
+            const { isDeletedLocally, deletedAt, ...rest } = m
+            return rest as MessageItem
+          }
+          return m
+        })
+      return { ...prev, [chatId]: updated }
     })
   }
 
@@ -3014,6 +3054,7 @@ export const App: React.FC = () => {
         isCheckingUpdate={isCheckingUpdate}
         onOpenProxyModal={() => setIsProxyModalOpen(true)}
         onOpenNotificationHistory={() => setIsNotificationHistoryOpen(true)}
+        onOpenGlobalTrashVault={() => setIsGlobalTrashVaultOpen(true)}
         unreadNotificationsCount={notificationHistory.filter((i) => !i.isRead).length}
       />
 
@@ -3156,6 +3197,7 @@ export const App: React.FC = () => {
                   initialScrollMsgId={initialScrollMsgId}
                   onClearInitialScroll={() => setInitialScrollMsgId(null)}
                   onMergeHistoricalMessages={handleMergeHistoricalMessages}
+                  onPurgeLocalDeletedMessages={handlePurgeLocalDeletedMessages}
                   onUpdateUnreadCount={handleUpdateUnreadCount}
                   onOpenProxyModal={(url) => {
                     if (url) setProxyToImport(url)
@@ -3288,6 +3330,7 @@ export const App: React.FC = () => {
                   initialScrollMsgId={initialScrollMsgId}
                   onClearInitialScroll={() => setInitialScrollMsgId(null)}
                   onMergeHistoricalMessages={handleMergeHistoricalMessages}
+                  onPurgeLocalDeletedMessages={handlePurgeLocalDeletedMessages}
                   onUpdateUnreadCount={handleUpdateUnreadCount}
                   onOpenProxyModal={(url) => {
                     if (url) setProxyToImport(url)
@@ -3655,6 +3698,25 @@ export const App: React.FC = () => {
         />
       )}
 
+      <GlobalTrashVaultModal
+        isOpen={isGlobalTrashVaultOpen}
+        accountId={activeAccountId}
+        dialogs={dialogsByAccount[activeAccountId || ''] || []}
+        isFa={false}
+        onClose={() => setIsGlobalTrashVaultOpen(false)}
+        onOpenChat={(chatId) => handleSelectChat(chatId)}
+        onPurgedChat={(chatId) => handlePurgeLocalDeletedMessages(chatId)}
+        onPurgedAll={() => {
+          setMessagesByChat((prev) => {
+            const next: Record<string, MessageItem[]> = {}
+            for (const [cid, list] of Object.entries(prev)) {
+              next[cid] = list.filter((m) => !m.isDeletedLocally)
+            }
+            return next
+          })
+        }}
+      />
+
       {/* Notification History Drawer */}
       <NotificationHistoryDrawer
         isOpen={isNotificationHistoryOpen}
@@ -3682,6 +3744,51 @@ export const App: React.FC = () => {
           vibrateEnabled={config?.notificationVibrate !== false}
           isMobile={isMobile}
         />
+      )}
+
+      {/* Bottom-Corner VPN Drop & Live Proxy Prompt */}
+      {vpnDropPrompt && (
+        <div className="fixed bottom-4 right-4 z-[9998] max-w-sm w-[340px] rounded-2xl bg-dark-900/95 backdrop-blur-xl border border-amber-500/30 shadow-2xl p-4 text-right animate-in fade-in slide-in-from-bottom-4 duration-200" dir="rtl">
+          <div className="flex items-start justify-between gap-2">
+            <div className="text-xs font-bold text-amber-400">
+              {vpnDropPrompt.autoConnected ? 'اتصال خودکار به پروکسی زنده' : 'به نظر می‌رسه VPN قطع شده'}
+            </div>
+            <button
+              type="button"
+              onClick={() => setVpnDropPrompt(null)}
+              className="text-gray-400 hover:text-white text-xs px-1.5 py-0.5 rounded-lg hover:bg-white/10 cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+          <p className="mt-1.5 text-[11px] text-gray-300 leading-relaxed">
+            {vpnDropPrompt.autoConnected
+              ? `اینترنت برقراره ولی دسترسی مستقیم به تلگرام قطع شد؛ اکانت به پروکسی زنده ${vpnDropPrompt.proxy.host}:${vpnDropPrompt.proxy.port} (${vpnDropPrompt.proxy.pingMs ?? '?'}ms) وصل شد.`
+              : `اینترنت وصله ولی تلگرام در دسترس نیست. پروکسی زنده با پینگ ${vpnDropPrompt.proxy.pingMs ?? '?'}ms آماده است؛ وصلت کنم؟`}
+          </p>
+          {!vpnDropPrompt.autoConnected && (
+            <div className="mt-3 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setVpnDropPrompt(null)}
+                className="px-3 py-1.5 rounded-xl text-[11px] font-medium bg-white/5 hover:bg-white/10 text-gray-300 cursor-pointer"
+              >
+                فعلاً نه
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const { accountId, proxy } = vpnDropPrompt
+                  setVpnDropPrompt(null)
+                  handleUpdateAccountProxy(accountId, proxy)
+                }}
+                className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-emerald-500 hover:bg-emerald-400 text-dark-950 shadow-md shadow-emerald-500/20 cursor-pointer"
+              >
+                اتصال به پروکسی
+              </button>
+            </div>
+          )}
+        </div>
       )}
 
       {/* Full-Screen Master Passcode Lock Guard */}
