@@ -148,8 +148,8 @@ export function stringSimilarity(a: string, b: string): number {
 /**
  * Performs intelligent fuzzy token matching.
  * Solves real-world cases like:
- * - Query: "خانم دکتر غلامی" vs Target: "دکتر غلامی" -> match!
- * - Query: "دکتر غلامی" vs Target: "فاطمه غلامی (پزشک)" -> match!
+ * - Query: "خانم دکتر کریمی" vs Target: "دکتر کریمی" -> match!
+ * - Query: "دکتر کریمی" vs Target: "مریم کریمی (پزشک)" -> match!
  * - Query: "کشیک نمازی" vs Target: "کشیک بیمارستان نمازی شیراز" -> match!
  */
 export function fuzzyTokenMatch(
@@ -215,7 +215,7 @@ export function fuzzyTokenMatch(
 
   const avgScore = totalScore / tokensToCheck.length
 
-  // If at least one major substantive token matched strongly (e.g. "غلامی" or "نمازی")
+  // If at least one major substantive token matched strongly (e.g. "کریمی" or "نمازی")
   const isMatch = (matchedTokensCount > 0 && avgScore >= minScore) || matchedTokensCount === tokensToCheck.length
 
   return {

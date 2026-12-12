@@ -461,7 +461,7 @@ export const searchToolsDefinitions = [
         },
         query: {
           type: 'string',
-          description: 'Contact name, phone number, or username to search for (e.g. "خانم دکتر غلامی", "+98912...").',
+          description: 'Contact name, phone number, or username to search for (e.g. "خانم دکتر کریمی", "+98912...").',
         },
         limit: {
           type: 'number',

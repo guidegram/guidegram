@@ -62,20 +62,20 @@ function fuzzyTokenMatch(query, target, minScore = 0.55) {
   return { matched: matched > 0 && avg >= minScore, score: avg }
 }
 
-// Test case: "خانم دکتر غلامی" vs "دكتر غلامي" (with Arabic kaf/yeh and half-space)
+// Test case: "خانم دکتر کریمی" vs "دكتر كريمي" (with Arabic kaf/yeh and half-space)
 assert.equal(
-  normalizePersian('خانم دكتر غلامي'),
-  'خانم دکتر غلامی',
+  normalizePersian('خانم دكتر كريمي'),
+  'خانم دکتر کریمی',
   'Must normalize Arabic Kaf and Yeh to Persian'
 )
 assert.equal(
-  normalizePersian('خانم‌دکتر غلامی'),
-  'خانم دکتر غلامی',
+  normalizePersian('خانم‌دکتر کریمی'),
+  'خانم دکتر کریمی',
   'Must convert zero-width space to whitespace'
 )
 assert.ok(
-  fuzzyTokenMatch('خانم دکتر غلامی', 'دکتر سارا غلامی - متخصص داخلی').matched,
-  'Must fuzzy match Dr. Gholami with titles'
+  fuzzyTokenMatch('خانم دکتر کریمی', 'دکتر مریم کریمی - متخصص داخلی').matched,
+  'Must fuzzy match Dr. Karimi with titles'
 )
 assert.ok(
   fuzzyTokenMatch('کشیک نمازی', 'شیفت کشیک نمازی دی‌ماه').matched,
