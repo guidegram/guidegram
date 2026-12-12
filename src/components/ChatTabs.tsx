@@ -235,7 +235,7 @@ export const ChatTabs: React.FC<ChatTabsProps> = ({
   }
 
   return (
-    <div className="w-full shrink-0 h-11 bg-dark-900/80 backdrop-blur-md flex items-center justify-between gap-2 px-3 border-b border-white/5 overflow-hidden titlebar-no-drag relative select-none">
+    <div className="w-full shrink-0 h-11 gg-header-glass flex items-center justify-between gap-2 px-3 overflow-hidden titlebar-no-drag relative select-none">
       <div
         ref={railRef}
         className="flex items-center gap-1.5 flex-1 min-w-0 h-full overflow-x-auto overflow-y-hidden scrollbar-none kinetic-tab-rail py-1"

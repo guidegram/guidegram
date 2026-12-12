@@ -811,7 +811,7 @@ export const ChatList = React.memo<ChatListProps>(({
     <div className="w-full flex-1 min-h-0 bg-dark-850 flex flex-col select-none titlebar-no-drag">
       {/* Account Info Bar */}
       {account && (
-        <div className="px-3.5 py-2.5 bg-dark-900/60 border-b border-white/5 flex items-center justify-between shrink-0">
+        <div className="px-3.5 py-2.5 gg-header-glass flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5 overflow-hidden">
             <Avatar
               key={account.id}
@@ -881,7 +881,7 @@ export const ChatList = React.memo<ChatListProps>(({
               }
             }}
             onChange={(e) => onSearchChange(e.target.value)}
-            className="w-full bg-dark-800 border border-white/5 rounded-xl pl-9 pr-16 py-2 text-xs text-gray-200 placeholder-gray-500 focus:outline-none focus:border-primary-500/50 transition-colors"
+            className="w-full gg-composer-capsule rounded-xl pl-9 pr-16 py-2 text-xs text-gray-100 placeholder-gray-500 focus:outline-none"
           />
 
           <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
@@ -1713,13 +1713,15 @@ export const DialogListItem = React.memo<DialogListItemProps>(
             onSelect(dialog.id)
           }
         }}
-        className={`chat-virtual-item px-3 py-2.5 transition-all duration-150 ease-out cursor-pointer border-b border-white/5 relative group hover:bg-dark-800/60 active:scale-[0.988] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan/50 ${
-          isSelected ? 'bg-primary-600/20' : ''
+        className={`chat-virtual-item mx-1.5 my-0.5 px-2.5 py-2.5 rounded-xl transition-all duration-150 ease-out cursor-pointer border relative group active:scale-[0.988] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan/50 ${
+          isSelected
+            ? 'bg-primary-500/15 border-primary-500/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+            : 'border-transparent hover:bg-white/[0.045] hover:border-white/[0.06]'
         }`}
       >
         {/* Active Selection Accent Bar */}
         {isSelected && (
-          <div className="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r-full bg-primary-400 shadow-glow" />
+          <div className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-primary-400 shadow-glow" />
         )}
         <div className="flex items-center gap-3">
           <div className="relative shrink-0">

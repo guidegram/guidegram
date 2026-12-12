@@ -90,7 +90,7 @@ export const AccountDock: React.FC<AccountDockProps> = ({
   }, [])
 
   return (
-    <aside className="w-[72px] shrink-0 h-full bg-dark-900 border-r border-white/5 flex flex-col items-center py-3 select-none z-20 titlebar-no-drag">
+    <aside className="w-[72px] shrink-0 h-full bg-dark-900/90 backdrop-blur-xl border-r border-white/[0.06] flex flex-col items-center py-3 select-none z-20 titlebar-no-drag">
       {/* Saved Messages Quick Access Button */}
       <button
         type="button"
@@ -578,7 +578,7 @@ export const AccountDock: React.FC<AccountDockProps> = ({
       {hoveredTooltip && !contextMenu && (
         <div
           style={{ top: `${hoveredTooltip.y}px`, left: '80px' }}
-          className="fixed z-[998] -translate-y-1/2 pointer-events-none px-3 py-2 rounded-xl bg-dark-900/95 backdrop-blur-xl border border-white/10 shadow-2xl flex flex-col gap-0.5 min-w-[150px] max-w-[280px] animate-in fade-in zoom-in-95 duration-100 select-none"
+          className="fixed z-[998] -translate-y-1/2 pointer-events-none px-3 py-2 rounded-xl gg-tooltip-surface flex flex-col gap-0.5 min-w-[150px] max-w-[280px] animate-in fade-in zoom-in-95 duration-100 select-none"
         >
           <div className="flex items-center gap-2 justify-between">
             <span className="text-xs font-bold text-gray-100 truncate">{hoveredTooltip.title}</span>
@@ -604,7 +604,7 @@ export const AccountDock: React.FC<AccountDockProps> = ({
       {contextMenu && (
         <div
           style={{ top: `${contextMenu.y}px`, left: `${contextMenu.x + 12}px` }}
-          className="fixed z-[999] min-w-[210px] bg-dark-900/95 backdrop-blur-xl border border-white/10 rounded-2xl shadow-2xl p-1.5 animate-in fade-in zoom-in-95 duration-100 flex flex-col gap-0.5"
+          className="fixed z-[999] min-w-[210px] gg-popover-surface rounded-2xl p-1.5 animate-in fade-in zoom-in-95 duration-100 flex flex-col gap-0.5"
           onClick={(e) => e.stopPropagation()}
         >
           <div className="px-3 py-1.5 border-b border-white/5 mb-1">

@@ -89,7 +89,9 @@ import {
   Rocket,
   ZoomIn,
   ZoomOut,
+  MoreVertical,
 } from 'lucide-react'
+import { ModernTooltip } from './ui/ModernTooltip'
 import { DialogItem, MessageItem, ChatDetails, MessageEntityItem, WebPagePreview, InstantViewArticle, CustomEmojiPayload, ForumTopicItem, ScheduledMessageItem, MessageReactionItem, StickerItem, ChannelBoostStatus, AutoDownloadConfig, InlineBotResultsPayload, InlineBotResultItem, QuickReplyShortcutItem, StarGiftItem, SendMediaOptions, RichMessagePayload } from '../types/telegram'
 import lottie from 'lottie-web'
 import { Avatar } from './Avatar'
@@ -963,6 +965,26 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
   const [isStarGiftsModalOpen, setIsStarGiftsModalOpen] = useState(false)
   const [selectedStarGift, setSelectedStarGift] = useState<StarGiftItem | null>(null)
   const [peerStarGifts, setPeerStarGifts] = useState<StarGiftItem[]>([])
+  const [isHeaderMoreMenuOpen, setIsHeaderMoreMenuOpen] = useState(false)
+  const headerMoreMenuRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!isHeaderMoreMenuOpen) return
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (headerMoreMenuRef.current && !headerMoreMenuRef.current.contains(e.target as Node)) {
+        setIsHeaderMoreMenuOpen(false)
+      }
+    }
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsHeaderMoreMenuOpen(false)
+    }
+    document.addEventListener('mousedown', handleOutsideClick)
+    window.addEventListener('keydown', handleEsc)
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick)
+      window.removeEventListener('keydown', handleEsc)
+    }
+  }, [isHeaderMoreMenuOpen])
 
   useEffect(() => {
     if (!isInfoOpen || !chat?.accountId || !chat?.id || (chatDetails?.stargiftsCount ?? 0) <= 0) {
@@ -6649,7 +6671,7 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
       )}
 
       {/* 1. Chat Header with Generous Spacing & Clickable Channel Info */}
-      <div className="h-16 shrink-0 bg-dark-850/90 border-b border-white/5 px-3 sm:px-4 flex items-center justify-between backdrop-blur-md z-20 shadow-sm">
+      <div className="h-16 shrink-0 gg-header-glass px-3 sm:px-4 flex items-center justify-between z-20">
         {/* Left: Mobile Back Button & Clickable Header Profile Button */}
         <div className="flex items-center gap-1.5 min-w-0">
           {onBack && (
@@ -6781,259 +6803,371 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
         </div>
       </div>
 
-        {/* Quick Action Tools */}
-        <div className="flex items-center gap-2">
+        {/* Quick Action Tools — Grouped Toolbar + Frosted Overflow Menu */}
+        <div
+          role="toolbar"
+          aria-label="Chat actions"
+          className="flex items-center gap-2 shrink-0"
+        >
           {/* Secret Chat Key Fingerprint & TTL Button */}
           {(chat.isSecretChat || chatDetails?.isSecretChat) && (
-            <button
-              onClick={() => setIsSecretFingerprintOpen(true)}
-              title="View End-to-End Encryption Key Fingerprint & Self-Destruct Timer"
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-accent-emerald/15 hover:bg-accent-emerald/25 text-accent-emerald border border-accent-emerald/30 text-xs font-semibold transition-all cursor-pointer"
-            >
-              <Lock className="w-3.5 h-3.5" />
-              <span>{chat.secretChatVisualEmojis ? chat.secretChatVisualEmojis.join(' ') : 'E2EE Key'}</span>
-            </button>
+            <ModernTooltip content="E2EE Key Fingerprint & Self-Destruct Timer">
+              <button
+                type="button"
+                onClick={() => setIsSecretFingerprintOpen(true)}
+                aria-label="View End-to-End Encryption Key Fingerprint"
+                className="gg-pill-btn bg-accent-emerald/15 hover:bg-accent-emerald/25 text-accent-emerald border-accent-emerald/30 text-xs font-semibold"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>{chat.secretChatVisualEmojis ? chat.secretChatVisualEmojis.join(' ') : 'E2EE Key'}</span>
+              </button>
+            </ModernTooltip>
           )}
 
           {/* Auto-Delete History TTL Button */}
           {chat && (
-            <button
-              onClick={() => setIsAutoDeleteModalOpen(true)}
-              title={
+            <ModernTooltip
+              content={
                 chatDetails?.historyTtlPeriod || chat.historyTtlPeriod
                   ? `Auto-Delete active: ${Math.round((chatDetails?.historyTtlPeriod || chat.historyTtlPeriod!) / 86400)}d`
                   : 'Configure Auto-Delete Timer (TTL)'
               }
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                chatDetails?.historyTtlPeriod || chat.historyTtlPeriod
-                  ? 'bg-accent-cyan/15 hover:bg-accent-cyan/25 text-accent-cyan border border-accent-cyan/30'
-                  : 'bg-dark-800 hover:bg-dark-750 text-gray-400 hover:text-white border border-white/5'
-              }`}
             >
-              <Clock className="w-3.5 h-3.5" />
-              <span>
-                {chatDetails?.historyTtlPeriod || chat.historyTtlPeriod
-                  ? `${Math.round((chatDetails?.historyTtlPeriod || chat.historyTtlPeriod!) / 86400)}d`
-                  : 'TTL'}
-              </span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setIsAutoDeleteModalOpen(true)}
+                aria-label="Configure Auto-Delete Timer"
+                className={`gg-pill-btn text-xs font-semibold ${
+                  chatDetails?.historyTtlPeriod || chat.historyTtlPeriod
+                    ? '!bg-accent-cyan/15 hover:!bg-accent-cyan/25 text-accent-cyan !border-accent-cyan/35 shadow-[0_0_14px_-4px_rgba(6,182,212,0.45)]'
+                    : 'text-gray-400 hover:text-white'
+                }`}
+              >
+                <Clock className="w-3.5 h-3.5" />
+                <span>
+                  {chatDetails?.historyTtlPeriod || chat.historyTtlPeriod
+                    ? `${Math.round((chatDetails?.historyTtlPeriod || chat.historyTtlPeriod!) / 86400)}d`
+                    : 'TTL'}
+                </span>
+              </button>
+            </ModernTooltip>
           )}
+
           {/* Chat ID Badge with 1-Click Copy */}
           {showChatId && (
-            <button
-              onClick={handleCopyChatId}
-              title="Click to copy numeric Chat ID"
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-dark-800 hover:bg-dark-750 text-gray-300 hover:text-white border border-white/10 text-xs font-mono transition-all cursor-pointer"
-            >
-              <Hash className="w-3.5 h-3.5 text-primary-400" />
-              <span>ID: {chat.id}</span>
-              {copiedChatId ? (
-                <Check className="w-3 h-3 text-accent-emerald" />
-              ) : (
-                <Copy className="w-3 h-3 text-gray-500" />
-              )}
-            </button>
+            <ModernTooltip content={copiedChatId ? 'Copied!' : 'Click to copy numeric Chat ID'}>
+              <button
+                type="button"
+                onClick={handleCopyChatId}
+                aria-label="Copy numeric Chat ID"
+                className="gg-pill-btn text-gray-300 hover:text-white text-xs font-mono"
+              >
+                <Hash className="w-3.5 h-3.5 text-primary-400" />
+                <span>ID: {chat.id}</span>
+                {copiedChatId ? (
+                  <Check className="w-3 h-3 text-accent-emerald" />
+                ) : (
+                  <Copy className="w-3 h-3 text-gray-500" />
+                )}
+              </button>
+            </ModernTooltip>
           )}
 
           {/* Ghost Mode Quick Toggle */}
-          <button
-            onClick={onToggleGhostMode}
-            title={ghostMode ? 'Ghost Mode Active (No read receipt sent)' : 'Ghost Mode Off'}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer ${
-              ghostMode
-                ? 'bg-accent-violet/20 text-accent-violet border border-accent-violet/30'
-                : 'bg-dark-800 text-gray-400 hover:text-white border border-white/5'
-            }`}
-          >
-            <EyeOff className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Ghost: {ghostMode ? 'ON' : 'OFF'}</span>
-          </button>
+          <ModernTooltip content={ghostMode ? 'Ghost Mode Active (No read receipt sent)' : 'Enable Ghost Mode'}>
+            <button
+              type="button"
+              aria-pressed={ghostMode}
+              onClick={onToggleGhostMode}
+              aria-label="Toggle Ghost Mode"
+              className={`gg-pill-btn text-xs font-medium ${
+                ghostMode
+                  ? '!bg-accent-violet/20 text-accent-violet !border-accent-violet/40 shadow-[0_0_14px_-4px_rgba(139,92,246,0.45)]'
+                  : 'text-gray-400 hover:text-white'
+              }`}
+            >
+              <EyeOff className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Ghost: {ghostMode ? 'ON' : 'OFF'}</span>
+            </button>
+          </ModernTooltip>
 
           {/* Bot Mini App Trigger */}
           {chat.isBot && (
-            <button
-              onClick={() => handleLaunchMiniApp()}
-              disabled={isLaunchingMiniApp}
-              title={t('miniapp.launch')}
-              className="px-2.5 py-1.5 rounded-xl bg-primary-500/20 hover:bg-primary-500/30 text-primary-300 border border-primary-500/30 transition-all flex items-center gap-1.5 text-xs font-semibold cursor-pointer shadow-xs active:scale-95"
-            >
-              <Bot className={`w-4 h-4 text-primary-400 ${isLaunchingMiniApp ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">{t('miniapp.launch')}</span>
-            </button>
+            <ModernTooltip content={t('miniapp.launch')}>
+              <motion.button
+                type="button"
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.95 }}
+                transition={{ type: 'spring', stiffness: 500, damping: 25 }}
+                onClick={() => handleLaunchMiniApp()}
+                disabled={isLaunchingMiniApp}
+                aria-label={t('miniapp.launch')}
+                className="px-3 py-1.5 rounded-full bg-gradient-to-r from-primary-600/35 to-accent-emerald/25 hover:from-primary-500/45 hover:to-accent-emerald/35 text-primary-200 border border-primary-400/40 shadow-[0_0_18px_-4px_rgba(32,179,145,0.45)] transition-all flex items-center gap-1.5 text-xs font-semibold cursor-pointer"
+              >
+                <Bot className={`w-4 h-4 text-primary-300 ${isLaunchingMiniApp ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">{t('miniapp.launch')}</span>
+              </motion.button>
+            </ModernTooltip>
           )}
-
-          {/* Voice Chat / Live Stream Trigger */}
-          {(chat.isGroup || chat.isChannel) &&
-            (chatDetails?.hasGroupCall ||
-              isCallJoined ||
-              chatDetails?.canManageCalls ||
-              chatDetails?.isCreator ||
-              chatDetails?.isAdmin) && (
-            <button
-              type="button"
-              onClick={() => setIsGroupCallModalOpen(true)}
-              title={chatDetails?.isBroadcast ? t('group_call.live_stream') : t('group_call.title')}
-              className={`p-2 rounded-xl border text-xs transition-all cursor-pointer ${
-                (chatDetails?.hasGroupCall && (chatDetails.groupCallParticipantsCount ?? 0) > 0) || isCallJoined
-                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 shadow-glow'
-                  : 'bg-dark-800 hover:bg-dark-750 text-gray-400 hover:text-emerald-400 border border-white/10'
-              }`}
-            >
-              <Radio className={`w-4 h-4 ${(chatDetails?.hasGroupCall && (chatDetails.groupCallParticipantsCount ?? 0) > 0) || isCallJoined ? 'text-emerald-400 animate-pulse' : ''}`} />
-            </button>
-          )}
-
-          {/* Linked Discussion Group Navigator (Telegram Desktop Parity) */}
-          {(chatDetails?.linkedChatId || chatDetails?.hasDiscussionGroup) && onSelectUserOrChat && (
-            <button
-              type="button"
-              onClick={() => onSelectUserOrChat(chatDetails.linkedChatId!)}
-              title={chatDetails.linkedChatTitle ? `Discussion: ${chatDetails.linkedChatTitle}` : 'Go to Discussion Group'}
-              className="p-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 text-xs transition-all cursor-pointer flex items-center gap-1.5 shadow-xs"
-            >
-              <MessageSquare className="w-4 h-4 text-cyan-400" />
-              <span className="hidden md:inline font-medium">Discussion</span>
-            </button>
-          )}
-
-          {/* 1-on-1 Direct Voice Call Trigger */}
-          {!chat.isGroup && !chat.isChannel && !chat.isBot && !chat.isSavedMessages && !isSavedChat && (
-            <button
-              type="button"
-              onClick={() => {
-                setIsGroupCallModalOpen(true)
-                showToast(`Connecting direct call with ${chat.title}...`)
-              }}
-              title="Voice Call"
-              className="p-2 rounded-xl bg-dark-800 hover:bg-dark-750 text-gray-400 hover:text-emerald-400 border border-white/10 transition-colors cursor-pointer"
-            >
-              <Phone className="w-4 h-4 text-emerald-400" />
-            </button>
-          )}
-
-          {/* In-Chat Search Toggle (Ctrl+F) */}
-          <button
-            onClick={() => {
-              if (chat?.isSavedMessages) {
-                if (savedSearchQuery) {
-                  setSavedSearchQuery('')
-                } else {
-                  savedSearchInputRef.current?.focus()
-                }
-              } else {
-                setIsSearchOpen((prev) => !prev)
-              }
-            }}
-            title={chat?.isSavedMessages ? (t('saved_messages.search') || 'Search Saved Messages (Ctrl+F)') : 'Search in Chat (Ctrl+F)'}
-            className={`p-2 rounded-xl border text-xs transition-colors cursor-pointer ${
-              (chat?.isSavedMessages ? Boolean(savedSearchQuery.trim()) : isSearchOpen)
-                ? 'bg-primary-500/20 text-primary-300 border-primary-500/40 shadow-xs'
-                : 'bg-dark-800 hover:bg-dark-750 text-gray-400 hover:text-white border border-white/10'
-            }`}
-          >
-            <Search className="w-4 h-4" />
-          </button>
-
-          {/* Scheduled Messages Modal Trigger */}
-          {(!chat.isChannel || chat.isGroup || chatDetails?.isGroup || chat.isSavedMessages || chat.canSendMessages || chatDetails?.canSendMessages || chatDetails?.isCreator) && (
-            <button
-              onClick={() => setIsScheduledListOpen(true)}
-              title={
-                chatScheduledMessages.length > 0 && nextScheduledItem
-                  ? `${t('chat.scheduled_messages')} (${chatScheduledMessages.length} pending • Next in ${formatScheduledRemaining(nextScheduledItem.scheduledDate, scheduledTickerNow)})`
-                  : t('chat.scheduled_messages')
-              }
-              className={`p-2 rounded-xl border transition-colors cursor-pointer relative ${
-                chatScheduledMessages.length > 0
-                  ? 'bg-accent-violet/20 hover:bg-accent-violet/30 text-accent-violet border-accent-violet/40 shadow-xs'
-                  : 'bg-dark-800 hover:bg-dark-750 text-gray-400 hover:text-accent-violet border-white/10'
-              }`}
-            >
-              <Clock className="w-4 h-4 text-accent-violet" />
-              {chatScheduledMessages.length > 0 && (
-                <span className="absolute -top-1 -end-1 px-1 min-w-[16px] h-4 rounded-full bg-accent-violet text-[9px] font-bold text-white flex items-center justify-center">
-                  {chatScheduledMessages.length}
-                </span>
-              )}
-            </button>
-          )}
-
-          {/* Group Statistics Modal Trigger */}
-          {chat.isGroup && (chatDetails?.isCreator || chatDetails?.isAdmin) && (
-            <button
-              onClick={() => setIsStatsModalOpen(true)}
-              title={t('chat.group_stats')}
-              className="p-2 rounded-xl bg-dark-800 hover:bg-dark-750 text-gray-400 hover:text-accent-cyan border border-white/10 transition-colors cursor-pointer"
-            >
-              <BarChart2 className="w-4 h-4 text-accent-cyan" />
-            </button>
-          )}
-
-          {/* Shared Media Gallery Button */}
-          <button
-            onClick={() => setIsSharedMediaOpen(true)}
-            title={t('shared_media.title')}
-            className="p-2 rounded-xl bg-dark-800 hover:bg-dark-750 text-gray-400 hover:text-primary-400 border border-white/10 transition-colors cursor-pointer touch-hit-slop min-w-[36px] min-h-[36px] flex items-center justify-center"
-          >
-            <ImageIcon className="w-4 h-4 text-primary-400" />
-          </button>
-
-          {/* Export Chat History Button */}
-          <button
-            onClick={() => setIsExportChatOpen(true)}
-            title="Export Chat History (HTML/JSON)"
-            className="p-2 rounded-xl bg-dark-800 hover:bg-dark-750 text-gray-400 hover:text-accent-cyan border border-white/10 transition-colors cursor-pointer touch-hit-slop min-w-[36px] min-h-[36px] flex items-center justify-center"
-          >
-            <FolderDown className="w-4 h-4 text-accent-cyan" />
-          </button>
-
-          {/* Chat Theme & Wallpaper Button */}
-          <button
-            onClick={() => setIsChatThemeModalOpen(true)}
-            title="Chat Theme & Wallpaper"
-            className="p-2 rounded-xl bg-dark-800 hover:bg-dark-750 text-gray-400 hover:text-accent-violet border border-white/10 transition-colors cursor-pointer touch-hit-slop min-w-[36px] min-h-[36px] flex items-center justify-center"
-          >
-            <Palette className="w-4 h-4 text-accent-violet" />
-          </button>
-
-          {/* Telegram Business Suite Modal Trigger */}
-          <button
-            onClick={() => setIsBusinessModalOpen(true)}
-            title="Business Hours & Auto-Replies"
-            className="p-2 rounded-xl bg-dark-800 hover:bg-dark-750 text-gray-400 hover:text-accent-cyan border border-white/10 transition-colors cursor-pointer touch-hit-slop min-w-[36px] min-h-[36px] flex items-center justify-center"
-          >
-            <Briefcase className="w-4 h-4 text-accent-cyan" />
-          </button>
-
-          {/* Chat Info Drawer Button */}
-          <button
-            onClick={handleOpenInfo}
-            title="Channel / Chat Info"
-            className="p-2 rounded-xl bg-dark-800 hover:bg-dark-750 text-gray-400 hover:text-white border border-white/10 transition-colors cursor-pointer touch-hit-slop min-w-[36px] min-h-[36px] flex items-center justify-center"
-          >
-            <Info className="w-4 h-4" />
-          </button>
 
           {/* Purge Local Deleted Messages in this Chat Button */}
           {localDeletedCount > 0 && (
-            <button
-              type="button"
-              onClick={handlePurgeChatDeleted}
-              title={isFa ? `پاکسازی ${localDeletedCount} پیام دیلیت‌شده از حافظه این چت` : `Purge ${localDeletedCount} deleted message${localDeletedCount > 1 ? 's' : ''} from local vault`}
-              className="px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/30 transition-all cursor-pointer touch-hit-slop min-w-[36px] min-h-[36px] flex items-center justify-center gap-1.5 group animate-in fade-in"
+            <ModernTooltip
+              content={
+                isFa
+                  ? `پاکسازی ${localDeletedCount} پیام دیلیت‌شده از حافظه این چت`
+                  : `Purge ${localDeletedCount} deleted message${localDeletedCount > 1 ? 's' : ''} from local vault`
+              }
             >
-              <Trash2 className="w-3.5 h-3.5 text-rose-400 group-hover:scale-110 transition-transform shrink-0" />
-              <span className="text-[11px] font-bold font-mono text-rose-300">
-                {localDeletedCount}
-              </span>
-            </button>
+              <button
+                type="button"
+                onClick={handlePurgeChatDeleted}
+                aria-label="Purge deleted messages from local vault"
+                className="gg-pill-btn !bg-rose-500/15 hover:!bg-rose-500/25 text-rose-400 !border-rose-500/30 group"
+              >
+                <Trash2 className="w-3.5 h-3.5 text-rose-400 group-hover:scale-110 transition-transform shrink-0" />
+                <span className="text-[11px] font-bold font-mono text-rose-300">
+                  {localDeletedCount}
+                </span>
+              </button>
+            </ModernTooltip>
           )}
+
+          {/* Unified Primary Actions Cluster */}
+          <div role="group" aria-label="Primary conversation tools" className="gg-toolbar-cluster">
+            {/* Voice Chat / Live Stream Trigger */}
+            {(chat.isGroup || chat.isChannel) &&
+              (chatDetails?.hasGroupCall ||
+                isCallJoined ||
+                chatDetails?.canManageCalls ||
+                chatDetails?.isCreator ||
+                chatDetails?.isAdmin) && (
+              <ModernTooltip content={chatDetails?.isBroadcast ? t('group_call.live_stream') : t('group_call.title')}>
+                <button
+                  type="button"
+                  onClick={() => setIsGroupCallModalOpen(true)}
+                  aria-label={chatDetails?.isBroadcast ? t('group_call.live_stream') : t('group_call.title')}
+                  className={`gg-icon-btn ${
+                    (chatDetails?.hasGroupCall && (chatDetails.groupCallParticipantsCount ?? 0) > 0) || isCallJoined
+                      ? '!bg-emerald-500/20 text-emerald-300 !border-emerald-500/40 shadow-glow-emerald'
+                      : 'hover:text-emerald-400'
+                  }`}
+                >
+                  <Radio className={`w-4 h-4 ${(chatDetails?.hasGroupCall && (chatDetails.groupCallParticipantsCount ?? 0) > 0) || isCallJoined ? 'text-emerald-400 animate-pulse' : ''}`} />
+                </button>
+              </ModernTooltip>
+            )}
+
+            {/* Linked Discussion Group Navigator */}
+            {(chatDetails?.linkedChatId || chatDetails?.hasDiscussionGroup) && onSelectUserOrChat && (
+              <ModernTooltip content={chatDetails.linkedChatTitle ? `Discussion: ${chatDetails.linkedChatTitle}` : 'Go to Discussion Group'}>
+                <button
+                  type="button"
+                  onClick={() => onSelectUserOrChat(chatDetails.linkedChatId!)}
+                  aria-label="Go to Discussion Group"
+                  className="gg-icon-btn !px-2.5 gap-1.5 !bg-cyan-500/15 hover:!bg-cyan-500/25 text-cyan-300 !border-cyan-500/30 text-xs"
+                >
+                  <MessageSquare className="w-4 h-4 text-cyan-400" />
+                  <span className="hidden md:inline font-medium">Discussion</span>
+                </button>
+              </ModernTooltip>
+            )}
+
+            {/* 1-on-1 Direct Voice Call Trigger */}
+            {!chat.isGroup && !chat.isChannel && !chat.isBot && !chat.isSavedMessages && !isSavedChat && (
+              <ModernTooltip content="Voice Call">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsGroupCallModalOpen(true)
+                    showToast(`Connecting direct call with ${chat.title}...`)
+                  }}
+                  aria-label="Voice Call"
+                  className="gg-icon-btn hover:text-emerald-400"
+                >
+                  <Phone className="w-4 h-4 text-emerald-400" />
+                </button>
+              </ModernTooltip>
+            )}
+
+            {/* In-Chat Search Toggle (Ctrl+F) */}
+            <ModernTooltip
+              content={chat?.isSavedMessages ? (t('saved_messages.search') || 'Search Saved Messages') : 'Search in Chat'}
+              shortcut="Ctrl+F"
+            >
+              <button
+                type="button"
+                aria-pressed={chat?.isSavedMessages ? Boolean(savedSearchQuery.trim()) : isSearchOpen}
+                onClick={() => {
+                  if (chat?.isSavedMessages) {
+                    if (savedSearchQuery) {
+                      setSavedSearchQuery('')
+                    } else {
+                      savedSearchInputRef.current?.focus()
+                    }
+                  } else {
+                    setIsSearchOpen((prev) => !prev)
+                  }
+                }}
+                aria-label="Search in Chat"
+                className={`gg-icon-btn ${
+                  (chat?.isSavedMessages ? Boolean(savedSearchQuery.trim()) : isSearchOpen)
+                    ? '!bg-primary-500/20 text-primary-300 !border-primary-500/40'
+                    : ''
+                }`}
+              >
+                <Search className="w-4 h-4" />
+              </button>
+            </ModernTooltip>
+
+            {/* Scheduled Messages Modal Trigger */}
+            {(!chat.isChannel || chat.isGroup || chatDetails?.isGroup || chat.isSavedMessages || chat.canSendMessages || chatDetails?.canSendMessages || chatDetails?.isCreator) && (
+              <ModernTooltip
+                content={
+                  chatScheduledMessages.length > 0 && nextScheduledItem
+                    ? `${t('chat.scheduled_messages')} (${chatScheduledMessages.length} pending • Next in ${formatScheduledRemaining(nextScheduledItem.scheduledDate, scheduledTickerNow)})`
+                    : t('chat.scheduled_messages')
+                }
+              >
+                <button
+                  type="button"
+                  onClick={() => setIsScheduledListOpen(true)}
+                  aria-label={t('chat.scheduled_messages')}
+                  className={`gg-icon-btn relative ${
+                    chatScheduledMessages.length > 0
+                      ? '!bg-accent-violet/20 hover:!bg-accent-violet/30 text-accent-violet !border-accent-violet/40'
+                      : 'hover:text-accent-violet'
+                  }`}
+                >
+                  <Clock className="w-4 h-4 text-accent-violet" />
+                  {chatScheduledMessages.length > 0 && (
+                    <span className="absolute -top-1 -end-1 px-1 min-w-[16px] h-4 rounded-full bg-accent-violet text-[9px] font-bold text-white flex items-center justify-center shadow-sm">
+                      {chatScheduledMessages.length}
+                    </span>
+                  )}
+                </button>
+              </ModernTooltip>
+            )}
+
+            {/* Shared Media Gallery Button */}
+            <ModernTooltip content={t('shared_media.title')}>
+              <button
+                type="button"
+                onClick={() => setIsSharedMediaOpen(true)}
+                aria-label={t('shared_media.title')}
+                className="gg-icon-btn hover:text-primary-400"
+              >
+                <ImageIcon className="w-4 h-4 text-primary-400" />
+              </button>
+            </ModernTooltip>
+
+            {/* Chat Info Drawer Button */}
+            <ModernTooltip content="Channel / Chat Info">
+              <button
+                type="button"
+                onClick={handleOpenInfo}
+                aria-label="Channel / Chat Info"
+                className="gg-icon-btn hover:text-white"
+              >
+                <Info className="w-4 h-4" />
+              </button>
+            </ModernTooltip>
+
+            <span role="separator" aria-orientation="vertical" className="gg-toolbar-divider" />
+
+            {/* Overflow More Actions Menu */}
+            <div ref={headerMoreMenuRef} className="relative">
+              <ModernTooltip content={isFa ? 'ابزارهای بیشتر' : 'More actions'} disabled={isHeaderMoreMenuOpen}>
+                <button
+                  type="button"
+                  aria-label="More actions"
+                  aria-haspopup="menu"
+                  aria-expanded={isHeaderMoreMenuOpen}
+                  onClick={() => setIsHeaderMoreMenuOpen((prev) => !prev)}
+                  className={`gg-icon-btn ${
+                    isHeaderMoreMenuOpen ? '!bg-white/10 text-white !border-white/15' : ''
+                  }`}
+                >
+                  <MoreVertical className="w-4 h-4" />
+                </button>
+              </ModernTooltip>
+
+              <AnimatePresence>
+                {isHeaderMoreMenuOpen && (
+                  <motion.div
+                    role="menu"
+                    aria-label="More chat actions"
+                    initial={{ opacity: 0, scale: 0.92, y: -6 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.94, y: -4 }}
+                    transition={{ type: 'spring', stiffness: 480, damping: 30, mass: 0.7 }}
+                    style={{ transformOrigin: 'top right' }}
+                    className="absolute right-0 top-full mt-2 w-60 p-1.5 rounded-2xl gg-popover-surface z-50 flex flex-col gap-0.5 select-none"
+                  >
+                    {chat.isGroup && (chatDetails?.isCreator || chatDetails?.isAdmin) && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setIsHeaderMoreMenuOpen(false)
+                          setIsStatsModalOpen(true)
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-gray-200 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer text-start"
+                      >
+                        <BarChart2 className="w-4 h-4 text-accent-cyan shrink-0" />
+                        <span>{t('chat.group_stats')}</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsHeaderMoreMenuOpen(false)
+                        setIsExportChatOpen(true)
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-gray-200 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer text-start"
+                    >
+                      <FolderDown className="w-4 h-4 text-accent-cyan shrink-0" />
+                      <span>Export Chat History (HTML/JSON)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsHeaderMoreMenuOpen(false)
+                        setIsChatThemeModalOpen(true)
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-gray-200 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer text-start"
+                    >
+                      <Palette className="w-4 h-4 text-accent-violet shrink-0" />
+                      <span>Chat Theme & Wallpaper</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsHeaderMoreMenuOpen(false)
+                        setIsBusinessModalOpen(true)
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-gray-200 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer text-start"
+                    >
+                      <Briefcase className="w-4 h-4 text-accent-cyan shrink-0" />
+                      <span>Business Hours & Auto-Replies</span>
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          </div>
         </div>
       </div>
 
       {/* Floating In-Chat Search Bar (Ctrl+F) */}
       {isSearchOpen && !chat?.isSavedMessages && (
-        <div className="shrink-0 px-4 py-2 bg-dark-800/95 border-b border-white/10 flex items-center gap-2 z-20 shadow-md animate-in slide-in-from-top duration-150 backdrop-blur-md">
+        <div className="shrink-0 px-4 py-2 gg-header-glass flex items-center gap-2 z-20 shadow-md animate-in slide-in-from-top duration-150">
           <Search className="w-4 h-4 text-primary-400 shrink-0" />
           {searchSenderFilter && (
             <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-accent-cyan/15 text-accent-cyan border border-accent-cyan/30 text-xs font-semibold shrink-0">
@@ -9766,12 +9900,12 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                     disabled={!canSendMedia}
                     aria-label="Attach Photo, Video or Document"
                     onClick={() => canSendMedia && setIsAttachMenuOpen((prev) => !prev)}
-                    className={`w-10 h-10 rounded-2xl border transition-colors shrink-0 flex items-center justify-center ${
+                    className={`w-10 h-10 rounded-2xl border transition-all duration-150 active:scale-95 shrink-0 flex items-center justify-center ${
                       !canSendMedia
                         ? 'opacity-30 cursor-not-allowed text-gray-600 border-transparent'
                         : isAttachMenuOpen
-                        ? 'text-primary-400 bg-primary-500/15 border-primary-500/30 cursor-pointer'
-                        : 'text-gray-400 hover:text-gray-200 bg-dark-800/70 hover:bg-dark-750 border-white/5 cursor-pointer'
+                        ? 'text-primary-400 bg-primary-500/15 border-primary-500/35 shadow-[0_0_12px_-3px_rgba(32,179,145,0.4)] cursor-pointer'
+                        : 'text-gray-400 hover:text-gray-100 bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.07] cursor-pointer'
                     }`}
                     title={!canSendMedia ? 'Sending media is restricted in this group' : 'Attach Photo, Video or Document'}
                   >
@@ -9785,12 +9919,12 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                   disabled={!canSendStickers}
                   aria-label="Emojis, Stickers & Animated Packs"
                   onClick={() => canSendStickers && setIsStickerDrawerOpen((prev) => !prev)}
-                  className={`w-10 h-10 rounded-2xl border transition-colors shrink-0 flex items-center justify-center ${
+                  className={`w-10 h-10 rounded-2xl border transition-all duration-150 active:scale-95 shrink-0 flex items-center justify-center ${
                     !canSendStickers
                       ? 'opacity-30 cursor-not-allowed text-gray-600 border-transparent'
                       : isStickerDrawerOpen
-                      ? 'text-accent-violet bg-accent-violet/15 border-accent-violet/30 cursor-pointer'
-                      : 'text-gray-400 hover:text-accent-violet bg-dark-800/70 hover:bg-dark-750 border-white/5 cursor-pointer'
+                      ? 'text-accent-violet bg-accent-violet/15 border-accent-violet/35 shadow-[0_0_12px_-3px_rgba(139,92,246,0.4)] cursor-pointer'
+                      : 'text-gray-400 hover:text-accent-violet bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.07] cursor-pointer'
                   }`}
                   title={!canSendStickers ? 'Sending stickers/emojis is restricted in this group' : 'Emojis, Stickers & Animated Packs'}
                 >
@@ -9800,7 +9934,7 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
 
 
                 {/* Multi-line Auto-expanding Textarea with Telegram Desktop Shortcuts */}
-                <div className="flex-1 min-h-[40px] bg-dark-800/90 border border-white/10 focus-within:border-primary-500/40 focus-within:bg-dark-800 rounded-2xl px-3.5 py-2 transition-colors flex items-center relative">
+                <div className="flex-1 min-h-[42px] gg-composer-capsule rounded-2xl px-3.5 py-2 flex items-center relative">
                   {/* Floating Contextual Formatting Toolbar (Telegram Desktop v7.0+) */}
                   {formatBar.visible && (
                     <div

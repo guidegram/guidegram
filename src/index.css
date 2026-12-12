@@ -2284,6 +2284,176 @@ textarea:focus-visible:not(.no-focus-outline) {
   margin-top: 1rem;
 }
 
+/* ==========================================================================
+   Modern Design System Surfaces, Toolbar Clusters & Micro-Interactions
+   ========================================================================== */
+:root {
+  --gg-surface-glass: rgba(16, 20, 28, 0.74);
+  --gg-surface-cluster: rgba(23, 27, 36, 0.72);
+  --gg-surface-popover: rgba(15, 18, 25, 0.92);
+  --gg-surface-hover: rgba(255, 255, 255, 0.08);
+  --gg-border-subtle: rgba(255, 255, 255, 0.07);
+  --gg-border-refraction: rgba(255, 255, 255, 0.13);
+  --gg-shadow-elevated: 0 12px 32px -6px rgba(0, 0, 0, 0.45), inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+}
+
+html.light {
+  --gg-surface-glass: rgba(255, 255, 255, 0.82);
+  --gg-surface-cluster: rgba(241, 245, 249, 0.85);
+  --gg-surface-popover: rgba(255, 255, 255, 0.95);
+  --gg-surface-hover: rgba(15, 23, 42, 0.06);
+  --gg-border-subtle: rgba(15, 23, 42, 0.08);
+  --gg-border-refraction: rgba(15, 23, 42, 0.14);
+  --gg-shadow-elevated: 0 12px 28px -6px rgba(15, 23, 42, 0.14), inset 0 1px 0 0 rgba(255, 255, 255, 0.8);
+}
+
+.gg-header-glass {
+  background: var(--gg-surface-glass);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  border-bottom: 1px solid var(--gg-border-subtle);
+  box-shadow: inset 0 -1px 0 0 rgba(255, 255, 255, 0.02);
+}
+
+.gg-toolbar-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 14px;
+  background: var(--gg-surface-cluster);
+  border: 1px solid var(--gg-border-subtle);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.05), 0 2px 10px -2px rgba(0, 0, 0, 0.24);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.gg-toolbar-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--gg-border-refraction);
+  flex-shrink: 0;
+}
+
+.gg-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  color: rgb(156 163 175);
+  transition:
+    background-color 150ms ease,
+    color 150ms ease,
+    border-color 150ms ease,
+    transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    box-shadow 180ms ease;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .gg-icon-btn:hover {
+    background: var(--gg-surface-hover);
+    color: rgb(243 244 246);
+    border-color: var(--gg-border-subtle);
+  }
+}
+
+.gg-icon-btn:active {
+  transform: scale(0.92);
+}
+
+.gg-icon-btn:focus-visible,
+.gg-pill-btn:focus-visible {
+  outline: 2px solid rgba(57, 198, 164, 0.7) !important;
+  outline-offset: 2px;
+}
+
+.gg-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  background: var(--gg-surface-cluster);
+  border: 1px solid var(--gg-border-subtle);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.05);
+  transition:
+    background-color 150ms ease,
+    color 150ms ease,
+    border-color 150ms ease,
+    transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    box-shadow 180ms ease;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .gg-pill-btn:hover {
+    background: var(--gg-surface-hover);
+    border-color: var(--gg-border-refraction);
+    transform: translateY(-0.5px);
+  }
+}
+
+.gg-pill-btn:active {
+  transform: scale(0.95);
+}
+
+.gg-popover-surface {
+  background: var(--gg-surface-popover);
+  backdrop-filter: blur(24px) saturate(170%);
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  border: 1px solid var(--gg-border-refraction);
+  box-shadow: var(--gg-shadow-elevated);
+}
+
+.gg-tooltip-surface {
+  background: rgba(13, 16, 23, 0.94);
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 10px 28px -4px rgba(0, 0, 0, 0.55), inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+}
+
+html.light .gg-tooltip-surface {
+  background: rgba(15, 23, 42, 0.92);
+  color: #f8fafc;
+}
+
+.gg-composer-capsule {
+  background: rgba(20, 24, 33, 0.85);
+  backdrop-filter: blur(16px) saturate(150%);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.05), 0 4px 16px -4px rgba(0, 0, 0, 0.3);
+  transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+}
+
+.gg-composer-capsule:focus-within {
+  background: rgba(23, 28, 38, 0.95);
+  border-color: rgba(57, 198, 164, 0.45);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.07), 0 0 0 3px rgba(32, 179, 145, 0.12), 0 8px 24px -6px rgba(0, 0, 0, 0.35);
+}
+
+html.light .gg-composer-capsule {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(15, 23, 42, 0.1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gg-icon-btn,
+  .gg-pill-btn,
+  .gg-composer-capsule {
+    transition: none !important;
+  }
+}
+
+
 
 
 
