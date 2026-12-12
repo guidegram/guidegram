@@ -2117,14 +2117,36 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
   }, [messages, chat, onMergeHistoricalMessages, ghostMode, onUpdateUnreadCount, unreadScrollCount])
 
 
-  const handleScrollToBottom = () => {
+  const handleScrollToBottom = async () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
     setShowScrollBottom(false)
     setUnreadScrollCount(0)
-    if (!ghostMode && chat && window.guidegram?.markAsRead && messages.length > 0) {
-      const lastMsg = messages[messages.length - 1]
-      lastMarkedReadIdRef.current = lastMsg.id
-      window.guidegram.markAsRead(chat.accountId, chat.id, lastMsg.id)
+
+    let latestMsgId = messages.length > 0 ? messages[messages.length - 1].id : 0
+
+    if (chat && window.guidegram?.getMessages) {
+      try {
+        const latestChunk = await window.guidegram.getMessages(chat.accountId, chat.id, 50)
+        if (latestChunk && latestChunk.length > 0) {
+          const maxFetchedId = Math.max(...latestChunk.map((m) => m.id))
+          if (maxFetchedId > latestMsgId) {
+            latestMsgId = maxFetchedId
+            onMergeHistoricalMessages?.(latestChunk)
+            requestAnimationFrame(() => {
+              requestAnimationFrame(() => {
+                messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+              })
+            })
+          }
+        }
+      } catch (err) {
+        console.warn('[ChatViewport] Failed to fetch latest messages on scroll to bottom:', err)
+      }
+    }
+
+    if (!ghostMode && chat && window.guidegram?.markAsRead && latestMsgId > 0) {
+      lastMarkedReadIdRef.current = latestMsgId
+      window.guidegram.markAsRead(chat.accountId, chat.id, latestMsgId)
       onUpdateUnreadCount?.(chat.id, 0)
     }
   }
