@@ -73,7 +73,11 @@ jobs:
       - name: Compress Portable Standalone ZIP
         shell: pwsh
         run: |
-          Compress-Archive -Path 'release/win-unpacked/*' -DestinationPath 'release/Guidegram-Windows-x64-Portable.zip' -Force
+          if (Get-Command 7z -ErrorAction SilentlyContinue) {
+            7z a -tzip -mx=9 'release/Guidegram-Windows-x64-Portable.zip' '.\release\win-unpacked\*'
+          } else {
+            Compress-Archive -Path 'release/win-unpacked/*' -DestinationPath 'release/Guidegram-Windows-x64-Portable.zip' -Force
+          }
 
       - name: Attach Windows Assets to Release
         uses: softprops/action-gh-release@v2

@@ -3,6 +3,12 @@
   "appId": "com.doctorguidance.guidegram",
   "productName": "Guidegram",
   "npmRebuild": false,
+  "compression": "maximum",
+  "electronLanguages": [
+    "en-US",
+    "en",
+    "fa"
+  ],
   "directories": {
     "output": "release"
   },
@@ -10,7 +16,20 @@
     "package.json",
     "dist",
     "dist-electron",
-    "resources"
+    "resources",
+    "!node_modules/**/*",
+    "node_modules/@mtcute/wasm/package.json",
+    "node_modules/@mtcute/wasm/*.wasm",
+    "node_modules/@mtcute/wasm/*.js",
+    "node_modules/@mtcute/wasm/*.cjs",
+    "node_modules/better-sqlite3/package.json",
+    "node_modules/better-sqlite3/lib/**",
+    "node_modules/better-sqlite3/build/Release/*.node",
+    "node_modules/bindings/**",
+    "node_modules/file-uri-to-path/**",
+    "!node_modules/**/*.map",
+    "!node_modules/**/*.d.ts",
+    "!node_modules/**/*.d.cts"
   ],
   "extraResources": [
     {
