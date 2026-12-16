@@ -1741,14 +1741,17 @@ export class AccountManager {
     accountId: string,
     dIsMuted?: boolean | null
   ): boolean {
-    if (dIsMuted === true) return true
     const parsed = this.parseNotifyMuted(rawNotify)
     if (parsed !== null) return parsed
-    if (dIsMuted === false) return false
+    if (dIsMuted === true) return true
     const defaults = this.globalNotifyDefaults.get(accountId)
-    if (peerType === 'channel') return defaults ? defaults.broadcasts : true
-    if (peerType === 'group') return defaults ? defaults.chats : false
-    return defaults ? defaults.users : false
+    if (defaults) {
+      if (peerType === 'channel') return defaults.broadcasts
+      if (peerType === 'group') return defaults.chats
+      return defaults.users
+    }
+    if (dIsMuted === false) return false
+    return peerType === 'channel'
   }
 
   private async syncGlobalNotifySettings(accountId: string): Promise<void> {
@@ -18707,6 +18710,7 @@ export class AccountManager {
                 lastMessageIsOutgoing: item.isOutgoing,
                 lastMessageRead: item.isOutgoing,
                 unreadCount: (cached[idx].unreadCount || 0) + (item.isOutgoing ? 0 : 1),
+                isMuted: isChatMuted,
               }
             } else {
               cached.unshift({
@@ -18997,12 +19001,43 @@ export class AccountManager {
           } else {
             const maxId = update.maxReadId || 0
             const nextCount = update.unreadCount ?? 0
+            this.onEventCallback?.('telegram:read-history', {
+              accountId,
+              chatId: peerId,
+              maxId,
+              stillUnreadCount: nextCount,
+            })
             this.onEventCallback?.('telegram:unread-count', {
               accountId,
               chatId: peerId,
               unreadCount: nextCount,
               maxId,
             })
+
+            try {
+              const cached = this.store.loadDialogsCache(accountId)
+              if (cached && cached.length > 0) {
+                let changed = false
+                const next = cached.map((d) => {
+                  if (d.id === peerId || peerId.endsWith(d.id) || d.id.endsWith(peerId)) {
+                    const prevMax = d.readInboxMaxId || 0
+                    const nextMax = maxId > 0 ? Math.max(prevMax, maxId) : prevMax
+                    if (d.unreadCount !== nextCount || nextMax !== prevMax) {
+                      changed = true
+                      return {
+                        ...d,
+                        unreadCount: nextCount,
+                        readInboxMaxId: nextMax,
+                      }
+                    }
+                  }
+                  return d
+                })
+                if (changed) {
+                  this.store.saveDialogsCache(accountId, next)
+                }
+              }
+            } catch (_) {}
           }
         } catch (e) {
           Logger.warn('[AccountManager] Error processing onHistoryRead update:', e)

@@ -531,6 +531,7 @@ export const App: React.FC = () => {
     let unsubscribeAccountsLoaded: (() => void) | undefined
     let unsubscribeMute: (() => void) | undefined
     let unsubscribeReadHistory: (() => void) | undefined
+    let unsubscribeUnreadCount: (() => void) | undefined
     let unsubscribeMsgDeleted: (() => void) | undefined
     let unsubscribeMsgEdited: (() => void) | undefined
     let unsubscribeReadOutbox: (() => void) | undefined
@@ -1132,58 +1133,68 @@ export const App: React.FC = () => {
         }
       )
 
-      // Real-time read-history sync
-      unsubscribeReadHistory = window.guidegram.on(
-        'telegram:read-history',
-        (payload: { accountId: string; chatId: string; maxId?: number; stillUnreadCount?: number }) => {
-          const { accountId, chatId, maxId, stillUnreadCount } = payload
-          if (maxId && maxId > 0) {
-            const prevMax = readInboxMaxIdRef.current.get(`${accountId}_${chatId}`) || 0
-            const nextMax = Math.max(prevMax, maxId)
-            readInboxMaxIdRef.current.set(`${accountId}_${chatId}`, nextMax)
-            if (String(chatId).startsWith('-')) {
-              const bare = String(chatId).replace(/^-100/, '').replace(/^-/, '')
-              readInboxMaxIdRef.current.set(`${accountId}_-100${bare}`, nextMax)
-              readInboxMaxIdRef.current.set(`${accountId}_-${bare}`, nextMax)
-            }
+      const handleInboxReadSync = (payload: {
+        accountId: string
+        chatId: string
+        maxId?: number
+        stillUnreadCount?: number
+        unreadCount?: number
+      }) => {
+        const { accountId, chatId, maxId } = payload
+        const resolvedUnread =
+          typeof payload.stillUnreadCount === 'number'
+            ? payload.stillUnreadCount
+            : payload.unreadCount
+        if (maxId && maxId > 0) {
+          const prevMax = readInboxMaxIdRef.current.get(`${accountId}_${chatId}`) || 0
+          const nextMax = Math.max(prevMax, maxId)
+          readInboxMaxIdRef.current.set(`${accountId}_${chatId}`, nextMax)
+          if (String(chatId).startsWith('-')) {
+            const bare = String(chatId).replace(/^-100/, '').replace(/^-/, '')
+            readInboxMaxIdRef.current.set(`${accountId}_-100${bare}`, nextMax)
+            readInboxMaxIdRef.current.set(`${accountId}_-${bare}`, nextMax)
           }
-
-          // Dismiss any already-shown active notifications for messages read on another client
-          setActiveNotifications((prev) =>
-            prev.filter((n) => {
-              if (n.accountId !== accountId || (n.chatId !== chatId && !isPeerMatch(n.chatId, chatId))) return true
-              if (maxId && n.messageId) return Number(n.messageId) > Number(maxId)
-              return typeof stillUnreadCount === 'number' && stillUnreadCount > 0
-            })
-          )
-          setNotificationHistory((prev) =>
-            prev.map((h) => {
-              if (h.accountId !== accountId || (h.chatId !== chatId && !isPeerMatch(h.chatId, chatId)) || h.isRead) return h
-              if ((maxId && h.messageId && Number(h.messageId) <= Number(maxId)) || (!maxId && stillUnreadCount === 0)) {
-                return { ...h, isRead: true }
-              }
-              return h
-            })
-          )
-
-          setDialogsByAccount((prev) => {
-            const list = prev[accountId] || []
-            const nextCount = typeof stillUnreadCount === 'number' ? stillUnreadCount : 0
-            return {
-              ...prev,
-              [accountId]: list.map((d) =>
-                d.id === chatId || isPeerMatch(d.id, chatId)
-                  ? {
-                      ...d,
-                      unreadCount: d.isSavedMessages ? 0 : nextCount,
-                      readInboxMaxId: maxId ? Math.max(d.readInboxMaxId || 0, maxId) : d.readInboxMaxId,
-                    }
-                  : d
-              ),
-            }
-          })
         }
-      )
+
+        // Dismiss any already-shown active notifications for messages read on another client
+        setActiveNotifications((prev) =>
+          prev.filter((n) => {
+            if (n.accountId !== accountId || (n.chatId !== chatId && !isPeerMatch(n.chatId, chatId))) return true
+            if (maxId && n.messageId) return Number(n.messageId) > Number(maxId)
+            return typeof resolvedUnread === 'number' && resolvedUnread > 0
+          })
+        )
+        setNotificationHistory((prev) =>
+          prev.map((h) => {
+            if (h.accountId !== accountId || (h.chatId !== chatId && !isPeerMatch(h.chatId, chatId)) || h.isRead) return h
+            if ((maxId && h.messageId && Number(h.messageId) <= Number(maxId)) || (!maxId && resolvedUnread === 0)) {
+              return { ...h, isRead: true }
+            }
+            return h
+          })
+        )
+
+        setDialogsByAccount((prev) => {
+          const list = prev[accountId] || []
+          const nextCount = typeof resolvedUnread === 'number' ? resolvedUnread : 0
+          return {
+            ...prev,
+            [accountId]: list.map((d) =>
+              d.id === chatId || isPeerMatch(d.id, chatId)
+                ? {
+                    ...d,
+                    unreadCount: d.isSavedMessages ? 0 : nextCount,
+                    readInboxMaxId: maxId ? Math.max(d.readInboxMaxId || 0, maxId) : d.readInboxMaxId,
+                  }
+                : d
+            ),
+          }
+        })
+      }
+
+      // Real-time read-history sync
+      unsubscribeReadHistory = window.guidegram.on('telegram:read-history', handleInboxReadSync)
+      unsubscribeUnreadCount = window.guidegram.on('telegram:unread-count', handleInboxReadSync)
 
       // Real-time read-outbox sync (ticks turn to double-check in real-time when peer reads)
       unsubscribeReadOutbox = window.guidegram.on(
@@ -1398,6 +1409,7 @@ export const App: React.FC = () => {
         unsubscribeMute?.()
         unsubscribeUpdateInstalled?.()
         unsubscribeReadHistory?.()
+        unsubscribeUnreadCount?.()
         unsubscribeReadOutbox?.()
         unsubscribeAvatarUpdated?.()
         unsubscribeDialogsUpdated?.()
