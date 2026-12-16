@@ -41,6 +41,8 @@ import { isRTL, detectTextDirection } from '../../utils/textUtils'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { safeOpenExternalUrl, normalizeExternalUrl } from '../../utils/telegramLink'
 import { SpoilerNoiseOverlay } from '../effects/SpoilerNoiseOverlay'
+import { FlagText } from '../common/FlagText'
+import { getBotButtonStyleClass } from '../../utils/botButtonStyles'
 import {
   parseRichMessage,
   buildEntitySegments,
@@ -407,11 +409,12 @@ export const FormattedTextRenderer: React.FC<FormattedTextProps> = ({
 
   // Highlight active search query
   const highlightText = (val: string, keyPrefix: string): React.ReactNode => {
-    if (!searchQuery.trim() || !val) return val
+    if (!val) return val
+    if (!searchQuery.trim()) return <FlagText text={val} />
     const escaped = searchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     const regex = new RegExp(`(${escaped})`, 'gi')
     const parts = val.split(regex)
-    if (parts.length <= 1) return val
+    if (parts.length <= 1) return <FlagText text={val} />
 
     return parts.map((part, pIdx) =>
       part.toLowerCase() === searchQuery.toLowerCase() ? (
@@ -419,10 +422,12 @@ export const FormattedTextRenderer: React.FC<FormattedTextProps> = ({
           key={`${keyPrefix}-hl-${pIdx}`}
           className="bg-amber-400/40 text-amber-100 rounded px-0.5 font-bold shadow-sm"
         >
-          {part}
+          <FlagText text={part} />
         </mark>
       ) : (
-        part
+        <React.Fragment key={`${keyPrefix}-tx-${pIdx}`}>
+          <FlagText text={part} />
+        </React.Fragment>
       )
     )
   }
@@ -653,16 +658,16 @@ export const PageBlockHeaderView: React.FC<{
   return isH1 ? (
     <h3
       dir={isRtl ? 'rtl' : 'ltr'}
-      className="my-2.5 text-base font-bold text-white tracking-wide border-b border-white/10 pb-1.5"
+      className="my-2.5 text-[15px] font-bold text-white tracking-tight border-b border-white/10 pb-2 flex items-center gap-1.5"
     >
-      {block.text}
+      <FlagText text={block.text} />
     </h3>
   ) : (
     <h4
       dir={isRtl ? 'rtl' : 'ltr'}
-      className="my-2 text-xs font-bold text-accent-cyan tracking-wide"
+      className="my-2 text-xs font-bold text-accent-cyan tracking-wide flex items-center gap-1.5"
     >
-      {block.text}
+      <FlagText text={block.text} />
     </h4>
   )
 }
@@ -700,7 +705,7 @@ export const PageBlockListView: React.FC<{
       >
         {block.items.map((item, idx) => (
           <li key={idx} className="leading-relaxed">
-            {item.text}
+            <FlagText text={item.text} />
           </li>
         ))}
       </ol>
@@ -727,7 +732,7 @@ export const PageBlockListView: React.FC<{
             )
           ) : null}
           <span className={item.checked ? 'line-through text-gray-400' : ''}>
-            {item.text}
+            <FlagText text={item.text} />
           </span>
         </li>
       ))}
@@ -742,15 +747,15 @@ export const PageBlockTableView: React.FC<{
   return (
     <div
       dir={isRtl ? 'rtl' : 'ltr'}
-      className="my-2.5 overflow-x-auto rounded-xl border border-white/10 bg-dark-900/60 shadow-md backdrop-blur-sm"
+      className="my-2.5 overflow-x-auto rounded-2xl border border-white/[0.1] bg-gradient-to-b from-dark-900/90 to-dark-950/95 shadow-[0_8px_24px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-md"
     >
       {block.title && (
-        <div className="px-3 py-2 text-xs font-bold text-emerald-300 border-b border-white/10 bg-emerald-950/20 flex items-center justify-between">
-          <span>{block.title}</span>
+        <div className="px-3.5 py-2 text-xs font-bold text-emerald-300 border-b border-emerald-400/20 bg-gradient-to-r from-emerald-500/15 via-teal-500/10 to-cyan-500/15 flex items-center justify-between">
+          <FlagText text={block.title} />
         </div>
       )}
       <table
-        className={`w-full text-xs text-left border-collapse ${
+        className={`w-full border-collapse tabular-nums ${
           block.compact ? 'text-[11px]' : 'text-xs'
         }`}
       >
@@ -762,16 +767,17 @@ export const PageBlockTableView: React.FC<{
             return (
               <tr
                 key={rIdx}
-                className={`border-b border-white/5 last:border-0 ${
+                className={`border-b border-white/[0.06] last:border-0 transition-colors ${
                   rowIsHeader
-                    ? 'bg-emerald-950/30'
+                    ? 'bg-gradient-to-r from-emerald-500/15 via-teal-500/10 to-cyan-500/15 border-b-emerald-400/20'
                     : block.striped && rIdx % 2 === 1
-                    ? 'bg-white/[0.02]'
-                    : 'bg-transparent'
+                    ? 'bg-white/[0.02] hover:bg-white/[0.04]'
+                    : 'bg-transparent hover:bg-white/[0.03]'
                 }`}
               >
                 {row.cells.map((cell, cIdx) => {
                   const Tag = cell.isHeader || rowIsHeader ? 'th' : 'td'
+                  const isSpanAction = !cell.isHeader && !rowIsHeader && (cell.colspan || 1) > 1
                   const alignClass =
                     cell.align === 'center'
                       ? 'text-center'
@@ -793,13 +799,15 @@ export const PageBlockTableView: React.FC<{
                       key={cIdx}
                       colSpan={cell.colspan || 1}
                       rowSpan={cell.rowspan || 1}
-                      className={`px-3 py-2 leading-relaxed ${
+                      className={`px-3 py-2.5 leading-relaxed ${
                         cell.isHeader || rowIsHeader
-                          ? 'font-bold text-emerald-300'
+                          ? 'font-bold text-emerald-300 text-[11px] tracking-wide'
+                          : isSpanAction
+                          ? 'bg-sky-500/[0.07] text-sky-200 font-semibold'
                           : 'text-gray-200'
-                      } ${alignClass} ${valignClass} border-r border-white/5 last:border-r-0`}
+                      } ${alignClass} ${valignClass} border-r border-white/[0.06] last:border-r-0`}
                     >
-                      {cell.text}
+                      <FlagText text={cell.text} />
                     </Tag>
                   )
                 })}
@@ -1197,29 +1205,20 @@ export const PageBlockRenderer: React.FC<{
         />
       )
     case 'divider':
-      return <hr className="my-2 border-white/10" />
+      return <hr className="my-2.5 h-px border-0 bg-gradient-to-r from-transparent via-white/15 to-transparent" />
     case 'thinking':
       return <PageBlockThinkingView block={block} isRtl={isRtl} />
     case 'buttons': {
       const btnBlock = block as ButtonsBlock
-      const justifyClass =
-        btnBlock.align === 'center'
-          ? 'justify-center'
-          : btnBlock.align === 'right'
-          ? 'justify-end'
-          : 'justify-start'
+      const colCount = Math.min(Math.max(1, btnBlock.buttons.length), 4)
       return (
-        <div className={`flex flex-wrap gap-1.5 my-1.5 ${justifyClass}`}>
+        <div
+          className="grid gap-1.5 my-2 w-full"
+          style={{ gridTemplateColumns: `repeat(${colCount}, minmax(0, 1fr))` }}
+        >
           {btnBlock.buttons.map((btn, bIdx) => {
             const isDisabled = btn.type === 'disabled'
-            const styleClass =
-              btn.style === 'primary'
-                ? 'bg-[#298acf] hover:bg-[#3498db] text-white border-[#298acf]/50'
-                : btn.style === 'success'
-                ? 'bg-[#4fae4e] hover:bg-[#58bd57] text-white border-[#4fae4e]/50'
-                : btn.style === 'danger'
-                ? 'bg-[#d8504e] hover:bg-[#e45a58] text-white border-[#d8504e]/50'
-                : 'bg-white/10 hover:bg-white/15 text-gray-100 border-white/15'
+            const styleClass = getBotButtonStyleClass(btn.style, 'rich')
             return (
               <button
                 key={bIdx}
@@ -1235,11 +1234,17 @@ export const PageBlockRenderer: React.FC<{
                     onSafeOpenUrl(btn.url)
                   }
                 }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-all ${styleClass} ${
-                  isDisabled ? 'opacity-55 cursor-not-allowed' : 'cursor-pointer active:scale-[0.98]'
+                className={`w-full min-w-0 min-h-[38px] px-3 py-2 rounded-xl text-xs font-semibold border transition-all duration-200 flex items-center justify-center gap-1.5 select-none ${styleClass} ${
+                  isDisabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer active:scale-[0.97]'
                 }`}
+                title={btn.text}
               >
-                {btn.text}
+                <span className="truncate">
+                  <FlagText text={btn.text} />
+                </span>
+                {btn.url && (
+                  <ExternalLink className="w-3 h-3 opacity-75 shrink-0" />
+                )}
               </button>
             )
           })}

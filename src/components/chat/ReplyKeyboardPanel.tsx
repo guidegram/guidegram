@@ -14,6 +14,8 @@ import {
 } from 'lucide-react'
 import { isRTL } from '../../utils/textUtils'
 import { CustomEmojiView } from '../ChatViewport'
+import { FlagText } from '../common/FlagText'
+import { getBotButtonStyleClass } from '../../utils/botButtonStyles'
 
 export interface KeyboardButtonItem {
   text: string
@@ -337,14 +339,7 @@ export const ReplyKeyboardPanel: React.FC<ReplyKeyboardPanelProps> = ({
                 btn.type === 'request_poll' ||
                 btn._ === 'keyboardButtonRequestPoll'
 
-              const styleClass =
-                btn.style === 'primary'
-                  ? 'bg-[#298acf] hover:bg-[#3498db] active:bg-[#2075b0] text-white border-[#298acf]/50 shadow-sm'
-                  : btn.style === 'success'
-                  ? 'bg-[#4fae4e] hover:bg-[#58bd57] active:bg-[#439c42] text-white border-[#4fae4e]/50 shadow-sm'
-                  : btn.style === 'danger'
-                  ? 'bg-[#d8504e] hover:bg-[#e45a58] active:bg-[#c24442] text-white border-[#d8504e]/50 shadow-sm'
-                  : 'bg-dark-800 hover:bg-dark-750 active:bg-dark-850 text-gray-100 hover:text-white border-white/10 shadow-sm'
+              const styleClass = getBotButtonStyleClass(btn.style, 'reply')
 
               const heightClass = isResize
                 ? 'py-2 px-3 text-xs'
@@ -378,7 +373,9 @@ export const ReplyKeyboardPanel: React.FC<ReplyKeyboardPanelProps> = ({
                   {isPoll && (
                     <BarChart2 className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                   )}
-                  <span className="truncate">{btn.text}</span>
+                  <span className="truncate">
+                    <FlagText text={btn.text} />
+                  </span>
                 </button>
               )
             })}
