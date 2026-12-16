@@ -4954,6 +4954,17 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
     if (!text) return null
     const effectiveAccountId = msgAccountId || chat?.accountId || ''
 
+    const handleCopyMonospace = async (rawText: string, e: React.MouseEvent) => {
+      const selectedText = window.getSelection()?.toString()
+      if (selectedText && selectedText.length > 0) return
+      e.preventDefault()
+      e.stopPropagation()
+      const ok = await copyTextToClipboard(rawText)
+      if (ok) {
+        showToast(t('common.copied') || 'Copied to clipboard')
+      }
+    }
+
     // Helper to highlight active search query in plain text
     const highlightQuery = (val: string, keyBase: string): React.ReactNode => {
       if (!searchQuery.trim() || !val) return val
@@ -5035,10 +5046,13 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                 </InteractiveSpoiler>
               )
             } else if (ent.type === 'code') {
+              const rawCode = text.slice(ent.offset, ent.offset + ent.length) || subText
               node = (
                 <code
                   key={key}
-                  className="px-1.5 py-0.5 rounded-md bg-black/40 text-accent-cyan font-mono text-[11px] border border-white/10"
+                  onClick={(e) => void handleCopyMonospace(rawCode, e)}
+                  title="Click to copy"
+                  className="px-1.5 py-0.5 rounded-md bg-black/40 hover:bg-black/60 text-accent-cyan font-mono text-[11px] border border-white/10 hover:border-accent-cyan/40 transition-colors cursor-pointer"
                   dir="ltr"
                 >
                   {node}
@@ -5301,7 +5315,9 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
             topBlocks.push(
               <pre
                 key={`top-pre-${bStart}-${bEnd}`}
-                className="my-1.5 p-3 rounded-xl bg-black/50 text-accent-cyan font-mono text-xs overflow-x-auto border border-white/10 select-text"
+                onClick={(e) => void handleCopyMonospace(preContent, e)}
+                title="Click to copy"
+                className="my-1.5 p-3 rounded-xl bg-black/50 hover:bg-black/65 text-accent-cyan font-mono text-xs overflow-x-auto border border-white/10 hover:border-accent-cyan/40 transition-colors cursor-pointer select-text"
                 dir="ltr"
               >
                 <code>{preContent}</code>
@@ -5349,7 +5365,9 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
           return (
             <pre
               key={partKey}
-              className="my-1.5 p-3 rounded-xl bg-black/50 text-accent-cyan font-mono text-xs overflow-x-auto border border-white/10 select-text"
+              onClick={(e) => void handleCopyMonospace(content, e)}
+              title="Click to copy"
+              className="my-1.5 p-3 rounded-xl bg-black/50 hover:bg-black/65 text-accent-cyan font-mono text-xs overflow-x-auto border border-white/10 hover:border-accent-cyan/40 transition-colors cursor-pointer select-text"
               dir="ltr"
             >
               <code>{content}</code>
@@ -5358,13 +5376,16 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
         }
 
         if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+          const inlineCode = part.slice(1, -1)
           return (
             <code
               key={partKey}
-              className="px-1.5 py-0.5 rounded-md bg-black/40 text-accent-cyan font-mono text-[11px] border border-white/10"
+              onClick={(e) => void handleCopyMonospace(inlineCode, e)}
+              title="Click to copy"
+              className="px-1.5 py-0.5 rounded-md bg-black/40 hover:bg-black/60 text-accent-cyan font-mono text-[11px] border border-white/10 hover:border-accent-cyan/40 transition-colors cursor-pointer"
               dir="ltr"
             >
-              {part.slice(1, -1)}
+              {inlineCode}
             </code>
           )
         }

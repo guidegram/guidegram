@@ -165,10 +165,60 @@ export const PreCodeBlock: React.FC<{
       </div>
 
       {/* Code contents */}
-      <pre className="p-3 overflow-x-auto text-accent-cyan leading-relaxed font-mono select-text">
+      <pre
+        onClick={(e) => {
+          const selectedText = window.getSelection()?.toString()
+          if (selectedText && selectedText.length > 0) return
+          void handleCopy(e)
+        }}
+        title="Click to copy"
+        className="p-3 overflow-x-auto text-accent-cyan leading-relaxed font-mono select-text cursor-pointer"
+      >
         <code>{code}</code>
       </pre>
     </div>
+  )
+}
+
+const CopyableInlineCode: React.FC<{
+  rawText: string
+  children: React.ReactNode
+}> = ({ rawText, children }) => {
+  const [copied, setCopied] = useState(false)
+  const timerRef = useRef<NodeJS.Timeout | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current)
+    }
+  }, [])
+
+  const handleClick = async (e: React.MouseEvent) => {
+    const selectedText = window.getSelection()?.toString()
+    if (selectedText && selectedText.length > 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    const ok = await copyTextToClipboard(rawText)
+    if (ok) {
+      setCopied(true)
+      if (timerRef.current) clearTimeout(timerRef.current)
+      timerRef.current = setTimeout(() => setCopied(false), 1500)
+    }
+  }
+
+  return (
+    <code
+      onClick={(e) => void handleClick(e)}
+      title={copied ? 'Copied!' : 'Click to copy'}
+      className={`px-1.5 py-0.5 rounded-md font-mono text-[11px] border transition-colors cursor-pointer ${
+        copied
+          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+          : 'bg-black/40 hover:bg-black/60 text-accent-cyan border-white/10 hover:border-accent-cyan/40'
+      }`}
+      dir="ltr"
+    >
+      {children}
+    </code>
   )
 }
 
@@ -491,13 +541,9 @@ export const FormattedTextRenderer: React.FC<FormattedTextProps> = ({
             break
           case 'code':
             node = (
-              <code
-                key={wrapKey}
-                className="px-1.5 py-0.5 rounded-md bg-black/40 text-accent-cyan font-mono text-[11px] border border-white/10"
-                dir="ltr"
-              >
+              <CopyableInlineCode key={wrapKey} rawText={seg.text}>
                 {node}
-              </code>
+              </CopyableInlineCode>
             )
             break
           case 'text_url':

@@ -99,7 +99,14 @@ function FormattedDescription({
         return (
           <pre
             key={lineIdx}
-            className="my-1.5 p-2.5 rounded-xl bg-black/50 border border-white/10 font-mono text-[11px] text-accent-cyan overflow-x-auto select-text"
+            onClick={(e) => {
+              const selectedText = window.getSelection()?.toString()
+              if (selectedText && selectedText.length > 0) return
+              e.stopPropagation()
+              void copyTextToClipboard(codeContent)
+            }}
+            title="Click to copy"
+            className="my-1.5 p-2.5 rounded-xl bg-black/50 hover:bg-black/65 border border-white/10 hover:border-accent-cyan/40 transition-colors font-mono text-[11px] text-accent-cyan overflow-x-auto select-text cursor-pointer"
             dir="ltr"
           >
             <code>{codeContent}</code>
@@ -175,7 +182,14 @@ function FormattedDescription({
           elements.push(
             <code
               key={`code-${lineIdx}-${matchStart}`}
-              className="px-1.5 py-0.5 rounded-md bg-white/10 font-mono text-[11px] text-primary-300 select-text"
+              onClick={(e) => {
+                const selectedText = window.getSelection()?.toString()
+                if (selectedText && selectedText.length > 0) return
+                e.stopPropagation()
+                void copyTextToClipboard(codeText)
+              }}
+              title="Click to copy"
+              className="px-1.5 py-0.5 rounded-md bg-white/10 hover:bg-white/20 transition-colors font-mono text-[11px] text-primary-300 select-text cursor-pointer"
               dir="ltr"
             >
               {codeText}
