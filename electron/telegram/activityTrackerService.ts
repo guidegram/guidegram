@@ -79,7 +79,10 @@ export class ActivityTrackerService {
     this.onExcludeUserCallback = onExcludeUser
     this.ensureDirectory()
     this.initUptimeTracker()
-    this.sanitizeAllDiskFiles().catch(() => {})
+    const sanitizeTimer = setTimeout(() => {
+      this.sanitizeAllDiskFiles().catch(() => {})
+    }, 15_000)
+    if (sanitizeTimer.unref) sanitizeTimer.unref()
   }
 
   private ensureDirectory(): void {

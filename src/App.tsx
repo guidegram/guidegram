@@ -427,19 +427,37 @@ export const App: React.FC = () => {
             const firstConnected = targetAccount || (accs as AccountInfo[]).find((a: AccountInfo) => a.status === 'connected') || accs[0]
             setActiveAccountId(firstConnected.id)
 
-            // Pre-warm local cache for all accounts immediately so account switches are instant (0ms)
+            // Load active account's cached dialogs immediately for instant 0ms UI, then warm others in background
             if (window.guidegram?.getCachedDialogs) {
-              const warmedMap: Record<string, DialogItem[]> = {}
-              for (const acc of (accs as AccountInfo[])) {
-                try {
-                  const cached = await window.guidegram.getCachedDialogs(acc.id)
-                  if (cached && cached.length > 0) {
-                    warmedMap[acc.id] = cached
+              try {
+                const activeCached = await window.guidegram.getCachedDialogs(firstConnected.id)
+                if (activeCached && activeCached.length > 0) {
+                  setDialogsByAccount((prev) => ({ [firstConnected.id]: activeCached, ...prev }))
+                }
+              } catch (_) {}
+
+              const otherAccounts = (accs as AccountInfo[]).filter((a) => a.id !== firstConnected.id)
+              if (otherAccounts.length > 0) {
+                setTimeout(async () => {
+                  const warmedMap: Record<string, DialogItem[]> = {}
+                  const BATCH = 4
+                  for (let i = 0; i < otherAccounts.length; i += BATCH) {
+                    const chunk = otherAccounts.slice(i, i + BATCH)
+                    await Promise.all(
+                      chunk.map(async (acc) => {
+                        try {
+                          const cached = await window.guidegram.getCachedDialogs(acc.id)
+                          if (cached && cached.length > 0) {
+                            warmedMap[acc.id] = cached
+                          }
+                        } catch (_) {}
+                      })
+                    )
                   }
-                } catch (_) {}
-              }
-              if (Object.keys(warmedMap).length > 0) {
-                setDialogsByAccount((prev) => ({ ...warmedMap, ...prev }))
+                  if (Object.keys(warmedMap).length > 0) {
+                    setDialogsByAccount((prev) => ({ ...prev, ...warmedMap }))
+                  }
+                }, 600)
               }
             }
 

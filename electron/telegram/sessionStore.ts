@@ -28,6 +28,8 @@ export class SessionStore {
   private saveBotChatsTimers: Map<string, NodeJS.Timeout> = new Map()
   private saveDialogsTimers: Map<string, NodeJS.Timeout> = new Map()
   private pendingDialogsToSave: Map<string, DialogItem[]> = new Map()
+  private saveConfigTimer: NodeJS.Timeout | null = null
+  private isConfigDirty = false
 
   constructor(baseDataDir: string) {
     this.dataDir = baseDataDir
@@ -45,7 +47,6 @@ export class SessionStore {
 
     this.ensureDirectories()
     this.config = this.loadConfig()
-    this.sanitizeAllExistingAuditFiles()
   }
 
   private ensureDirectories(): void {
@@ -292,15 +293,51 @@ export class SessionStore {
     if (config) {
       this.config = config
     }
+    this.isConfigDirty = false
+    if (this.saveConfigTimer) {
+      clearTimeout(this.saveConfigTimer)
+      this.saveConfigTimer = null
+    }
     try {
-      fs.writeFileSync(this.configFilePath, JSON.stringify(this.config, null, 2), 'utf-8')
+      const payload = JSON.stringify(this.config)
+      fs.writeFileSync(this.configFilePath, payload, 'utf-8')
       // Dual-layer mirroring: mirror config with accounts to safe backup
       if (this.config.accounts && this.config.accounts.length > 0) {
-        fs.writeFileSync(this.backupConfigPath, JSON.stringify(this.config, null, 2), 'utf-8')
+        fs.writeFileSync(this.backupConfigPath, payload, 'utf-8')
       }
     } catch (err) {
       console.error('[SessionStore] Failed to save config:', err)
     }
+  }
+
+  public scheduleSaveConfig(config?: AppConfig): void {
+    if (config) {
+      this.config = config
+    }
+    this.isConfigDirty = true
+    if (this.saveConfigTimer) return
+    this.saveConfigTimer = setTimeout(async () => {
+      this.saveConfigTimer = null
+      if (!this.isConfigDirty) return
+      this.isConfigDirty = false
+      try {
+        const payload = JSON.stringify(this.config)
+        await fs.promises.writeFile(this.configFilePath, payload, 'utf-8')
+        if (this.config.accounts && this.config.accounts.length > 0) {
+          await fs.promises.writeFile(this.backupConfigPath, payload, 'utf-8')
+        }
+      } catch (err) {
+        console.error('[SessionStore] Failed to async save config:', err)
+      }
+    }, 1200)
+    if (this.saveConfigTimer.unref) {
+      this.saveConfigTimer.unref()
+    }
+  }
+
+  public flushConfigSync(): void {
+    if (!this.isConfigDirty) return
+    this.saveConfig()
   }
 
   public getConfig(): AppConfig {
@@ -309,7 +346,7 @@ export class SessionStore {
 
   public updateConfig(partial: Partial<AppConfig>): AppConfig {
     this.config = { ...this.config, ...partial }
-    this.saveConfig()
+    this.scheduleSaveConfig()
     return this.config
   }
 
@@ -577,6 +614,37 @@ export class SessionStore {
     sanitizeDirectory(this.backupAuditLogsDir)
   }
 
+  public async sanitizeAllExistingAuditFilesAsync(): Promise<void> {
+    const sanitizeDirectory = async (dirPath: string) => {
+      if (!fs.existsSync(dirPath)) return
+      try {
+        const files = await fs.promises.readdir(dirPath)
+        for (const file of files) {
+          if (!file.startsWith('audit_') || !file.endsWith('.json')) continue
+          const fullPath = path.join(dirPath, file)
+          try {
+            const raw = await fs.promises.readFile(fullPath, 'utf-8')
+            const parsed = JSON.parse(raw)
+            const chats = parsed.chats || parsed || {}
+            const { data: cleanChats, wasPruned } = this.sanitizeAuditData(chats)
+            if (wasPruned) {
+              const payload = JSON.stringify({ chats: cleanChats })
+              await fs.promises.writeFile(fullPath, payload, 'utf-8')
+            }
+          } catch (e) {
+            console.error(`[SessionStore] Failed to sanitize ${fullPath}:`, e)
+          }
+          await new Promise<void>((resolve) => setImmediate(resolve))
+        }
+      } catch (err) {
+        console.error(`[SessionStore] Failed reading directory for sanitation ${dirPath}:`, err)
+      }
+    }
+
+    await sanitizeDirectory(this.auditLogsDir)
+    await sanitizeDirectory(this.backupAuditLogsDir)
+  }
+
   public loadAccountAudit(accountId: string): Record<string, Record<number, MessageItem>> {
     if (this.auditCache.has(accountId)) {
       return this.auditCache.get(accountId)!
@@ -715,6 +783,7 @@ export class SessionStore {
   }
 
   public flushAllAuditsSync(): void {
+    this.flushConfigSync()
     for (const [accountId, timer] of this.saveAuditTimers.entries()) {
       clearTimeout(timer)
       this.flushSaveAccountAuditSync(accountId)
@@ -1770,7 +1839,9 @@ export class SessionStore {
   public savePeerHashes(hashes: Record<string, string>): void {
     try {
       const filePath = path.join(this.dataDir, 'peer_hashes.json')
-      fs.writeFileSync(filePath, JSON.stringify(hashes, null, 2), 'utf-8')
+      fs.promises.writeFile(filePath, JSON.stringify(hashes), 'utf-8').catch((err) => {
+        console.error('[SessionStore] savePeerHashes error:', err)
+      })
     } catch (err) {
       console.error('[SessionStore] savePeerHashes error:', err)
     }

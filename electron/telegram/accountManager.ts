@@ -1560,24 +1560,6 @@ export class AccountManager {
     }
 
     this.photoIdsMetaPath = path.join(this.avatarsDir, 'avatars_meta.json')
-    try {
-      if (fs.existsSync(this.photoIdsMetaPath)) {
-        const raw = fs.readFileSync(this.photoIdsMetaPath, 'utf-8')
-        const parsed = JSON.parse(raw)
-        if (parsed && typeof parsed === 'object') {
-          for (const [k, v] of Object.entries(parsed)) {
-            if (typeof v === 'string') this.peerPhotoIds.set(k, v)
-          }
-        }
-      }
-    } catch (_) {}
-
-    try {
-      const savedHashes = this.store.loadPeerHashes()
-      for (const [k, v] of Object.entries(savedHashes)) {
-        if (v) this.peerAccessHashes.set(k, Long.fromString(v))
-      }
-    } catch (_) {}
 
     const config = this.store.getConfig()
     for (const savedAcc of config.accounts) {
@@ -1587,8 +1569,6 @@ export class AccountManager {
           status: 'connecting',
         },
       })
-      this.hydrateNotifySettingsFromCache(savedAcc.id)
-      this.hydrateContactsFromCache(savedAcc.id)
     }
 
     // Start periodic background contact changes auditor - staggered round-robin across accounts (one account every 90 seconds)
@@ -1728,7 +1708,7 @@ export class AccountManager {
           }
         }
         const defaults = this.globalNotifyDefaults.get(accountId) || { users: false, chats: false, broadcasts: true }
-        fs.writeFileSync(this.getNotifyFilePath(accountId), JSON.stringify({ defaults, peers }), 'utf8')
+        fs.promises.writeFile(this.getNotifyFilePath(accountId), JSON.stringify({ defaults, peers }), 'utf8').catch(() => {})
       } catch (_) {}
     }, 300)
     this.saveNotifyTimers.set(accountId, timer)
@@ -2022,11 +2002,14 @@ export class AccountManager {
         networkReconnectManager.onAccountConnected(updatedInfo.id)
         this.onEventCallback?.('telegram:account-updated', { account: updatedInfo })
 
-        // Proactively audit contacts in background 4 seconds after connection
+        // Proactively audit contacts in background (staggered to avoid CPU/IPC spikes across many accounts)
         if (!isBot) {
-          setTimeout(() => {
+          const idx = Array.from(this.clients.keys()).indexOf(updatedInfo.id)
+          const delayMs = 4000 + Math.max(0, idx) * 2500
+          const auditTimer = setTimeout(() => {
             this.syncAndAuditContacts(updatedInfo.id).catch(() => {})
-          }, 4000)
+          }, delayMs)
+          if (auditTimer.unref) auditTimer.unref()
         }
 
         return updatedInfo
@@ -2183,17 +2166,59 @@ export class AccountManager {
     return this.connectSavedAccount(targetAcc)
   }
 
-  public async initialize(): Promise<AccountInfo[]> {
-    const config = this.store.getConfig()
-    const loadedAccounts: AccountInfo[] = []
+  private async hydrateCachesAsync(): Promise<void> {
+    try {
+      if (fs.existsSync(this.photoIdsMetaPath)) {
+        const raw = await fs.promises.readFile(this.photoIdsMetaPath, 'utf-8')
+        const parsed = JSON.parse(raw)
+        if (parsed && typeof parsed === 'object') {
+          for (const [k, v] of Object.entries(parsed)) {
+            if (typeof v === 'string') this.peerPhotoIds.set(k, v)
+          }
+        }
+      }
+    } catch (_) {}
 
+    await new Promise<void>((resolve) => setImmediate(resolve))
+
+    try {
+      const savedHashes = this.store.loadPeerHashes()
+      for (const [k, v] of Object.entries(savedHashes)) {
+        if (v) this.peerAccessHashes.set(k, Long.fromString(v))
+      }
+    } catch (_) {}
+
+    const config = this.store.getConfig()
     for (const savedAcc of config.accounts) {
-      const res = await this.connectSavedAccount(savedAcc)
-      loadedAccounts.push(res)
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      this.hydrateNotifySettingsFromCache(savedAcc.id)
+      this.hydrateContactsFromCache(savedAcc.id)
+    }
+  }
+
+  public async initialize(): Promise<AccountInfo[]> {
+    await this.hydrateCachesAsync()
+    const config = this.store.getConfig()
+    const accounts = config.accounts || []
+    const loadedAccounts: AccountInfo[] = new Array(accounts.length)
+    const CONCURRENCY = 3
+    let nextIndex = 0
+
+    const worker = async () => {
+      while (nextIndex < accounts.length) {
+        const currentIdx = nextIndex++
+        const savedAcc = accounts[currentIdx]
+        if (!savedAcc) continue
+        loadedAccounts[currentIdx] = await this.connectSavedAccount(savedAcc)
+      }
     }
 
-    this.onEventCallback?.('telegram:accounts-loaded', { accounts: loadedAccounts })
-    return loadedAccounts
+    const workers = Array.from({ length: Math.min(CONCURRENCY, accounts.length) }, () => worker())
+    await Promise.all(workers)
+
+    const finalAccounts = loadedAccounts.filter(Boolean)
+    this.onEventCallback?.('telegram:accounts-loaded', { accounts: finalAccounts })
+    return finalAccounts
   }
 
   public getClientHolder(accountId: string): ClientHolder | undefined {

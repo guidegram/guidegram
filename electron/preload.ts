@@ -1,4 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
+
+ipcRenderer.setMaxListeners(50)
 import {
   ProxyConfig,
   ForwardOptions,

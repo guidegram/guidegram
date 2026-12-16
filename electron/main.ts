@@ -79,7 +79,7 @@ app.commandLine.appendSwitch('enable-gpu-rasterization')
 app.commandLine.appendSwitch('enable-zero-copy')
 app.commandLine.appendSwitch('enable-features', 'CanvasOopRasterization')
 // Cap V8 heap growth, Chromium disk/media caches, and spare renderer processes to curb RAM bloat
-app.commandLine.appendSwitch('js-flags', '--max-old-space-size=384')
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=512')
 app.commandLine.appendSwitch('renderer-process-limit', '2')
 app.commandLine.appendSwitch('disk-cache-size', '67108864')
 app.commandLine.appendSwitch('media-cache-size', '33554432')
@@ -948,7 +948,17 @@ app.whenReady().then(async () => {
     },
     () => accountManager.getActiveClient()
   )
-  ProxyManager.startAutoHarvest()
+  const harvestTimer = setTimeout(() => {
+    ProxyManager.startAutoHarvest()
+  }, 8_000)
+  if (harvestTimer.unref) harvestTimer.unref()
+
+  const auditSanitizeTimer = setTimeout(() => {
+    sessionStore?.sanitizeAllExistingAuditFilesAsync().catch((err) => {
+      Logger.warn('[Main] Deferred audit sanitation warning:', err)
+    })
+  }, 10_000)
+  if (auditSanitizeTimer.unref) auditSanitizeTimer.unref()
 
   updateManager = new UpdateManager()
   accountExportService = new AccountExportService(sessionStore)
@@ -991,10 +1001,12 @@ app.whenReady().then(async () => {
     }
   )
 
-  // Non-blocking initialization in the background
-  accountManager.initialize().catch((err) => {
-    Logger.warn('[Main] Background account init warning:', err)
-  })
+  // Non-blocking initialization deferred slightly so the window paints first
+  setTimeout(() => {
+    accountManager.initialize().catch((err) => {
+      Logger.warn('[Main] Background account init warning:', err)
+    })
+  }, 150)
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
