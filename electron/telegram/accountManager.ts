@@ -6403,7 +6403,7 @@ export class AccountManager {
 
       const items: MessageItem[] = []
       for (const m of res.messages || []) {
-        if (m._ === 'messageEmpty') continue
+        if (m._ === 'messageEmpty' || m._ === 'messageService') continue
         const isChan = m.peerId?._ === 'peerChannel'
         const peerId =
           m.peerId?._ === 'peerUser'
@@ -6426,6 +6426,12 @@ export class AccountManager {
           if (userObj) {
             senderName = [userObj.firstName, userObj.lastName].filter(Boolean).join(' ') || userObj.username || senderName
           }
+        } else if (m.fromId?._ === 'peerChannel') {
+          senderId = `-100${m.fromId.channelId}`
+          const fromChat = chatMap.get(senderId) || chatMap.get(String(m.fromId.channelId))
+          if (fromChat) {
+            senderName = fromChat.title || fromChat.username || senderName
+          }
         }
 
         // Parse media
@@ -6437,9 +6443,11 @@ export class AccountManager {
         let mediaHeight: number | undefined
         let mediaTitle: string | undefined
         let mediaPerformer: string | undefined
+        let mediaUrl: string | undefined
         let strippedThumb: string | undefined
         let isVoice = false
         let isRoundVideo = false
+        let isSticker = false
 
         if (m.media) {
           const mType = m.media._
@@ -6461,6 +6469,10 @@ export class AccountManager {
             for (const attr of doc.attributes || []) {
               if (attr._ === 'documentAttributeFilename') {
                 mediaFileName = attr.fileName
+              } else if (attr._ === 'documentAttributeSticker') {
+                mediaType = 'sticker'
+                mediaTitle = attr.alt || 'Sticker'
+                isSticker = true
               } else if (attr._ === 'documentAttributeAudio') {
                 mediaDuration = attr.duration
                 mediaTitle = attr.title
@@ -6490,8 +6502,47 @@ export class AccountManager {
             }
           } else if (mType === 'messageMediaWebPage') {
             mediaType = 'webpage'
+            const wp = m.media.webpage
+            if (wp && wp._ === 'webPage') {
+              mediaTitle = wp.title || wp.siteName || wp.displayUrl
+              mediaUrl = wp.url
+            }
+          } else if (mType === 'messageMediaPoll') {
+            mediaType = 'poll'
+            const q = m.media.poll?.question
+            mediaTitle = typeof q === 'string' ? q : q?.text || 'Poll'
+          } else if (mType === 'messageMediaGeo' || mType === 'messageMediaGeoLive') {
+            mediaType = 'geo'
+            mediaTitle = 'Location'
+          } else if (mType === 'messageMediaVenue') {
+            mediaType = 'venue'
+            mediaTitle = m.media.title || m.media.address || 'Venue'
+          } else if (mType === 'messageMediaContact') {
+            mediaType = 'contact'
+            mediaTitle = [m.media.firstName, m.media.lastName].filter(Boolean).join(' ') || m.media.phoneNumber || 'Contact'
+          } else if (mType === 'messageMediaGame') {
+            mediaType = 'game'
+            mediaTitle = m.media.game?.title || 'Game'
+          } else if (mType === 'messageMediaInvoice') {
+            mediaType = 'invoice'
+            mediaTitle = m.media.title || 'Invoice'
+          } else if (mType === 'messageMediaDice') {
+            mediaType = 'dice'
+            mediaTitle = m.media.emoticon || 'Dice'
+          } else if (mType === 'messageMediaGiveaway' || mType === 'messageMediaGiveawayResults') {
+            mediaType = 'giveaway'
+            mediaTitle = 'Giveaway'
+          } else if (mType === 'messageMediaPaidMedia') {
+            mediaType = 'paid_media'
+            mediaTitle = 'Paid Media'
+          } else if (mType === 'messageMediaStory') {
+            mediaType = 'story'
+            mediaTitle = 'Story'
           }
         }
+
+        const text = m.message || ''
+        if (!text && !mediaType) continue
 
         items.push({
           id: m.id,
@@ -6499,10 +6550,12 @@ export class AccountManager {
           chatTitle,
           senderId,
           senderName: senderName || chatTitle || 'Telegram User',
+          postAuthor: (m as any).postAuthor || undefined,
           accountId,
-          text: m.message || '',
+          text,
           date: m.date || 0,
           isOutgoing: m.out || false,
+          isForwarded: Boolean((m as any).fwdFrom),
           groupedId: (m as any).groupedId ? String((m as any).groupedId) : undefined,
           views: typeof (m as any).views === 'number' ? (m as any).views : undefined,
           forwards: typeof (m as any).forwards === 'number' ? (m as any).forwards : undefined,
@@ -6514,7 +6567,9 @@ export class AccountManager {
           mediaHeight,
           mediaTitle,
           mediaPerformer,
+          mediaUrl,
           strippedThumb,
+          isSticker,
           isVoice,
           isRoundVideo,
         })

@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'motion/react'
 import { DialogItem, AccountInfo, MessageItem, CloudFolderItem, ActiveStoryPeer, MessageEntityItem } from '../types/telegram'
 import { TabCategory } from './ChatTabs'
 import { Avatar } from './Avatar'
+import { GlobalMessageSearchRow } from './GlobalMessageSearchRow'
 import { isRTL, formatFileSize, formatDuration } from '../utils/textUtils'
 import { CustomEmojiView } from './ChatViewport'
 import { useI18n } from '../i18n'
@@ -1359,56 +1360,21 @@ export const ChatList = React.memo<ChatListProps>(({
                     {t('search.messages_found', { count: formatNumber(globalMessages.length) })}
                   </span>
                 </div>
-                {globalMessages.slice(0, 40).map((msg) => {
-                  const hasMedia = Boolean(msg.mediaType)
-                  return (
-                    <div
-                      key={`gmsg-${msg.chatId}-${msg.id}`}
-                      onClick={() => {
-                        saveRecentSearch(searchQuery.trim())
-                        onSelectChat(msg.chatId, msg.id)
-                      }}
-                      className="p-2.5 rounded-xl hover:bg-dark-800/80 cursor-pointer transition-colors border-b border-white/5 last:border-0"
-                    >
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-xs font-bold text-accent-cyan truncate">
-                          {msg.chatTitle ? `${msg.chatTitle} • ${msg.senderName}` : msg.senderName}
-                        </span>
-                        <span className="text-[10px] text-gray-400 font-mono">{formatTime(msg.date)}</span>
-                      </div>
-
-                      {/* Media Badge and Details */}
-                      {hasMedia && (
-                        <div className="flex items-center gap-1.5 text-[11px] text-primary-300 font-medium mb-1">
-                          {msg.mediaType === 'photo' && <Image className="w-3.5 h-3.5 shrink-0 text-cyan-400" />}
-                          {msg.mediaType === 'video' && <Image className="w-3.5 h-3.5 shrink-0 text-purple-400" />}
-                          {msg.mediaType === 'document' && <FileText className="w-3.5 h-3.5 shrink-0 text-blue-400" />}
-                          {msg.mediaType === 'audio' && <Music className="w-3.5 h-3.5 shrink-0 text-amber-400" />}
-                          {msg.mediaType === 'voice' && <Mic className="w-3.5 h-3.5 shrink-0 text-emerald-400" />}
-                          {msg.mediaType === 'webpage' && <Link2 className="w-3.5 h-3.5 shrink-0 text-cyan-400" />}
-
-                          <span className="truncate">
-                            {msg.mediaType === 'voice'
-                              ? `Voice (${formatDuration(msg.mediaDuration)})`
-                              : msg.mediaType === 'audio'
-                              ? `${msg.mediaTitle || msg.mediaFileName || 'Music'} • ${msg.mediaPerformer || formatDuration(msg.mediaDuration)}`
-                              : msg.mediaType === 'document'
-                              ? `${msg.mediaFileName || 'File'} (${formatFileSize(msg.mediaFileSize)})`
-                              : msg.mediaType === 'photo'
-                              ? 'Photo'
-                              : msg.mediaType === 'video'
-                              ? `Video ${msg.mediaDuration ? `(${formatDuration(msg.mediaDuration)})` : ''}`
-                              : 'Link'}
-                          </span>
-                        </div>
-                      )}
-
-                      <div className="text-[11px] text-gray-300 line-clamp-2 leading-relaxed">
-                        {highlightSnippet(msg.text, searchQuery.trim())}
-                      </div>
-                    </div>
-                  )
-                })}
+                {globalMessages.slice(0, 40).map((msg) => (
+                  <GlobalMessageSearchRow
+                    key={`gmsg-${msg.chatId}-${msg.id}`}
+                    accountId={account?.id || ''}
+                    msg={msg}
+                    query={searchQuery.trim()}
+                    formatTime={formatTime}
+                    formatNumber={formatNumber}
+                    highlightSnippet={highlightSnippet}
+                    onSelect={() => {
+                      saveRecentSearch(searchQuery.trim())
+                      onSelectChat(msg.chatId, msg.id)
+                    }}
+                  />
+                ))}
               </div>
             )}
 
