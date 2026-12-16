@@ -412,6 +412,12 @@ export const translations: Record<'en' | 'fa', TranslationDictionary> = {
     'whatsnew.action_button': 'Get Started with New Version',
 
     // V2 Version-Specific Feature Highlights
+    'whatsnew.v2_7_feat_1_title': 'Modern Bot RichMessage UI & Full-Color Flag SVGs',
+    'whatsnew.v2_7_feat_1_desc': 'Equal-width glassmorphic bot button grids, elevated dark-glass pricing tables, and crisp vector country flags across all chats and keyboards.',
+    'whatsnew.v2_7_feat_2_title': 'Global Search Cards & Click-to-Copy Code UX',
+    'whatsnew.v2_7_feat_2_desc': 'Enhanced global search result cards with media extraction, 1-click copy on monospace code blocks, and smooth native text selection.',
+    'whatsnew.v2_7_feat_3_title': 'Faster Cold Start & Leaner Electron Packaging',
+    'whatsnew.v2_7_feat_3_desc': 'Unblocked startup event loop with deferred background hydration and trimmed unused Chromium locales from desktop builds.',
     'whatsnew.v2_6_feat_1_title': 'Modern Round Video Messages & Native Album Pasting',
     'whatsnew.v2_6_feat_1_desc': 'Circular progressive download, frosted pill timestamp badges, and clipboard multi-image album dispatch.',
     'whatsnew.v2_6_feat_2_title': 'Zero "Not Responding" Hangs & Avatar Optimization',
@@ -2326,6 +2332,12 @@ export const translations: Record<'en' | 'fa', TranslationDictionary> = {
     'whatsnew.action_button': 'شروع به کار با نسخه جدید',
 
     // V2 Version-Specific Feature Highlights
+    'whatsnew.v2_7_feat_1_title': 'طراحی مدرن پیام‌های ربات و رندر پرچم‌های رنگی SVG',
+    'whatsnew.v2_7_feat_1_desc': 'گرید هم‌عرض و شیشه‌ای دکمه‌های ربات، جداول مدرن با هدر زمردی و رندر کامل پرچم کشورها در پیام‌ها، جداول و کیبوردها.',
+    'whatsnew.v2_7_feat_2_title': 'کارت‌های جستجوی سراسری و کپی سریع کدها',
+    'whatsnew.v2_7_feat_2_desc': 'بهبود کارت‌های جستجوی سراسری و استخراج مدیا، کپی با یک کلیک روی بلوک‌های کد و انتخاب راحت متن داخل حباب پیام‌ها.',
+    'whatsnew.v2_7_feat_3_title': 'استارتاپ سریع‌تر و پکیج سبک‌تر دسکتاپ',
+    'whatsnew.v2_7_feat_3_desc': 'آزادسازی Event Loop در لحظه شروع و بهینه‌سازی حجم خروجی Electron با حذف فایل‌های اضافی.',
     'whatsnew.v2_6_feat_1_title': 'پیام‌های ویدیویی گرد نیتیو و پیست آلبوم تصاویر',
     'whatsnew.v2_6_feat_1_desc': 'پیشرفت دایره‌ای دانلود پیام‌های ویدیویی، نشان‌های شیشه‌ای زمان و ارسال مستقیم آلبوم چند عکسی با Ctrl+V.',
     'whatsnew.v2_6_feat_2_title': 'حذف کامل هنگی‌های رابط کاربری و بهینه‌سازی آواتارها',

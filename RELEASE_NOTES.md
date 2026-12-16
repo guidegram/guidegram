@@ -1,24 +1,21 @@
-# 🚀 Guidegram v2.6.5 — Modern Glass UI Overhaul, Media & Memory Optimization
+# 🚀 Guidegram v2.7.0 — Modern Bot RichMessage UI, Flag SVG Engine & Startup Speed
 
-> **Feature & Polish Release:** A comprehensive UI/UX modernization with frosted-glass surfaces, grouped toolbars, spring micro-interactions, and viewport-aware tooltips — alongside memory footprint optimizations, reliable media progress tracking, and core chat refinements.
+> **Feature & Polish Release:** A major visual upgrade for bot RichMessages, interactive tables, and equal-width glassmorphic button grids with full-color vector country flags — paired with global search enhancements, startup event-loop unblocking, and leaner Electron packaging.
 
 ---
 
-### 🌟 What's New & Fixed in v2.6.5:
+### 🌟 What's New & Improved in v2.7.0:
 
-* **✨ Modern Glass UI & Toolbar Overhaul:**
-  - Redesigned the chat header with frosted-glass surface tokens, grouped primary action clusters (`role="toolbar"`), and an animated `More actions` popover menu (`Group Stats`, `Export`, `Theme`, `Business`).
-  - Added `ModernTooltip` — a portal-rendered, viewport-aware tooltip with spring animations and keyboard shortcut badges (`Ctrl+F`), replacing native browser tooltips.
-  - Upgraded `AccountDock`, `ChatList`, `ChatTabs`, and the message composer with elevated glass capsules, active selection accents, and accessible `:focus-visible` states.
+* **✨ Modern RichMessage Tables, Button Grids & Flag Rendering:**
+  - Replaced Windows missing two-letter flag fallbacks (`SE`, `RU`, `FI`) with crisp full-color **Twemoji vector SVG flags** across message bodies, headers, tables, inline keyboards, and reply keyboards (with clean ISO badge offline fallback).
+  - Upgraded RichMessage `buttons` blocks from uneven flex-wrap chips to **full-width equal-column CSS Grids** matching Telegram's layout, styled with frosted-glass depth, inner top highlights, and smooth micro-interactions.
+  - Redesigned `PageBlockTableView` with elevated dark-glass cards, emerald gradient headers, `tabular-nums` alignment, and distinct full-row action highlights.
 
-* **⚡ Performance & Memory Footprint:**
-  - Optimized RAM usage across both Electron main and renderer processes.
-  - Fixed `BotMenuDrawer` z-index/toggle behavior and eliminated default browser textarea focus rings.
+* **🔍 Global Search & Message UX Polish:**
+  - Enhanced global message search cards and media extraction.
+  - Enabled 1-click copy on monospace `code` and `pre` blocks.
+  - Allowed native text selection inside message bubbles without accidentally triggering reply gestures, and expanded inline keyboard rows to fit button labels cleanly.
 
-* **📦 Media, Avatars & Sync Reliability:**
-  - Prevented `NaN MB` progress artifacts, isolated thumbnail progress state, and wired two-way cloud auto-download synchronization.
-  - Fixed `strippedThumb` cache lock-in and raw photo download target locations.
-
-* **💬 Messaging & Dialogs:**
-  - Added progressive RTL/auto text direction for streaming messages and improved `telegram-photo` protocol handling.
-  - Excluded non-member discussion groups from the main dialog list and notifications.
+* **⚡ Startup Event-Loop & Electron Bundle Optimization:**
+  - Unblocked the startup event loop and deferred background hydration for noticeably faster cold starts.
+  - Stripped redundant `node_modules` and unused Chromium locales from the packaged Electron build.
