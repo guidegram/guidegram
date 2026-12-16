@@ -632,7 +632,7 @@ export const FormattedTextRenderer: React.FC<FormattedTextProps> = ({
   return (
     <div
       dir={textIsRtl ? 'rtl' : 'ltr'}
-      className={`whitespace-pre-wrap leading-relaxed break-words select-text ${
+      className={`message-bubble-text whitespace-pre-wrap leading-relaxed break-words select-text ${
         textIsRtl ? 'text-right font-persian' : 'text-left font-latin'
       } ${className}`}
     >
