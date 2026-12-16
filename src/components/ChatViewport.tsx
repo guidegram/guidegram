@@ -3699,7 +3699,8 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
       const isBubbleText = Boolean(
         target.closest('.message-bubble-text') ||
         target.closest('pre') ||
-        target.closest('code')
+        target.closest('code') ||
+        target.closest('blockquote')
       )
       if (isBubbleText) return
 
@@ -5321,7 +5322,7 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
       return (
         <div
           dir={textIsRtl ? 'rtl' : 'ltr'}
-          className={`whitespace-pre-wrap leading-relaxed break-words select-text ${
+          className={`message-bubble-text whitespace-pre-wrap leading-relaxed break-words select-text ${
             textIsRtl ? 'text-right font-persian' : 'text-left font-latin'
           }`}
         >
@@ -5583,7 +5584,7 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
     }
 
     return (
-      <div className="space-y-1">
+      <div className="message-bubble-text space-y-1 select-text">
         {groupedParagraphs.map((grp, gIdx) => {
           if (grp.isQuote) {
             const quoteContent = grp.lines.map((l) => l.replace(/^\s*>\s?/, '')).join('\n')
@@ -7843,6 +7844,15 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                 }}
                 onDoubleClick={(e) => {
                   if (isSelectionMode) return
+                  const target = e.target as HTMLElement | null
+                  if (
+                    target?.closest(
+                      '.message-bubble-text, pre, code, blockquote, button, a, input, textarea, [role="button"]'
+                    ) ||
+                    (window.getSelection()?.toString().trim().length ?? 0) > 0
+                  ) {
+                    return
+                  }
                   e.stopPropagation()
                   setReplyMessage(msg)
                   setTimeout(() => textareaRef.current?.focus(), 50)
@@ -8431,7 +8441,7 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                         </div>
                         <div
                           dir="rtl"
-                          className="text-gray-100 text-xs leading-relaxed select-text font-sans whitespace-pre-wrap"
+                          className="message-bubble-text text-gray-100 text-xs leading-relaxed select-text font-sans whitespace-pre-wrap"
                         >
                           {translations[msg.id]}
                         </div>
@@ -8636,7 +8646,11 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                       msg.replyMarkup.rows.length > 0 && (
                         <div className="mt-1.5 w-full space-y-1.5">
                           {msg.replyMarkup.rows.map((row, rIdx) => (
-                            <div key={rIdx} className="flex gap-1.5 flex-wrap w-full">
+                            <div
+                              key={rIdx}
+                              className="grid gap-1.5 w-full"
+                              style={{ gridTemplateColumns: `repeat(${Math.max(1, row.length)}, minmax(0, 1fr))` }}
+                            >
                               {row.map((btn, bIdx) => {
                                 const btnIsRtl = isRTL(btn.text)
                                 const btnId = `${msg.id}_${rIdx}_${bIdx}`
@@ -8737,7 +8751,7 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                                         ? `Open ${btn.url}`
                                         : undefined
                                     }
-                                    className={`flex-1 min-w-[80px] px-3 py-2 rounded-xl text-xs font-medium transition-all border flex items-center justify-center gap-1.5 cursor-pointer ${styleClass}`}
+                                    className={`w-full min-w-0 px-3 py-2 rounded-xl text-xs font-medium transition-all border flex items-center justify-center gap-1.5 cursor-pointer ${styleClass}`}
                                   >
                                     {isCalling ? (
                                       <div className="w-3.5 h-3.5 border-2 border-primary-400 border-t-transparent rounded-full animate-spin shrink-0" />
