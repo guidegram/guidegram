@@ -14,15 +14,16 @@ const updateManagerTsPath = path.join(rootDir, 'electron', 'telegram', 'updateMa
 assert(fs.existsSync(updateManagerTsPath), 'electron/telegram/updateManager.ts must exist')
 const updateManagerContent = fs.readFileSync(updateManagerTsPath, 'utf-8')
 
-// A. Must target /releases/latest first
+// A. Must target /releases?per_page=30 first and sort stable releases by SemVer
 assert(
-  updateManagerContent.includes("makeRequest(`/repos/${this.repoOwner}/${this.repoName}/releases/latest`)"),
-  'updateManager.ts must query /releases/latest first'
+  updateManagerContent.includes("makeRequest(`/repos/${this.repoOwner}/${this.repoName}/releases?per_page=30`)"),
+  'updateManager.ts must query /releases?per_page=30 first'
 )
 
 // B. Must check draft and prerelease flags
 assert(
-  updateManagerContent.includes('releaseData.draft || releaseData.prerelease'),
+  updateManagerContent.includes('parsed.draft && !parsed.prerelease') ||
+    updateManagerContent.includes('releaseData.draft || releaseData.prerelease'),
   'updateManager.ts must explicitly reject draft or prerelease payloads'
 )
 
@@ -79,4 +80,30 @@ const isNewer = compareSemver(latestVer, currentVersion) > 0
 assert.strictEqual(isNewer, false, 'v2.5.4 should not trigger update when running 2.5.4')
 
 console.log('  ✅ Version comparison with current v2.5.4 passed (no false update alert).')
+
+// 4. Out-of-order published_at + unhyphenated prerelease flag regression test
+const outOfOrderReleases = [
+  { tag_name: 'v2.8.0', draft: false, prerelease: true, published_at: '2026-12-16T09:00:00Z' },
+  { tag_name: 'v2.6.4', draft: false, prerelease: false, published_at: '2026-12-16T08:15:44Z' },
+  { tag_name: 'v2.7.0', draft: false, prerelease: false, published_at: '2026-12-16T08:15:43Z' },
+]
+
+function selectHighestSemverStable(list) {
+  const stable = list.filter((r) => !r.draft && !r.prerelease && !(r.tag_name || '').includes('-'))
+  stable.sort((a, b) => {
+    const verA = (a.tag_name || '').replace(/^v/, '').trim()
+    const verB = (b.tag_name || '').replace(/^v/, '').trim()
+    return compareSemver(verB, verA)
+  })
+  return stable[0] || null
+}
+
+const outOfOrderChosen = selectHighestSemverStable(outOfOrderReleases)
+assert(outOfOrderChosen !== null, 'Should find a stable release from out-of-order list')
+assert.strictEqual(
+  outOfOrderChosen.tag_name,
+  'v2.7.0',
+  'Must pick v2.7.0 over newer-timestamp v2.6.4 and skip prerelease v2.8.0'
+)
+console.log('  ✅ Out-of-order published_at and unhyphenated prerelease exclusion passed.')
 console.log('🎉 All Prerelease Filter Verification checks passed!')

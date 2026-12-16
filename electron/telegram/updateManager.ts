@@ -159,7 +159,9 @@ export class UpdateManager {
   }
 
   /**
-   * Fetch latest stable release JSON from GitHub API (targets /releases/latest, excludes prereleases/drafts)
+   * Fetch latest stable release JSON from GitHub API.
+   * Queries /releases list first and selects the highest stable SemVer (excluding drafts and prereleases)
+   * so out-of-order published_at timestamps on older tags cannot shadow newer stable releases.
    */
   private async fetchLatestRelease(proxy?: ProxyConfig): Promise<any> {
     return new Promise((resolve) => {
@@ -182,15 +184,8 @@ export class UpdateManager {
             if (res.statusCode === 200) {
               try {
                 const parsed = JSON.parse(body)
-                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-                  // Direct /releases/latest response: GitHub natively returns the latest non-prerelease, non-draft release
-                  const tag = (parsed.tag_name || '').trim()
-                  if (!parsed.draft && !parsed.prerelease && !tag.includes('-')) {
-                    resolve(parsed)
-                    return
-                  }
-                } else if (Array.isArray(parsed) && parsed.length > 0) {
-                  // Fallback /releases endpoint: strictly filter out drafts, prereleases, and hyphenated pre-release tags
+                if (Array.isArray(parsed) && parsed.length > 0) {
+                  // Primary /releases endpoint: strictly filter out drafts, prereleases, and hyphenated pre-release tags
                   const stableReleases = parsed.filter(
                     (r: any) => !r.draft && !r.prerelease && !(r.tag_name || '').includes('-')
                   )
@@ -203,6 +198,13 @@ export class UpdateManager {
                     resolve(stableReleases[0])
                     return
                   }
+                } else if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                  // Fallback /releases/latest response: verify non-prerelease, non-draft release
+                  const tag = (parsed.tag_name || '').trim()
+                  if (!parsed.draft && !parsed.prerelease && !tag.includes('-')) {
+                    resolve(parsed)
+                    return
+                  }
                 }
               } catch (_) {
                 // Ignore parse error and proceed to fallback
@@ -210,8 +212,8 @@ export class UpdateManager {
             }
 
             if (!isFallback) {
-              // If /releases/latest returns non-200 or no valid stable release, fallback to querying /releases list
-              makeRequest(`/repos/${this.repoOwner}/${this.repoName}/releases`, true)
+              // If /releases returns non-200 or no valid stable release, fallback to /releases/latest
+              makeRequest(`/repos/${this.repoOwner}/${this.repoName}/releases/latest`, true)
             } else {
               resolve(null)
             }
@@ -220,7 +222,7 @@ export class UpdateManager {
 
         req.on('error', () => {
           if (!isFallback) {
-            makeRequest(`/repos/${this.repoOwner}/${this.repoName}/releases`, true)
+            makeRequest(`/repos/${this.repoOwner}/${this.repoName}/releases/latest`, true)
           } else {
             resolve(null)
           }
@@ -229,7 +231,7 @@ export class UpdateManager {
         req.on('timeout', () => {
           req.destroy()
           if (!isFallback) {
-            makeRequest(`/repos/${this.repoOwner}/${this.repoName}/releases`, true)
+            makeRequest(`/repos/${this.repoOwner}/${this.repoName}/releases/latest`, true)
           } else {
             resolve(null)
           }
@@ -238,8 +240,8 @@ export class UpdateManager {
         req.end()
       }
 
-      // Query GitHub's official latest stable release endpoint first
-      makeRequest(`/repos/${this.repoOwner}/${this.repoName}/releases/latest`)
+      // Query /releases list first and rank stable releases by SemVer
+      makeRequest(`/repos/${this.repoOwner}/${this.repoName}/releases?per_page=30`)
     })
   }
 
