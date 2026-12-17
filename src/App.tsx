@@ -141,6 +141,16 @@ export const App: React.FC = () => {
   const [messagesByChat, setMessagesByChat] = useState<Record<string, MessageItem[]>>({})
   const messagesByChatRef = useRef<Record<string, MessageItem[]>>({})
   const recentChatOrderRef = useRef<string[]>([])
+  const chatMessagesKey = (accountId: string, chatId: string): string => `${accountId}:${chatId}`
+  const findAccountMessageKeys = (keys: string[], accountId: string, chatId?: string): string[] => {
+    const prefix = `${accountId}:`
+    return keys.filter((k) => {
+      if (!k.startsWith(prefix)) return false
+      if (!chatId) return true
+      const keyChatId = k.slice(prefix.length)
+      return keyChatId === chatId || isPeerMatch(keyChatId, chatId)
+    })
+  }
   useEffect(() => {
     messagesByChatRef.current = messagesByChat
   }, [messagesByChat])
@@ -544,6 +554,9 @@ export const App: React.FC = () => {
       unsubscribeMsg = window.guidegram.on('telegram:new-message', (payload: any) => {
         const { accountId, chatId, message } = payload
         const isCurrentActive = Boolean(
+          accountId &&
+          activeAccountIdRef.current &&
+          accountId === activeAccountIdRef.current &&
           activeChatIdRef.current && (
             chatId === activeChatIdRef.current ||
             isPeerMatch(String(chatId), String(activeChatIdRef.current))
@@ -555,8 +568,9 @@ export const App: React.FC = () => {
         // Unopened chats only receive unreadCount and topMessage updates in dialogsByAccount,
         // preventing thousands of background group/channel messages from filling up RAM.
         if (isCurrentActive) {
+          const msgKey = chatMessagesKey(accountId, String(activeChatIdRef.current || chatId))
           setMessagesByChat((prev) => {
-            const list = prev[chatId] || []
+            const list = prev[msgKey] || []
             const existingIdx = list.findIndex((m) => m.id === message?.id)
             let nextList: MessageItem[]
             if (existingIdx !== -1) {
@@ -568,7 +582,7 @@ export const App: React.FC = () => {
             nextList.sort((a, b) => (a.date - b.date) || (a.id - b.id))
             return {
               ...prev,
-              [chatId]: nextList,
+              [msgKey]: nextList,
             }
           })
         }
@@ -610,7 +624,10 @@ export const App: React.FC = () => {
           ? currentCfg?.notificationGroups !== false
           : currentCfg?.notificationPrivateChats !== false
 
-        const isUserLookingAtChat = chatId === activeChatIdRef.current && document.hasFocus()
+        const isUserLookingAtChat =
+          accountId === activeAccountIdRef.current &&
+          chatId === activeChatIdRef.current &&
+          document.hasFocus()
 
         // -------------------------------------------------------------
         // Telegram Official Client Specification Notification Gate:
@@ -1217,7 +1234,8 @@ export const App: React.FC = () => {
             }
           })
           setMessagesByChat((prev) => {
-            const matchingKeys = Object.keys(prev).filter((k) => k === chatId || isPeerMatch(k, chatId))
+            if (!accountId) return prev
+            const matchingKeys = findAccountMessageKeys(Object.keys(prev), accountId, chatId)
             if (matchingKeys.length === 0) return prev
             const next = { ...prev }
             for (const k of matchingKeys) {
@@ -1236,25 +1254,25 @@ export const App: React.FC = () => {
       unsubscribeMsgDeleted = window.guidegram.on(
         'telegram:message-deleted',
         (payload: { accountId: string; chatId: string; messageIds: number[]; isDeletedLocally?: boolean; deletedAt?: number }) => {
-          const { chatId, messageIds, isDeletedLocally, deletedAt } = payload
-          if (!messageIds || messageIds.length === 0) return
+          const { accountId, chatId, messageIds, isDeletedLocally, deletedAt } = payload
+          if (!accountId || !messageIds || messageIds.length === 0) return
           const idSet = new Set<number>(messageIds)
           const keepLocally = isDeletedLocally ?? (configRef.current?.keepDeletedMessagesLocally !== false)
 
           setMessagesByChat((prev) => {
-            const targetChatIds = chatId && prev[chatId] ? [chatId] : Object.keys(prev)
+            const targetChatKeys = findAccountMessageKeys(Object.keys(prev), accountId, chatId || undefined)
             let changed = false
             const next = { ...prev }
 
-            for (const cId of targetChatIds) {
-              const list = prev[cId]
+            for (const cKey of targetChatKeys) {
+              const list = prev[cKey]
               if (!list) continue
               const hasMatch = list.some((m) => idSet.has(m.id))
               if (!hasMatch) continue
 
               changed = true
               if (keepLocally) {
-                next[cId] = list.map((m) =>
+                next[cKey] = list.map((m) =>
                   idSet.has(m.id)
                     ? {
                         ...m,
@@ -1264,7 +1282,7 @@ export const App: React.FC = () => {
                     : m
                 )
               } else {
-                next[cId] = list.filter((m) => !idSet.has(m.id))
+                next[cKey] = list.filter((m) => !idSet.has(m.id))
               }
             }
 
@@ -1274,7 +1292,7 @@ export const App: React.FC = () => {
           // Mark deleted status in notification history so preserved photos display anti-delete badge
           setNotificationHistory((prev) =>
             prev.map((h) =>
-              (h.chatId === chatId || !chatId) && h.messageId && idSet.has(h.messageId)
+              h.accountId === accountId && (h.chatId === chatId || !chatId) && h.messageId && idSet.has(h.messageId)
                 ? { ...h, isDeletedLocally: true }
                 : h
             )
@@ -1302,22 +1320,23 @@ export const App: React.FC = () => {
       unsubscribeMsgEdited = window.guidegram.on(
         'telegram:message-edited',
         (payload: { accountId: string; chatId: string; message: MessageItem }) => {
-          const { chatId, message } = payload
-          if (!message?.id) return
+          const { accountId, chatId, message } = payload
+          if (!accountId || !message?.id) return
 
           setMessagesByChat((prev) => {
-            const targetChatIds = chatId && prev[chatId] ? [chatId] : Object.keys(prev)
+            const exactKey = chatId ? chatMessagesKey(accountId, chatId) : ''
+            const targetChatKeys = findAccountMessageKeys(Object.keys(prev), accountId, chatId || undefined)
             let changed = false
             const next = { ...prev }
 
-            for (const cId of targetChatIds) {
-              const list = prev[cId]
+            for (const cKey of targetChatKeys) {
+              const list = prev[cKey]
               if (!list) continue
               const idx = list.findIndex((m) => m.id === message.id)
               if (idx === -1) {
-                if (cId === chatId) {
+                if (exactKey && cKey === exactKey) {
                   changed = true
-                  next[cId] = [...list, message].sort((a, b) => (a.date - b.date) || (a.id - b.id))
+                  next[cKey] = [...list, message].sort((a, b) => (a.date - b.date) || (a.id - b.id))
                 }
                 continue
               }
@@ -1354,7 +1373,7 @@ export const App: React.FC = () => {
 
               const nextList = [...list]
               nextList[idx] = updatedMsg
-              next[cId] = nextList
+              next[cKey] = nextList
             }
 
             return changed ? next : prev
@@ -1386,15 +1405,18 @@ export const App: React.FC = () => {
       )
 
       const unsubscribeMemoryTrim = window.guidegram.on('system:memory-trim', () => {
-        const currentId = activeChatIdRef.current
-        recentChatOrderRef.current = currentId ? [currentId] : []
+        const currentKey =
+          activeAccountIdRef.current && activeChatIdRef.current
+            ? chatMessagesKey(activeAccountIdRef.current, activeChatIdRef.current)
+            : null
+        recentChatOrderRef.current = currentKey ? [currentKey] : []
         setMessagesByChat((prev) => {
           const keys = Object.keys(prev)
           if (keys.length === 0) return prev
-          if (!currentId) return {}
-          const activeMsgs = prev[currentId]
+          if (!currentKey) return {}
+          const activeMsgs = prev[currentKey]
           if (keys.length === 1 && (!activeMsgs || activeMsgs.length <= 80)) return prev
-          return activeMsgs ? { [currentId]: activeMsgs.slice(-80) } : {}
+          return activeMsgs ? { [currentKey]: activeMsgs.slice(-80) } : {}
         })
       })
 
@@ -1841,18 +1863,19 @@ export const App: React.FC = () => {
       const sortedMsgs = Array.isArray(msgs)
         ? [...msgs].sort((a, b) => (a.date - b.date) || (a.id - b.id))
         : []
+      const msgKey = chatMessagesKey(accountId, chatId)
       setMessagesByChat((prev) => {
-        const existing = prev[chatId] || []
+        const existing = prev[msgKey] || []
         const mergedMap = new Map<number, MessageItem>()
         for (const m of existing) mergedMap.set(m.id, m)
         for (const m of sortedMsgs) mergedMap.set(m.id, m)
         const merged = Array.from(mergedMap.values()).sort((a, b) => (a.date - b.date) || (a.id - b.id))
 
-        const next: Record<string, MessageItem[]> = { ...prev, [chatId]: merged }
+        const next: Record<string, MessageItem[]> = { ...prev, [msgKey]: merged }
         const keys = Object.keys(next)
         // Memory guard: keep up to 10 recent chats in memory without wiping active history
         if (keys.length > 10) {
-          const toEvict = keys.filter((k) => k !== chatId).slice(0, keys.length - 10)
+          const toEvict = keys.filter((k) => k !== msgKey).slice(0, keys.length - 10)
           for (const k of toEvict) {
             delete next[k]
           }
@@ -1899,9 +1922,10 @@ export const App: React.FC = () => {
 
 
   const handleMergeHistoricalMessages = (newMsgs: MessageItem[]) => {
-    if (!activeChatId || !newMsgs || newMsgs.length === 0) return
+    if (!activeAccountId || !activeChatId || !newMsgs || newMsgs.length === 0) return
+    const msgKey = chatMessagesKey(activeAccountId, activeChatId)
     setMessagesByChat((prev) => {
-      const existing = prev[activeChatId] || []
+      const existing = prev[msgKey] || []
       const existingMap = new Map<number, MessageItem>()
       for (const m of existing) {
         existingMap.set(m.id, m)
@@ -1910,13 +1934,15 @@ export const App: React.FC = () => {
         existingMap.set(m.id, m)
       }
       const merged = Array.from(existingMap.values()).sort((a, b) => (a.date - b.date) || (a.id - b.id))
-      return { ...prev, [activeChatId]: merged }
+      return { ...prev, [msgKey]: merged }
     })
   }
 
   const handlePurgeLocalDeletedMessages = (chatId: string, messageId?: number) => {
+    if (!activeAccountId) return
+    const msgKey = chatMessagesKey(activeAccountId, chatId)
     setMessagesByChat((prev) => {
-      const existing = prev[chatId]
+      const existing = prev[msgKey]
       if (!existing) return prev
       const updated = existing
         .filter((m) => {
@@ -1933,7 +1959,7 @@ export const App: React.FC = () => {
           }
           return m
         })
-      return { ...prev, [chatId]: updated }
+      return { ...prev, [msgKey]: updated }
     })
   }
 
@@ -1993,7 +2019,8 @@ export const App: React.FC = () => {
     setActiveChatId(chatId)
     setInitialScrollMsgId(targetMsgId ?? null)
     // LRU prune inactive chats in RAM so switching across many chats does not leak heap
-    recentChatOrderRef.current = [chatId, ...recentChatOrderRef.current.filter((id) => id !== chatId)].slice(0, 4)
+    const msgKey = accId ? chatMessagesKey(accId, chatId) : chatId
+    recentChatOrderRef.current = [msgKey, ...recentChatOrderRef.current.filter((id) => id !== msgKey)].slice(0, 4)
     const keepSet = new Set(recentChatOrderRef.current)
     setMessagesByChat((prev) => {
       const keys = Object.keys(prev)
@@ -2001,7 +2028,7 @@ export const App: React.FC = () => {
       const next: Record<string, MessageItem[]> = {}
       for (const k of keys) {
         if (keepSet.has(k)) {
-          next[k] = k === chatId ? prev[k] : prev[k].slice(-40)
+          next[k] = k === msgKey ? prev[k] : prev[k].slice(-40)
         }
       }
       return next
@@ -2065,9 +2092,10 @@ export const App: React.FC = () => {
         replyToMsgId,
         options
       )
+      const msgKey = chatMessagesKey(activeAccountId, activeChatId)
       const actualReplyTo = options?.replyToMsgId ?? replyToMsgId
       const repliedMsg = actualReplyTo
-        ? (messagesByChat[activeChatId] || []).find((m) => m.id === actualReplyTo)
+        ? (messagesByChat[msgKey] || []).find((m) => m.id === actualReplyTo)
         : undefined
 
       const enrichedSent: MessageItem = {
@@ -2087,7 +2115,7 @@ export const App: React.FC = () => {
       }
 
       setMessagesByChat((prev) => {
-        const list = prev[activeChatId] || []
+        const list = prev[msgKey] || []
         const existingIdx = list.findIndex((m) => m.id === enrichedSent.id)
         let nextList: MessageItem[]
         if (existingIdx !== -1) {
@@ -2099,7 +2127,7 @@ export const App: React.FC = () => {
         nextList.sort((a, b) => (a.date - b.date) || (a.id - b.id))
         return {
           ...prev,
-          [activeChatId]: nextList,
+          [msgKey]: nextList,
         }
       })
 
@@ -2138,11 +2166,12 @@ export const App: React.FC = () => {
         message.id,
         newText
       )
+      const msgKey = chatMessagesKey(activeAccountId, message.chatId)
       setMessagesByChat((prev) => {
-        const list = prev[message.chatId] || []
+        const list = prev[msgKey] || []
         return {
           ...prev,
-          [message.chatId]: list.map((m) =>
+          [msgKey]: list.map((m) =>
             m.id === message.id
               ? {
                   ...m,
@@ -2166,8 +2195,9 @@ export const App: React.FC = () => {
     if (!activeAccountId || !activeChatId || !window.guidegram) return
     try {
       const sent = await window.guidegram.sendMedia(activeAccountId, activeChatId, filePath, options)
+      const msgKey = chatMessagesKey(activeAccountId, activeChatId)
       const repliedMsg = options?.replyToMsgId
-        ? (messagesByChat[activeChatId] || []).find((m) => m.id === options.replyToMsgId)
+        ? (messagesByChat[msgKey] || []).find((m) => m.id === options.replyToMsgId)
         : undefined
 
       const enrichedSent: MessageItem = {
@@ -2187,7 +2217,7 @@ export const App: React.FC = () => {
       }
 
       setMessagesByChat((prev) => {
-        const list = prev[activeChatId] || []
+        const list = prev[msgKey] || []
         const existingIdx = list.findIndex((m) => m.id === enrichedSent.id)
         let nextList: MessageItem[]
         if (existingIdx !== -1) {
@@ -2199,7 +2229,7 @@ export const App: React.FC = () => {
         nextList.sort((a, b) => (a.date - b.date) || (a.id - b.id))
         return {
           ...prev,
-          [activeChatId]: nextList,
+          [msgKey]: nextList,
         }
       })
 
@@ -2251,8 +2281,9 @@ export const App: React.FC = () => {
       const sentList = await window.guidegram.sendMediaGroup(activeAccountId, activeChatId, items, options)
       if (!sentList || sentList.length === 0) return sentList
 
+      const msgKey = chatMessagesKey(activeAccountId, activeChatId)
       const repliedMsg = options?.replyToMsgId
-        ? (messagesByChat[activeChatId] || []).find((m) => m.id === options.replyToMsgId)
+        ? (messagesByChat[msgKey] || []).find((m) => m.id === options.replyToMsgId)
         : undefined
 
       const enrichedList: MessageItem[] = sentList.map((sent, idx) => ({
@@ -2272,7 +2303,7 @@ export const App: React.FC = () => {
       }))
 
       setMessagesByChat((prev) => {
-        const list = prev[activeChatId] || []
+        const list = prev[msgKey] || []
         const listMap = new Map<number, MessageItem>(list.map((m) => [m.id, m]))
         for (const item of enrichedList) {
           listMap.set(item.id, item)
@@ -2281,7 +2312,7 @@ export const App: React.FC = () => {
         nextList.sort((a, b) => (a.date - b.date) || (a.id - b.id))
         return {
           ...prev,
-          [activeChatId]: nextList,
+          [msgKey]: nextList,
         }
       })
 
@@ -2384,9 +2415,10 @@ export const App: React.FC = () => {
     const revoke = config?.alwaysDeleteBoth ?? true
     try {
       await window.guidegram.deleteMessages(activeAccountId, activeChatId, [message.id], revoke)
+      const msgKey = chatMessagesKey(activeAccountId, activeChatId)
       setMessagesByChat((prev) => ({
         ...prev,
-        [activeChatId]: (prev[activeChatId] || []).filter((m) => m.id !== message.id),
+        [msgKey]: (prev[msgKey] || []).filter((m) => m.id !== message.id),
       }))
       return true
     } catch (err) {
@@ -2403,9 +2435,10 @@ export const App: React.FC = () => {
       const ids = messagesToDelete.map((m) => m.id)
       await window.guidegram.deleteMessages(activeAccountId, activeChatId, ids, revoke)
       const idSet = new Set(ids)
+      const msgKey = chatMessagesKey(activeAccountId, activeChatId)
       setMessagesByChat((prev) => ({
         ...prev,
-        [activeChatId]: (prev[activeChatId] || []).filter((m) => !idSet.has(m.id)),
+        [msgKey]: (prev[msgKey] || []).filter((m) => !idSet.has(m.id)),
       }))
       return true
     } catch (err) {
@@ -2648,11 +2681,12 @@ export const App: React.FC = () => {
       replyToMsgId
     )
     if (sent) {
+      const msgKey = chatMessagesKey(accountId, chatId)
       setMessagesByChat((prev) => {
-        const list = prev[chatId] || []
+        const list = prev[msgKey] || []
         return {
           ...prev,
-          [chatId]: [...list, sent],
+          [msgKey]: [...list, sent],
         }
       })
       setDialogsByAccount((prev) => {
@@ -2867,7 +2901,8 @@ export const App: React.FC = () => {
   const currentAccount = accounts.find((a) => a.id === activeAccountId) || null
   const currentDialogs = (activeAccountId && dialogsByAccount[activeAccountId]) || []
   const currentChat = currentDialogs.find((d) => d.id === activeChatId || isPeerMatch(d.id, activeChatId)) || null
-  const currentMessages = (activeChatId && messagesByChat[activeChatId]) || []
+  const activeMessagesKey = activeAccountId && activeChatId ? chatMessagesKey(activeAccountId, activeChatId) : null
+  const currentMessages = (activeMessagesKey && messagesByChat[activeMessagesKey]) || []
 
   const isSavedMessagesActive = useMemo(() => {
     if (isUnifiedInboxOpen || !activeChatId) return false
