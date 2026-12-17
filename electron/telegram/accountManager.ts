@@ -5274,7 +5274,7 @@ export class AccountManager {
 
     const baseKey = `${accountId}_${chatId}_${messageId}`
     const cacheKey = `${baseKey}${thumb ? '_thumb' : ''}`
-    if (this.failedMediaKeys.has(cacheKey) || this.failedMediaKeys.has(baseKey)) return null
+    if (thumb && this.failedMediaKeys.has(cacheKey)) return null
     if (this.mediaCache.has(cacheKey)) return this.mediaCache.get(cacheKey)!
 
     if (this.inFlightDownloads.has(cacheKey)) {
@@ -5311,8 +5311,7 @@ export class AccountManager {
           this.rawMessagesCache.get(`${accountId}_-100${bareId}_${messageId}`) ||
           this.rawMessagesCache.get(`${accountId}_-${bareId}_${messageId}`)
 
-        let msg = cachedRawMsg
-        if (!msg) {
+        const fetchFreshMessage = async (): Promise<any> => {
           const inputPeer = await this.resolveInputPeer(accountId, chatId)
           let res: any
           if (inputPeer._ === 'inputPeerChannel') {
@@ -5366,113 +5365,146 @@ export class AccountManager {
               id: [{ _: 'inputMessageID', id: messageId }],
             })
           }
+          const freshMsg = res?.messages?.[0]
+          if (freshMsg) {
+            this.rawMessagesCache.set(`${accountId}_${cleanChatId}_${messageId}`, freshMsg)
+          }
+          return freshMsg
+        }
 
-          msg = res?.messages?.[0]
+        let usedCachedMsg = Boolean(cachedRawMsg)
+        let msg = cachedRawMsg
+        if (!msg) {
+          msg = await fetchFreshMessage()
         }
 
         if (!msg || !msg.media) return null
 
-        let ext = '.bin'
-        let fileLocation: tl.TypeInputFileLocation | null = null
-        let mediaFileSize = 0
-        let isDocOrVideo = false
-        let docObj: any = null
+        const resolveTargetFromMsg = (targetMsg: any) => {
+          let ext = '.bin'
+          let fileLocation: tl.TypeInputFileLocation | null = null
+          let mediaFileSize = 0
+          let isDocOrVideo = false
+          let docObj: any = null
 
-        if (msg.media._ === 'messageMediaPhoto' && msg.media.photo && (msg.media.photo as any)._ === 'photo') {
-          const photo = msg.media.photo as any
-          ext = '.jpg'
-          let targetThumbSize = 'm'
-          let targetFullSize = 'y'
-          if (Array.isArray(photo.sizes) && photo.sizes.length > 0) {
-            const thumbCandidate =
-              photo.sizes.find((s: any) => s.type === 'm') ||
-              photo.sizes.find((s: any) => s.type === 's') ||
-              photo.sizes[0]
-            if (thumbCandidate?.type) targetThumbSize = thumbCandidate.type
-
-            const progressive = photo.sizes.filter(
-              (s: any) => s._ === 'photoSize' || s._ === 'photoSizeProgressive'
-            )
-            if (progressive.length > 0) {
-              const largest = progressive.reduce(
-                (max: any, cur: any) =>
-                  ((cur.size || (cur.w * cur.h) || 0) > (max.size || (max.w * max.h) || 0) ? cur : max),
-                progressive[0]
+          if (targetMsg.media._ === 'messageMediaPhoto' && targetMsg.media.photo && (targetMsg.media.photo as any)._ === 'photo') {
+            const photo = targetMsg.media.photo as any
+            ext = '.jpg'
+            let targetThumbSize = ''
+            let targetFullSize = 'y'
+            if (Array.isArray(photo.sizes) && photo.sizes.length > 0) {
+              const downloadableSizes = photo.sizes.filter(
+                (s: any) => s && s._ !== 'photoStrippedSize' && s._ !== 'photoPathSize' && s.type && s.type !== 'i' && s.type !== 'j'
               )
-              if (largest?.type) targetFullSize = largest.type
-            } else {
-              const lastSize = photo.sizes[photo.sizes.length - 1]
-              if (lastSize?.type) targetFullSize = lastSize.type
+              if (thumb) {
+                if (downloadableSizes.length === 0) return null
+                const thumbCandidate =
+                  downloadableSizes.find((s: any) => s.type === 'm') ||
+                  downloadableSizes.find((s: any) => s.type === 's') ||
+                  downloadableSizes[0]
+                targetThumbSize = thumbCandidate.type
+              } else {
+                const progressive = downloadableSizes.filter(
+                  (s: any) => s._ === 'photoSize' || s._ === 'photoSizeProgressive'
+                )
+                if (progressive.length > 0) {
+                  const largest = progressive.reduce(
+                    (max: any, cur: any) =>
+                      ((cur.size || (cur.w * cur.h) || 0) > (max.size || (max.w * max.h) || 0) ? cur : max),
+                    progressive[0]
+                  )
+                  if (largest?.type) targetFullSize = largest.type
+                } else if (downloadableSizes.length > 0) {
+                  const lastSize = downloadableSizes[downloadableSizes.length - 1]
+                  if (lastSize?.type) targetFullSize = lastSize.type
+                }
+              }
+            } else if (thumb) {
+              return null
+            }
+
+            fileLocation = {
+              _: 'inputPhotoFileLocation',
+              id: photo.id,
+              accessHash: photo.accessHash,
+              fileReference: photo.fileReference || Buffer.alloc(0),
+              thumbSize: thumb ? targetThumbSize : targetFullSize,
+            }
+          } else if (targetMsg.media._ === 'messageMediaDocument' && targetMsg.media.document && (targetMsg.media.document as any)._ === 'document') {
+            const doc = targetMsg.media.document as any
+            docObj = doc
+            mediaFileSize = Number(doc.size || 0)
+            isDocOrVideo = true
+            const mime = doc.mimeType || ''
+            if (mime.includes('video/mp4') || mime.includes('mp4')) ext = '.mp4'
+            else if (mime.includes('webm')) ext = '.webm'
+            else if (mime.includes('webp')) ext = '.webp'
+            else if (mime.includes('audio/ogg') || mime.includes('ogg')) ext = '.ogg'
+            else if (mime.includes('audio/mpeg') || mime.includes('mp3')) ext = '.mp3'
+            else if (mime.includes('image/jpeg')) ext = '.jpg'
+            else if (mime.includes('image/png')) ext = '.png'
+            else if (mime.includes('pdf')) ext = '.pdf'
+            else {
+              const fnAttr = doc.attributes?.find((a: any) => a._ === 'documentAttributeFilename')
+              if (fnAttr?.fileName) {
+                const parsedExt = path.extname(fnAttr.fileName)
+                if (parsedExt) ext = parsedExt
+              }
+            }
+
+            let docThumbSize = ''
+            if (thumb) {
+              const downloadableThumbs = Array.isArray(doc.thumbs)
+                ? doc.thumbs.filter(
+                    (x: any) =>
+                      x &&
+                      x._ !== 'photoStrippedSize' &&
+                      x._ !== 'photoPathSize' &&
+                      x.type &&
+                      x.type !== 'i' &&
+                      x.type !== 'j'
+                  )
+                : []
+              if (downloadableThumbs.length === 0) return null
+              const t = downloadableThumbs.find((x: any) => x.type === 'm') || downloadableThumbs[0]
+              docThumbSize = t.type
+            }
+
+            fileLocation = {
+              _: 'inputDocumentFileLocation',
+              id: doc.id,
+              accessHash: doc.accessHash,
+              fileReference: doc.fileReference || Buffer.alloc(0),
+              thumbSize: docThumbSize,
             }
           }
 
-          fileLocation = {
-            _: 'inputPhotoFileLocation',
-            id: photo.id,
-            accessHash: photo.accessHash,
-            fileReference: photo.fileReference || Buffer.alloc(0),
-            thumbSize: thumb ? targetThumbSize : targetFullSize,
-          }
-        } else if (msg.media._ === 'messageMediaDocument' && msg.media.document && (msg.media.document as any)._ === 'document') {
-          const doc = msg.media.document as any
-          docObj = doc
-          mediaFileSize = Number(doc.size || 0)
-          isDocOrVideo = true
-          const mime = doc.mimeType || ''
-          if (mime.includes('video/mp4') || mime.includes('mp4')) ext = '.mp4'
-          else if (mime.includes('webm')) ext = '.webm'
-          else if (mime.includes('webp')) ext = '.webp'
-          else if (mime.includes('audio/ogg') || mime.includes('ogg')) ext = '.ogg'
-          else if (mime.includes('audio/mpeg') || mime.includes('mp3')) ext = '.mp3'
-          else if (mime.includes('image/jpeg')) ext = '.jpg'
-          else if (mime.includes('image/png')) ext = '.png'
-          else if (mime.includes('pdf')) ext = '.pdf'
-          else {
-            const fnAttr = doc.attributes?.find((a: any) => a._ === 'documentAttributeFilename')
-            if (fnAttr?.fileName) {
-              const parsedExt = path.extname(fnAttr.fileName)
-              if (parsedExt) ext = parsedExt
-            }
+          if (!fileLocation) {
+            const rawLoc = targetMsg.media.photo || targetMsg.media.document
+            if (!rawLoc) return null
+            fileLocation = rawLoc
           }
 
-          let docThumbSize = ''
-          if (thumb && Array.isArray(doc.thumbs) && doc.thumbs.length > 0) {
-            const t = doc.thumbs.find((x: any) => x.type === 'm') || doc.thumbs[0]
-            if (t?.type) docThumbSize = t.type
-          }
-
-          fileLocation = {
-            _: 'inputDocumentFileLocation',
-            id: doc.id,
-            accessHash: doc.accessHash,
-            fileReference: doc.fileReference || Buffer.alloc(0),
-            thumbSize: docThumbSize,
-          }
+          return { ext, fileLocation, mediaFileSize, isDocOrVideo, docObj }
         }
 
-        if (!fileLocation) {
-          const rawLoc = msg.media.photo || msg.media.document
-          if (!rawLoc) return null
-          fileLocation = rawLoc
-        }
-        const finalExt = thumb ? '.jpg' : ext
+        let target = resolveTargetFromMsg(msg)
+        if (!target) return null
+
+        const finalExt = thumb ? '.jpg' : target.ext
         const cachedPath = path.join(this.mediaDir, `media_${accountId}_${chatId}_${messageId}${thumb ? '_thumb' : ''}${finalExt}`)
 
-        if (!fs.existsSync(cachedPath) || fs.statSync(cachedPath).size === 0) {
-          try {
-            if (fs.existsSync(cachedPath)) fs.unlinkSync(cachedPath)
-          } catch {}
-
+        const executeDownload = async (dlTarget: NonNullable<typeof target>) => {
           const abortController = new AbortController()
           this.activeMediaDownloads.set(cacheKey, {
             abort: () => abortController.abort(),
             isCancelled: () => abortController.signal.aborted,
           })
 
-          const isTurboParallel = !thumb && isDocOrVideo && mediaFileSize > 10 * 1024 * 1024
+          const isTurboParallel = !thumb && dlTarget.isDocOrVideo && dlTarget.mediaFileSize > 10 * 1024 * 1024
 
-          if (isTurboParallel && docObj) {
-            await parallelDownloadDocument(client, docObj, cachedPath, {
+          if (isTurboParallel && dlTarget.docObj) {
+            await parallelDownloadDocument(client, dlTarget.docObj, cachedPath, {
               partSizeKB: 512,
               workers: 24,
               abortSignal: abortController.signal,
@@ -5492,8 +5524,8 @@ export class AccountManager {
               },
             })
           } else {
-            const dcId = (fileLocation as any).dcId || (msg.media?.photo as any)?.dcId || docObj?.dcId
-            await client.downloadToFile(cachedPath, fileLocation as any, {
+            const dcId = (dlTarget.fileLocation as any).dcId || (msg.media?.photo as any)?.dcId || dlTarget.docObj?.dcId
+            await client.downloadToFile(cachedPath, dlTarget.fileLocation as any, {
               partSize: 512,
               dcId,
               abortSignal: abortController.signal,
@@ -5514,6 +5546,35 @@ export class AccountManager {
             })
           }
           this.activeMediaDownloads.delete(cacheKey)
+        }
+
+        if (!fs.existsSync(cachedPath) || fs.statSync(cachedPath).size === 0) {
+          try {
+            if (fs.existsSync(cachedPath)) fs.unlinkSync(cachedPath)
+          } catch {}
+
+          try {
+            await executeDownload(target)
+          } catch (dlErr: any) {
+            this.activeMediaDownloads.delete(cacheKey)
+            const dlErrMsg = String(dlErr?.message || dlErr?.text || dlErr?.errorMessage || dlErr)
+            if (usedCachedMsg && dlErrMsg.includes('FILE_REFERENCE_')) {
+              usedCachedMsg = false
+              this.rawMessagesCache.delete(`${accountId}_${cleanChatId}_${messageId}`)
+              this.rawMessagesCache.delete(`${accountId}_${bareId}_${messageId}`)
+              this.rawMessagesCache.delete(`${accountId}_-100${bareId}_${messageId}`)
+              this.rawMessagesCache.delete(`${accountId}_-${bareId}_${messageId}`)
+              const freshMsg = await fetchFreshMessage()
+              if (!freshMsg || !freshMsg.media) return null
+              msg = freshMsg
+              const freshTarget = resolveTargetFromMsg(freshMsg)
+              if (!freshTarget) return null
+              target = freshTarget
+              await executeDownload(target)
+            } else {
+              throw dlErr
+            }
+          }
         }
 
         if (fs.existsSync(cachedPath)) {
@@ -5537,17 +5598,15 @@ export class AccountManager {
           errMsg.includes('MEDIA_EMPTY') ||
           errMsg.includes('BOT_METHOD_INVALID')
 
-        if (isExpiredOrInvalid) {
+        if (thumb && isExpiredOrInvalid) {
           this.failedMediaKeys.add(cacheKey)
-          this.failedMediaKeys.add(baseKey)
-          this.failedMediaKeys.add(`${baseKey}_thumb`)
           if (this.failedMediaKeys.size > 3000) {
             const first = this.failedMediaKeys.values().next().value
             if (first) this.failedMediaKeys.delete(first)
           }
-          Logger.warn(`[AccountManager] Media ${cacheKey} expired/invalid (${errMsg.slice(0, 80)}): suppressed loop`)
+          Logger.warn(`[AccountManager] Media ${cacheKey} thumb expired/invalid (${errMsg.slice(0, 80)}): suppressed auto-retry`)
         } else {
-          Logger.warn(`[AccountManager] downloadMedia temporary failure for ${cacheKey}:`, errMsg.slice(0, 80))
+          Logger.warn(`[AccountManager] downloadMedia failure for ${cacheKey}:`, errMsg.slice(0, 120))
         }
         return null
       } finally {

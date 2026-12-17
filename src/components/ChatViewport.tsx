@@ -874,7 +874,7 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
     chat?.title?.toLowerCase() === 'saved messages' ||
     chat?.title === 'پیام‌های ذخیره‌شده'
   )
-  const [toast, setToast] = useState<string | null>(null)
+  const [toast, setToast] = useState<{ message: string; variant?: 'success' | 'error' } | null>(null)
   const [viewingEditHistoryMsg, setViewingEditHistoryMsg] = useState<MessageItem | null>(null)
   const [thanosTarget, setThanosTarget] = useState<{ id: number; rect: DOMRect } | null>(null)
 
@@ -947,6 +947,7 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
   const [isLoadingDetails, setIsLoadingDetails] = useState(false)
   const [isMuted, setIsMuted] = useState(false)
   const failedMediaKeysRef = useRef<Set<string>>(new Set())
+  const inFlightMediaPromisesRef = useRef<Record<string, Promise<string | null>>>({})
 
   // Dedicated User Profile Drawer (for clicking sender avatar or member)
   const [userProfilePeerId, setUserProfilePeerId] = useState<string | null>(null)
@@ -1036,7 +1037,7 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
         const servicePayload = JSON.stringify({ action: 'setMessageTTL', ttl: ttlSeconds })
         const hex = Buffer.from(servicePayload).toString('hex')
         await window.guidegram.sendEncryptedService(chat.accountId, Number(chat.id), chat.accessHash, hex)
-        setToast(`TTL: ${ttlSeconds}s`)
+        setToast({ message: `TTL: ${ttlSeconds}s`, variant: 'success' })
       }
     } catch (err) {
       console.warn('Failed to set secret chat TTL:', err)
@@ -3042,9 +3043,9 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
     return p?.role
   }
 
-  const showToast = (msg: string) => {
+  const showToast = (msg: string, variant: 'success' | 'error' = 'success') => {
     if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current)
-    setToast(msg)
+    setToast({ message: msg, variant })
     toastTimeoutRef.current = setTimeout(() => {
       setToast(null)
     }, 2200)
@@ -3905,8 +3906,19 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
         failedMediaKeysRef.current.delete(cacheKey)
         if (!thumb) failedMediaKeysRef.current.delete(`${msg.id}`)
       }
+      if (downloadedMedia[cacheKey]) {
+        return downloadedMedia[cacheKey]
+      }
+      if (!thumb && downloadedMedia[msg.id]) {
+        return downloadedMedia[msg.id]
+      }
+      const existingPromise =
+        inFlightMediaPromisesRef.current[cacheKey] ||
+        (!thumb ? inFlightMediaPromisesRef.current[String(msg.id)] : undefined)
+      if (existingPromise) {
+        return existingPromise
+      }
       if (
-        downloadedMedia[cacheKey] ||
         loadingMediaIds[cacheKey] ||
         (!thumb && loadingMediaIds[msg.id]) ||
         failedMediaKeysRef.current.has(cacheKey) ||
@@ -3920,56 +3932,61 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
         [cacheKey]: true,
         ...(!thumb ? { [msg.id]: true } : {}),
       }))
-      try {
-        const targetAccountId = msg.accountId || chat?.accountId
-        const targetChatId = msg.chatId || chat?.id
-        if (!targetAccountId || !targetChatId) {
-          throw new Error('Missing accountId or chatId')
-        }
-        const dataUrl = await window.guidegram.downloadMedia(
-          targetAccountId,
-          targetChatId,
-          msg.id,
-          thumb
-        )
-        if (dataUrl) {
-          setDownloadedMedia((prev) => {
-            const next = {
-              ...prev,
-              [cacheKey]: dataUrl,
-              ...(!thumb ? { [msg.id]: dataUrl } : {}),
+      const downloadPromise = (async () => {
+        try {
+          const targetAccountId = msg.accountId || chat?.accountId
+          const targetChatId = msg.chatId || chat?.id
+          if (!targetAccountId || !targetChatId) {
+            throw new Error('Missing accountId or chatId')
+          }
+          const dataUrl = await window.guidegram.downloadMedia(
+            targetAccountId,
+            targetChatId,
+            msg.id,
+            thumb
+          )
+          if (dataUrl) {
+            setDownloadedMedia((prev) => {
+              const next = {
+                ...prev,
+                [cacheKey]: dataUrl,
+                ...(!thumb ? { [msg.id]: dataUrl } : {}),
+              }
+              const keys = Object.keys(next)
+              if (keys.length > 80) {
+                const toRemove = keys.slice(0, keys.length - 80)
+                for (const k of toRemove) delete (next as Record<string, any>)[k]
+              }
+              return next
+            })
+            failedMediaKeysRef.current.delete(cacheKey)
+            if (!thumb) failedMediaKeysRef.current.delete(`${msg.id}`)
+            return dataUrl
+          } else {
+            if (thumb) failedMediaKeysRef.current.add(cacheKey)
+            if (!thumb) {
+              showToast('Failed to load media. Click to retry.', 'error')
             }
-            const keys = Object.keys(next)
-            if (keys.length > 80) {
-              const toRemove = keys.slice(0, keys.length - 80)
-              for (const k of toRemove) delete (next as Record<string, any>)[k]
-            }
+          }
+        } catch (err: any) {
+          if (thumb) failedMediaKeysRef.current.add(cacheKey)
+          console.warn(`Failed to download media for ${msg.id}:`, err)
+          if (!thumb) {
+            showToast(`Failed to load media: ${err?.message || 'Error'}`, 'error')
+          }
+        } finally {
+          delete inFlightMediaPromisesRef.current[cacheKey]
+          setLoadingMediaIds((prev) => {
+            const next = { ...prev }
+            delete next[cacheKey]
+            if (!thumb) delete next[msg.id]
             return next
           })
-          failedMediaKeysRef.current.delete(cacheKey)
-          if (!thumb) failedMediaKeysRef.current.delete(`${msg.id}`)
-          return dataUrl
-        } else {
-          failedMediaKeysRef.current.add(cacheKey)
-          if (!thumb) {
-            showToast('Failed to load media. Click to retry.')
-          }
         }
-      } catch (err: any) {
-        failedMediaKeysRef.current.add(cacheKey)
-        console.warn(`Failed to download media for ${msg.id}:`, err)
-        if (!thumb) {
-          showToast(`Failed to load media: ${err?.message || 'Error'}`)
-        }
-      } finally {
-        setLoadingMediaIds((prev) => {
-          const next = { ...prev }
-          delete next[cacheKey]
-          if (!thumb) delete next[msg.id]
-          return next
-        })
-      }
-      return null
+        return null
+      })()
+      inFlightMediaPromisesRef.current[cacheKey] = downloadPromise
+      return downloadPromise
     },
     [chat, downloadedMedia, loadingMediaIds, showToast]
   )
@@ -6121,11 +6138,11 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
               setActiveVideoId(msg.id)
             } else {
               showToast(t('chat.buffering_video'))
-              const videoDataUrl = await requestMediaDownload(msg, false)
+              const videoDataUrl = await requestMediaDownload(msg, false, true)
               if (videoDataUrl) {
                 setActiveVideoId(msg.id)
               } else {
-                showToast(t('chat.video_stream_error'))
+                showToast(t('chat.video_stream_error'), 'error')
               }
             }
           }}
@@ -6688,9 +6705,17 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
 
       {/* Toast Notification */}
       {toast && (
-        <div className="absolute top-16 right-6 z-50 px-4 py-2.5 rounded-2xl bg-dark-800/95 border border-primary-500/30 text-xs font-semibold text-white shadow-glow flex items-center gap-2 animate-in fade-in slide-in-from-top-2 duration-150 backdrop-blur-md">
-          <Check className="w-4 h-4 text-accent-emerald shrink-0" />
-          <span>{toast}</span>
+        <div
+          className={`absolute top-16 right-6 z-50 px-4 py-2.5 rounded-2xl bg-dark-800/95 border text-xs font-semibold text-white shadow-glow flex items-center gap-2 animate-in fade-in slide-in-from-top-2 duration-150 backdrop-blur-md ${
+            toast.variant === 'error' ? 'border-red-500/40' : 'border-primary-500/30'
+          }`}
+        >
+          {toast.variant === 'error' ? (
+            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+          ) : (
+            <Check className="w-4 h-4 text-accent-emerald shrink-0" />
+          )}
+          <span>{toast.message}</span>
         </div>
       )}
 
