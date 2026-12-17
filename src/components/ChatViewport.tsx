@@ -8410,8 +8410,8 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                                 msg.chatId,
                                 msg.id,
                                 btn.data || '',
-                                0,
-                                0
+                                undefined,
+                                undefined
                               )
                               if (res?.alert && res.message) alert(res.message)
                               else if (res?.message) showToast(res.message)
