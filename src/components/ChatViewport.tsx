@@ -92,7 +92,7 @@ import {
   MoreVertical,
 } from 'lucide-react'
 import { ModernTooltip } from './ui/ModernTooltip'
-import { DialogItem, MessageItem, ChatDetails, MessageEntityItem, WebPagePreview, InstantViewArticle, CustomEmojiPayload, ForumTopicItem, ScheduledMessageItem, MessageReactionItem, StickerItem, ChannelBoostStatus, AutoDownloadConfig, InlineBotResultsPayload, InlineBotResultItem, QuickReplyShortcutItem, StarGiftItem, SendMediaOptions, RichMessagePayload } from '../types/telegram'
+import { DialogItem, MessageItem, ChatDetails, MessageEntityItem, WebPagePreview, InstantViewArticle, CustomEmojiPayload, ForumTopicItem, SavedDialogItem, ScheduledMessageItem, MessageReactionItem, StickerItem, ChannelBoostStatus, AutoDownloadConfig, InlineBotResultsPayload, InlineBotResultItem, QuickReplyShortcutItem, StarGiftItem, SendMediaOptions, RichMessagePayload } from '../types/telegram'
 import lottie from 'lottie-web'
 import { Avatar } from './Avatar'
 import { VideoPlayer } from './VideoPlayer'
@@ -100,6 +100,7 @@ const InstantViewModal = React.lazy(() => import('./InstantViewModal').then((m) 
 const ExportChatModal = React.lazy(() => import('./ExportChatModal').then((m) => ({ default: m.ExportChatModal })))
 const GroupStatsModal = React.lazy(() => import('./GroupStatsModal').then((m) => ({ default: m.GroupStatsModal })))
 import { ForumTopicsBar } from './ForumTopicsBar'
+import { MonoforumTopicsBar } from './MonoforumTopicsBar'
 const ForumTopicsModal = React.lazy(() => import('./ForumTopicsModal').then((m) => ({ default: m.ForumTopicsModal })))
 const ScheduledMessagesModal = React.lazy(() => import('./ScheduledMessagesModal').then((m) => ({ default: m.ScheduledMessagesModal })))
 import { StickerPickerDrawer } from './StickerPickerDrawer'
@@ -181,13 +182,14 @@ interface ChatViewportProps {
   onSendMessage: (
     text: string,
     replyToMsgId?: number,
-    options?: { silent?: boolean; scheduleDate?: number; entities?: MessageEntityItem[] }
+    options?: { silent?: boolean; scheduleDate?: number; entities?: MessageEntityItem[]; monoforumPeerId?: string }
   ) => void
   onSendMedia?: (
     filePath: string,
     options?: {
       caption?: string
       replyToMsgId?: number
+      monoforumPeerId?: string
       isVoice?: boolean
       duration?: number
       forceDocument?: boolean
@@ -1241,6 +1243,14 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
   const [activeTopicId, setActiveTopicId] = useState<number | null>(null)
   const [isForumTopicsModalOpen, setIsForumTopicsModalOpen] = useState(false)
 
+  // Channel Direct Messages / Monoforum (MTProto messages.getSavedDialogs + messages.getSavedHistory)
+  const [monoforumThreads, setMonoforumThreads] = useState<SavedDialogItem[]>([])
+  const [monoforumLoading, setMonoforumLoading] = useState(false)
+  const [monoforumError, setMonoforumError] = useState<string | null>(null)
+  const [activeMonoforumPeerId, setActiveMonoforumPeerId] = useState<string | null>(null)
+  const [monoforumMessages, setMonoforumMessages] = useState<MessageItem[] | null>(null)
+  const isMonoforumChat = Boolean(chat?.isMonoforum || chatDetails?.isMonoforum)
+
   // Infinite Scroll & Message History Pagination
   const [isLoadingOlder, setIsLoadingOlder] = useState(false)
   const isLoadingOlderRef = useRef(false)
@@ -1376,6 +1386,67 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
         .catch(() => {})
     }
   }, [chat?.accountId, chat?.id, chat?.isGroup, chat?.isForum, chatDetails?.isForum])
+
+  // Fetch Monoforum (Channel Direct Messages) threads when a monoforum chat is opened
+  const loadMonoforumThreads = useCallback(async () => {
+    if (!chat?.accountId || !chat?.id || !isMonoforumChat || !window.guidegram?.getSavedDialogs) {
+      setMonoforumThreads([])
+      setMonoforumError(null)
+      return
+    }
+    setMonoforumLoading(true)
+    setMonoforumError(null)
+    try {
+      const threads = await window.guidegram.getSavedDialogs(chat.accountId, 100, chat.id)
+      setMonoforumThreads(Array.isArray(threads) ? threads : [])
+    } catch (err: any) {
+      setMonoforumError(err?.message || 'Failed to load direct conversations')
+    } finally {
+      setMonoforumLoading(false)
+    }
+  }, [chat?.accountId, chat?.id, isMonoforumChat])
+
+  useEffect(() => {
+    setActiveMonoforumPeerId(null)
+    setMonoforumMessages(null)
+    setMonoforumThreads([])
+    setMonoforumError(null)
+    if (isMonoforumChat) {
+      loadMonoforumThreads()
+    }
+  }, [chat?.accountId, chat?.id, isMonoforumChat, loadMonoforumThreads])
+
+  // Fetch messages for the selected Monoforum user thread and mark it read
+  useEffect(() => {
+    let cancelled = false
+    if (!isMonoforumChat || !activeMonoforumPeerId || !chat?.accountId || !chat?.id || !window.guidegram?.getMessages) {
+      setMonoforumMessages(null)
+      return
+    }
+    setMonoforumMessages([])
+    window.guidegram
+      .getMessages(chat.accountId, chat.id, 60, 0, 0, activeMonoforumPeerId)
+      .then((msgs) => {
+        if (cancelled) return
+        const sorted = Array.isArray(msgs)
+          ? [...msgs].sort((a, b) => (a.date - b.date) || (a.id - b.id))
+          : []
+        setMonoforumMessages(sorted)
+        if (sorted.length > 0 && window.guidegram?.markAsRead) {
+          const maxId = Math.max(...sorted.map((m) => m.id))
+          window.guidegram.markAsRead(chat.accountId, chat.id, maxId, activeMonoforumPeerId).catch(() => {})
+          setMonoforumThreads((prev) =>
+            prev.map((th) => (th.id === activeMonoforumPeerId ? { ...th, unreadCount: 0, unreadMark: false } : th))
+          )
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setMonoforumMessages([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isMonoforumChat, activeMonoforumPeerId, chat?.accountId, chat?.id])
 
   const [isStatsModalOpen, setIsStatsModalOpen] = useState(false)
   const [isSharedMediaOpen, setIsSharedMediaOpen] = useState(false)
@@ -2788,6 +2859,20 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
       )
     }
 
+    // 3b. Channel Direct Messages (Monoforum) active thread view
+    if (isMonoforumChat && activeMonoforumPeerId !== null) {
+      const mergedMap = new Map<number, MessageItem>()
+      for (const m of monoforumMessages || []) {
+        mergedMap.set(m.id, m)
+      }
+      for (const m of result) {
+        if (m.savedPeerId === activeMonoforumPeerId) {
+          mergedMap.set(m.id, m)
+        }
+      }
+      result = Array.from(mergedMap.values()).sort((a, b) => (a.date - b.date) || (a.id - b.id))
+    }
+
     // 4. Saved Messages 2.0 Filters (Source Chat, Reaction Tags, Search Query, Media Type)
     if (chat?.isSavedMessages) {
       const hasSavedFilters = Boolean(
@@ -2839,6 +2924,9 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
     searchQuery,
     searchSenderFilter,
     activeTopicId,
+    isMonoforumChat,
+    activeMonoforumPeerId,
+    monoforumMessages,
     chat?.isSavedMessages,
     savedSourceFilter,
     savedTagFilter,
@@ -3365,9 +3453,13 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
               window.guidegram.sendTyping(chat.accountId, chat.id, typingAction).catch(() => {})
             }
 
+            const targetMonoforumPeerId = isMonoforumChat
+              ? (activeMonoforumPeerId || replyMessage?.savedPeerId || undefined)
+              : undefined
             const sendOptions: SendMediaOptions = {
               caption: fileCaption,
               replyToMsgId: replyId,
+              monoforumPeerId: targetMonoforumPeerId,
               // When compress is true (DEFAULT): forceDocument is false -> sent as photo!
               // When compress is false: forceDocument is true -> sent as uncompressed document!
               forceDocument: !options.compress,
@@ -4382,17 +4474,22 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
           filename: `voice_${Date.now()}.ogg`,
         })
 
+        const voiceMonoforumPeerId = isMonoforumChat
+          ? (activeMonoforumPeerId || replyMessage?.savedPeerId || undefined)
+          : undefined
         if (onSendMedia) {
           await onSendMedia(tempPath, {
             isVoice: true,
             duration,
             replyToMsgId: replyMessage?.id ?? activeTopicId ?? undefined,
+            monoforumPeerId: voiceMonoforumPeerId,
           })
         } else if (chat?.accountId && chat?.id && window.guidegram?.sendMedia) {
           await window.guidegram.sendMedia(chat.accountId, chat.id, tempPath, {
             isVoice: true,
             duration,
             replyToMsgId: replyMessage?.id ?? activeTopicId ?? undefined,
+            monoforumPeerId: voiceMonoforumPeerId,
           })
         }
         setReplyMessage(null)
@@ -4508,10 +4605,14 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
             const typingAction = item.type === 'media' ? 'upload_photo' : 'upload_document'
             window.guidegram.sendTyping(chat.accountId, chat.id, typingAction).catch(() => {})
           }
+          const attachMonoforumPeerId = isMonoforumChat
+            ? (activeMonoforumPeerId || replyMessage?.savedPeerId || undefined)
+            : undefined
           if (onSendMedia) {
             await onSendMedia(item.path, {
               caption: fileCaption,
               replyToMsgId: replyId,
+              monoforumPeerId: attachMonoforumPeerId,
               forceDocument: item.type === 'document',
               silent: options?.silent,
               scheduleDate: options?.scheduleDate,
@@ -4520,6 +4621,7 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
             await window.guidegram.sendMedia(chat.accountId, chat.id, item.path, {
               caption: fileCaption,
               replyToMsgId: replyId,
+              monoforumPeerId: attachMonoforumPeerId,
               forceDocument: item.type === 'document',
               silent: options?.silent,
               scheduleDate: options?.scheduleDate,
@@ -4545,11 +4647,20 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
 
     // Handle standard text message (Feature 15 & 16)
     if (!inputText.trim()) return
+    const targetMonoforumPeerId = isMonoforumChat
+      ? (activeMonoforumPeerId || replyMessage?.savedPeerId || undefined)
+      : undefined
+    if (isMonoforumChat && !targetMonoforumPeerId) {
+      showToast(t('monoforum.select_thread_placeholder'))
+      return
+    }
     const textToSend = inputText.trim()
     const targetReplyId = replyMessage?.id ?? (activeTopicId !== null ? activeTopicId : undefined)
 
     // Build custom_emoji message entities if any custom emojis are attached
-    let finalOptions: any = options
+    let finalOptions: any = targetMonoforumPeerId
+      ? { ...(options || {}), monoforumPeerId: targetMonoforumPeerId }
+      : options
     if (pendingCustomEmojis.length > 0) {
       const entities: MessageEntityItem[] = []
       let searchPos = 0
@@ -4764,16 +4875,21 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
         })
       }
       if (tempPath) {
+        const fileMonoforumPeerId = isMonoforumChat
+          ? (activeMonoforumPeerId || replyMessage?.savedPeerId || undefined)
+          : undefined
         if (onSendMedia) {
           await onSendMedia(tempPath, {
             caption: 'Sent as text file',
             replyToMsgId: replyId,
+            monoforumPeerId: fileMonoforumPeerId,
             forceDocument: true,
           })
         } else if (chat?.accountId && chat?.id && window.guidegram?.sendMedia) {
           await window.guidegram.sendMedia(chat.accountId, chat.id, tempPath, {
             caption: 'Sent as text file',
             replyToMsgId: replyId,
+            monoforumPeerId: fileMonoforumPeerId,
             forceDocument: true,
           })
         }
@@ -7563,6 +7679,18 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
           />
         )}
 
+      {/* Channel Direct Messages (Monoforum) Conversations Bar */}
+      {isMonoforumChat && (
+        <MonoforumTopicsBar
+          threads={monoforumThreads}
+          activePeerId={activeMonoforumPeerId}
+          onSelectPeer={(peerId) => setActiveMonoforumPeerId(peerId)}
+          loading={monoforumLoading}
+          error={monoforumError}
+          onRetry={loadMonoforumThreads}
+        />
+      )}
+
       {/* Saved Messages 2.0 Dual-Pane Filter & Tags Bar */}
       {(chat?.isSavedMessages || isSavedChat) && (
         <SavedMessagesBar
@@ -8277,6 +8405,26 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                           </span>
                         )}
                       </div>
+                    )}
+
+                    {/* Monoforum Thread Badge (All view) */}
+                    {isMonoforumChat && activeMonoforumPeerId === null && msg.savedPeerId && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setActiveMonoforumPeerId(msg.savedPeerId!)
+                        }}
+                        className="mb-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-[10px] font-semibold cursor-pointer transition-colors"
+                      >
+                        <span className="px-1 rounded bg-amber-500/20 text-[9px] font-bold">DM</span>
+                        <span className="truncate max-w-[160px]">
+                          {msg.savedPeerName ||
+                            monoforumThreads.find((th) => th.id === msg.savedPeerId)?.title ||
+                            msg.savedPeerId}
+                        </span>
+                        <ChevronRight className="w-3 h-3 shrink-0" />
+                      </button>
                     )}
 
                     {/* Forwarded Header */}
@@ -10248,12 +10396,15 @@ export const ChatViewport: React.FC<ChatViewportProps> = ({
                     ref={textareaRef}
                     aria-label="Write a message"
                     dir={inputText && inputText.trim() ? (isRTL(inputText) ? 'rtl' : 'ltr') : (isFa ? 'rtl' : 'ltr')}
+                    disabled={Boolean(isMonoforumChat && !activeMonoforumPeerId && !replyMessage?.savedPeerId && !editingMessage)}
                     placeholder={
                       editingMessage
                         ? (editingMessage.mediaType || editingMessage.mediaUrl
                             ? (t('chat.add_caption') || 'Add a caption...')
                             : (t('chat.edit_message') || 'Edit message...'))
-                        : (t('chat.write_message') || 'Write a message... (Enter to send, Shift+Enter for newline, Alt+F to forward)')
+                        : isMonoforumChat && !activeMonoforumPeerId && !replyMessage?.savedPeerId
+                          ? t('monoforum.select_thread_placeholder')
+                          : (t('chat.write_message') || 'Write a message... (Enter to send, Shift+Enter for newline, Alt+F to forward)')
                     }
                     value={inputText}
                     rows={1}

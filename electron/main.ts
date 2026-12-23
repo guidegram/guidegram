@@ -1747,9 +1747,9 @@ function setupIpcHandlers() {
     }
   })
 
-  ipcMain.handle('telegram:get-messages', async (_event, { accountId, chatId, limit, offsetId, addOffset }) => {
+  ipcMain.handle('telegram:get-messages', async (_event, { accountId, chatId, limit, offsetId, addOffset, savedPeerId }) => {
     try {
-      return await accountManager.getMessages(accountId, chatId, limit, offsetId, addOffset)
+      return await accountManager.getMessages(accountId, chatId, limit, offsetId, addOffset, savedPeerId)
     } catch (err: any) {
       Logger.error(`[IPC] getMessages failed:`, err)
       throw err
@@ -2153,8 +2153,8 @@ function setupIpcHandlers() {
     }
   )
 
-  ipcMain.handle('telegram:mark-as-read', async (_event, { accountId, chatId, maxId }) => {
-    return accountManager.markAsRead(accountId, chatId, maxId)
+  ipcMain.handle('telegram:mark-as-read', async (_event, { accountId, chatId, maxId, savedPeerId }) => {
+    return accountManager.markAsRead(accountId, chatId, maxId, savedPeerId)
   })
 
   ipcMain.handle('telegram:mark-all-as-read', async (_event, { accountId }) => {
@@ -3262,9 +3262,9 @@ function setupIpcHandlers() {
     }
   })
 
-  ipcMain.handle('telegram:get-saved-dialogs', async (_event, { accountId, limit }) => {
+  ipcMain.handle('telegram:get-saved-dialogs', async (_event, { accountId, limit, parentPeerId }) => {
     try {
-      return await accountManager.getSavedDialogs(accountId, limit)
+      return await accountManager.getSavedDialogs(accountId, limit, parentPeerId)
     } catch (err: any) {
       Logger.warn(`[IPC] getSavedDialogs error:`, err)
       return []

@@ -2103,6 +2103,7 @@ export const App: React.FC = () => {
         isOutgoing: true,
         isRead: false,
         replyToMsgId: actualReplyTo,
+        savedPeerId: sent?.savedPeerId || options?.monoforumPeerId,
         isSilent: options?.silent,
         entities: sent?.entities || options?.entities,
         replyTo: actualReplyTo
@@ -2205,6 +2206,7 @@ export const App: React.FC = () => {
         isOutgoing: true,
         isRead: false,
         replyToMsgId: options?.replyToMsgId,
+        savedPeerId: sent?.savedPeerId || options?.monoforumPeerId,
         isSilent: options?.silent,
         groupedId: options?.groupedId || sent.groupedId,
         replyTo: options?.replyToMsgId
@@ -2291,6 +2293,7 @@ export const App: React.FC = () => {
         isOutgoing: true,
         isRead: false,
         replyToMsgId: options?.replyToMsgId,
+        savedPeerId: sent?.savedPeerId || options?.monoforumPeerId,
         isSilent: options?.silent,
         groupedId: sent.groupedId || options?.groupedId,
         replyTo: idx === 0 && options?.replyToMsgId

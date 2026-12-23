@@ -193,9 +193,10 @@ const guidegramAPI = {
     chatId: string,
     limit?: number,
     offsetId?: number,
-    addOffset?: number
+    addOffset?: number,
+    savedPeerId?: string
   ): Promise<MessageItem[]> =>
-    ipcRenderer.invoke('telegram:get-messages', { accountId, chatId, limit, offsetId, addOffset }),
+    ipcRenderer.invoke('telegram:get-messages', { accountId, chatId, limit, offsetId, addOffset, savedPeerId }),
   sendMessage: (
     accountId: string,
     chatId: string,
@@ -437,8 +438,8 @@ const guidegramAPI = {
       messageIds,
       options,
     }),
-  markAsRead: (accountId: string, chatId: string, maxId?: number): Promise<void> =>
-    ipcRenderer.invoke('telegram:mark-as-read', { accountId, chatId, maxId }),
+  markAsRead: (accountId: string, chatId: string, maxId?: number, savedPeerId?: string): Promise<void> =>
+    ipcRenderer.invoke('telegram:mark-as-read', { accountId, chatId, maxId, savedPeerId }),
   markAllAsRead: (accountId: string): Promise<{ success: boolean; count: number }> =>
     ipcRenderer.invoke('telegram:mark-all-as-read', { accountId }),
   deleteMessages: (
@@ -926,9 +927,10 @@ const guidegramAPI = {
     ipcRenderer.invoke('telegram:get-stars-transactions', { accountId, offset, limit }),
   getSavedDialogs: (
     accountId: string,
-    limit?: number
+    limit?: number,
+    parentPeerId?: string
   ): Promise<SavedDialogItem[]> =>
-    ipcRenderer.invoke('telegram:get-saved-dialogs', { accountId, limit }),
+    ipcRenderer.invoke('telegram:get-saved-dialogs', { accountId, limit, parentPeerId }),
   getSavedReactionTags: (
     accountId: string
   ): Promise<SavedReactionTagItem[]> =>

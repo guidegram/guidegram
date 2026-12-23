@@ -158,6 +158,9 @@ export interface DialogItem {
   customEmojiStatusId?: string
   isPremium?: boolean
   isForum?: boolean
+  isMonoforum?: boolean
+  linkedMonoforumId?: string
+  broadcastMessagesAllowed?: boolean
   isSponsored?: boolean
   isSponsorChannel?: boolean
   accessHash?: string
@@ -455,6 +458,9 @@ export interface MessageItem {
   isForwarded?: boolean
   forwardFromName?: string
   forwardFromId?: string
+  savedPeerId?: string
+  savedPeerName?: string
+  savedPeerAvatarUrl?: string
   forwardInfo?: {
     fromId?: string
     fromTitle?: string
@@ -625,6 +631,10 @@ export interface ChatDetails {
   isBroadcast?: boolean
   isSupergroup?: boolean
   isForum?: boolean
+  isMonoforum?: boolean
+  linkedMonoforumId?: string
+  broadcastMessagesAllowed?: boolean
+  canManageDirectMessages?: boolean
   isMuted?: boolean
   availableReactions?: string[]
   canReactWithStars?: boolean
@@ -1140,6 +1150,7 @@ export interface OpenFileDialogResult {
 
 export interface SendMessageOptions {
   replyToMsgId?: number
+  monoforumPeerId?: string
   silent?: boolean
   scheduleDate?: number // unix timestamp in milliseconds
   scheduleWhenOnline?: boolean
@@ -1150,6 +1161,7 @@ export interface SendMessageOptions {
 export interface SendMediaOptions {
   caption?: string
   replyToMsgId?: number
+  monoforumPeerId?: string
   isVoice?: boolean
   duration?: number
   forceDocument?: boolean
@@ -1667,6 +1679,11 @@ export interface SavedDialogItem {
   date?: number
   pinned?: boolean
   unreadCount?: number
+  readInboxMaxId?: number
+  readOutboxMaxId?: number
+  unreadMark?: boolean
+  lastMessageText?: string
+  lastMessageDate?: number
   peerType: 'user' | 'chat' | 'channel'
 }
 

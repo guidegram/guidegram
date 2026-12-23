@@ -1814,10 +1814,10 @@ export class MessagingService {
       const resolvedFilters = Array.isArray(filters) ? filters : (filters ? [filters] : [{ _: 'inputMessagesFilterEmpty' }])
       return await holder.client.call({
         _: 'messages.getSearchCounters',
-        'peer': peerId ? await this.resolveInputPeer(accountId, peerId) : undefined,
-        'saved_peer_id': savedPeerIdId ? await this.resolveInputPeer(accountId, savedPeerIdId) : undefined,
-        'top_msg_id': topMsgId,
-        'filters': resolvedFilters,
+        peer: peerId ? await this.resolveInputPeer(accountId, peerId) : undefined,
+        savedPeerId: savedPeerIdId ? await this.resolveInputPeer(accountId, savedPeerIdId) : undefined,
+        topMsgId,
+        filters: resolvedFilters,
       })
     } catch (err) {
       Logger.warn('[MessagingService] messages.getSearchCounters error:', err)
@@ -2330,11 +2330,11 @@ export class MessagingService {
     try {
       return await holder.client.call({
         _: 'messages.getSearchResultsCalendar',
-        'peer': peerId ? await this.resolveInputPeer(accountId, peerId) : undefined,
-        'saved_peer_id': savedPeerIdId ? await this.resolveInputPeer(accountId, savedPeerIdId) : undefined,
-        'filter': filter || { _: 'inputMessagesFilterEmpty' },
-        'offset_id': offsetId,
-        'offset_date': offsetDate,
+        peer: peerId ? await this.resolveInputPeer(accountId, peerId) : undefined,
+        savedPeerId: savedPeerIdId ? await this.resolveInputPeer(accountId, savedPeerIdId) : undefined,
+        filter: filter || { _: 'inputMessagesFilterEmpty' },
+        offsetId: offsetId || 0,
+        offsetDate: offsetDate || 0,
       })
     } catch (err) {
       Logger.warn('[MessagingService] messages.getSearchResultsCalendar error:', err)
@@ -2346,11 +2346,11 @@ export class MessagingService {
     try {
       return await holder.client.call({
         _: 'messages.getSearchResultsPositions',
-        'peer': peerId ? await this.resolveInputPeer(accountId, peerId) : undefined,
-        'saved_peer_id': savedPeerIdId ? await this.resolveInputPeer(accountId, savedPeerIdId) : undefined,
-        'filter': filter || { _: 'inputMessagesFilterEmpty' },
-        'offset_id': offsetId ?? 0,
-        'limit': limit ?? 50,
+        peer: peerId ? await this.resolveInputPeer(accountId, peerId) : undefined,
+        savedPeerId: savedPeerIdId ? await this.resolveInputPeer(accountId, savedPeerIdId) : undefined,
+        filter: filter || { _: 'inputMessagesFilterEmpty' },
+        offsetId: offsetId ?? 0,
+        limit: limit ?? 50,
       })
     } catch (err) {
       Logger.warn('[MessagingService] messages.getSearchResultsPositions error:', err)
@@ -2544,14 +2544,14 @@ export class MessagingService {
     try {
       return await holder.client.call({
         _: 'messages.getUnreadReactions',
-        'peer': peerId ? await this.resolveInputPeer(accountId, peerId) : undefined,
-        'top_msg_id': topMsgId,
-        'saved_peer_id': savedPeerIdId ? await this.resolveInputPeer(accountId, savedPeerIdId) : undefined,
-        'offset_id': offsetId,
-        'add_offset': addOffset,
-        'limit': limit,
-        'max_id': maxId,
-        'min_id': minId,
+        peer: peerId ? await this.resolveInputPeer(accountId, peerId) : undefined,
+        topMsgId,
+        savedPeerId: savedPeerIdId ? await this.resolveInputPeer(accountId, savedPeerIdId) : undefined,
+        offsetId: offsetId || 0,
+        addOffset: addOffset || 0,
+        limit: limit || 50,
+        maxId: maxId || 0,
+        minId: minId || 0,
       })
     } catch (err) {
       Logger.warn('[MessagingService] messages.getUnreadReactions error:', err)
@@ -3050,15 +3050,16 @@ export class MessagingService {
 
   public async getSavedDialogs(holder: RpcClientHolder, accountId: string, excludePinned?: boolean, parentPeerId?: string, offsetDate?: number, offsetId?: number, offsetPeerId?: string, limit?: number, hash?: bigint | number): Promise<any> {
     try {
+      const hVal = hash ? (Long.isLong(hash) ? hash : Long.fromValue(hash as any)) : Long.ZERO
       return await holder.client.call({
         _: 'messages.getSavedDialogs',
-        'exclude_pinned': excludePinned,
-        'parent_peer': parentPeerId ? await this.resolveInputPeer(accountId, parentPeerId) : undefined,
-        'offset_date': offsetDate,
-        'offset_id': offsetId,
-        'offset_peer': offsetPeerId ? await this.resolveInputPeer(accountId, offsetPeerId) : undefined,
-        'limit': limit,
-        'hash': hash,
+        excludePinned: excludePinned ? true : undefined,
+        parentPeer: parentPeerId ? await this.resolveInputPeer(accountId, parentPeerId) : undefined,
+        offsetDate: offsetDate || 0,
+        offsetId: offsetId || 0,
+        offsetPeer: offsetPeerId ? await this.resolveInputPeer(accountId, offsetPeerId) : { _: 'inputPeerEmpty' },
+        limit: limit || 50,
+        hash: hVal,
       })
     } catch (err) {
       Logger.warn('[MessagingService] messages.getSavedDialogs error:', err)
@@ -3068,17 +3069,18 @@ export class MessagingService {
 
   public async getSavedHistory(holder: RpcClientHolder, accountId: string, parentPeerId?: string, peerId?: string, offsetId?: number, offsetDate?: number, addOffset?: number, limit?: number, maxId?: number, minId?: number, hash?: bigint | number): Promise<any> {
     try {
+      const hVal = hash ? (Long.isLong(hash) ? hash : Long.fromValue(hash as any)) : Long.ZERO
       return await holder.client.call({
         _: 'messages.getSavedHistory',
-        'parent_peer': parentPeerId ? await this.resolveInputPeer(accountId, parentPeerId) : undefined,
-        'peer': peerId ? await this.resolveInputPeer(accountId, peerId) : undefined,
-        'offset_id': offsetId,
-        'offset_date': offsetDate,
-        'add_offset': addOffset,
-        'limit': limit,
-        'max_id': maxId,
-        'min_id': minId,
-        'hash': hash,
+        parentPeer: parentPeerId ? await this.resolveInputPeer(accountId, parentPeerId) : undefined,
+        peer: peerId ? await this.resolveInputPeer(accountId, peerId) : undefined,
+        offsetId: offsetId || 0,
+        offsetDate: offsetDate || 0,
+        addOffset: addOffset || 0,
+        limit: limit || 50,
+        maxId: maxId || 0,
+        minId: minId || 0,
+        hash: hVal,
       })
     } catch (err) {
       Logger.warn('[MessagingService] messages.getSavedHistory error:', err)
@@ -3090,11 +3092,11 @@ export class MessagingService {
     try {
       return await holder.client.call({
         _: 'messages.deleteSavedHistory',
-        'parent_peer': parentPeerId ? await this.resolveInputPeer(accountId, parentPeerId) : undefined,
-        'peer': peerId ? await this.resolveInputPeer(accountId, peerId) : undefined,
-        'max_id': maxId,
-        'min_date': minDate,
-        'max_date': maxDate,
+        parentPeer: parentPeerId ? await this.resolveInputPeer(accountId, parentPeerId) : undefined,
+        peer: peerId ? await this.resolveInputPeer(accountId, peerId) : undefined,
+        maxId,
+        minDate,
+        maxDate,
       })
     } catch (err) {
       Logger.warn('[MessagingService] messages.deleteSavedHistory error:', err)
@@ -3647,8 +3649,8 @@ export class MessagingService {
       }
       return await holder.client.call({
         _: 'messages.getSavedDialogsByID',
-        'parent_peer': parentPeerId ? await this.resolveInputPeer(accountId, parentPeerId) : undefined,
-        'ids': resolvedIds,
+        parentPeer: parentPeerId ? await this.resolveInputPeer(accountId, parentPeerId) : undefined,
+        ids: resolvedIds,
       })
     } catch (err) {
       Logger.warn('[MessagingService] messages.getSavedDialogsByID error:', err)

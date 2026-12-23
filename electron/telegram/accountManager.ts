@@ -1512,6 +1512,7 @@ export class AccountManager {
   private auditQueueFloodWaitUntil = new Map<string, number>()
   private contactsFloodWaitUntil = new Map<string, number>()
   private manualDirectAccounts = new Set<string>()
+  private monoforumPeers = new Set<string>()
   private contactPeerIds = new Map<string, Set<string>>()
   private contactItemsMap = new Map<string, Map<string, ContactItem>>()
   private contactNames = new Map<string, string>()
@@ -3295,18 +3296,36 @@ export class AccountManager {
           (holder.info?.id && peerId === holder.info.id.toString())
         )
         const isBot = Boolean(peer.isBot)
+        const isMonoforum =
+          peer.chatType === 'monoforum' ||
+          Boolean((peer as any).raw?.monoforum) ||
+          Boolean((peer as any).monoforum)
+        const rawLinkedMono =
+          (peer as any).monoforumLinkedChatId ??
+          (peer as any).raw?.linkedMonoforumId ??
+          (peer as any).raw?.linked_monoforum_id
+        const linkedMonoforumId = rawLinkedMono ? `-100${Math.abs(Number(rawLinkedMono))}` : undefined
+        const broadcastMessagesAllowed = Boolean(
+          (peer as any).raw?.broadcastMessagesAllowed ||
+          (peer as any).broadcastMessagesAllowed
+        )
+        if (isMonoforum) {
+          this.markKnownMonoforum(accountId, peerId)
+        }
         const isGroup = peer.chatType === 'group' || peer.chatType === 'supergroup' || Boolean(peer.isGroup)
-        const isChannel = peer.chatType === 'channel' || (Boolean(peer.isChannel) && !peer.isGroup)
-        const isBroadcast = isChannel && !isGroup
+        const isChannel = peer.chatType === 'channel' || isMonoforum || (Boolean(peer.isChannel) && !peer.isGroup)
+        const isBroadcast = isChannel && !isGroup && !isMonoforum
 
         const isCreator = Boolean((peer as any).creator || (peer as any).isCreator)
         const peerAdminRights = (peer as any).adminRights || (peer as any).admin_rights
         const isAdmin = isCreator || Boolean(peerAdminRights)
         const canSendMessages = isUser || isSelf
           ? true
-          : isBroadcast
-            ? (isCreator || Boolean(peerAdminRights?.postMessages || (peerAdminRights as any)?.post_messages))
-            : (isCreator || Boolean(peerAdminRights) || !(peer as any).defaultBannedRights?.sendMessages)
+          : isMonoforum
+            ? (isCreator || Boolean(peerAdminRights?.manageDirectMessages || (peerAdminRights as any)?.manage_direct_messages) || !(peer as any).defaultBannedRights?.sendMessages)
+            : isBroadcast
+              ? (isCreator || Boolean(peerAdminRights?.postMessages || (peerAdminRights as any)?.post_messages))
+              : (isCreator || Boolean(peerAdminRights) || !(peer as any).defaultBannedRights?.sendMessages)
 
         const contactName = this.getContactName(accountId, peerId)
         let title = formatEntityName(peer, 'Unknown Chat')
@@ -3544,6 +3563,9 @@ export class AccountManager {
             undefined,
           isPremium: Boolean((peer as any).isPremium),
           isForum: (peer as any).isForum,
+          isMonoforum: isMonoforum || undefined,
+          linkedMonoforumId,
+          broadcastMessagesAllowed: broadcastMessagesAllowed || undefined,
           isSponsored: Boolean((d as any).isSponsored || (d as any).sponsored || (peer as any).isSponsored),
           isSponsorChannel: Boolean((d as any).isSponsored || (d as any).sponsored || (peer as any).isSponsored),
           accessHash: rawAccessHash ? rawAccessHash.toString() : undefined,
@@ -4126,12 +4148,24 @@ export class AccountManager {
     }
   }
 
+  private markKnownMonoforum(accountId: string, chatId: string): void {
+    const clean = String(chatId).replace(/^-100/, '').replace(/^-/, '')
+    this.monoforumPeers.add(`${accountId}_${chatId}`)
+    if (clean) this.monoforumPeers.add(`${accountId}_${clean}`)
+  }
+
+  private isKnownMonoforum(accountId: string, chatId: string): boolean {
+    const clean = String(chatId).replace(/^-100/, '').replace(/^-/, '')
+    return this.monoforumPeers.has(`${accountId}_${chatId}`) || (Boolean(clean) && this.monoforumPeers.has(`${accountId}_${clean}`))
+  }
+
   public async getMessages(
     accountId: string,
     chatId: string,
     limit = 50,
     offsetId = 0,
-    addOffset = 0
+    addOffset = 0,
+    savedPeerId?: string
   ): Promise<MessageItem[]> {
     const holder = this.clients.get(accountId)
     if (!holder?.client) throw new Error(`Account ${accountId} is not connected.`)
@@ -4187,10 +4221,12 @@ export class AccountManager {
           Logger.warn(`[AccountManager] Bot messages fetch fallback warning for ${chatId}:`, botFetchErr)
           res = { messages: [], users: [], chats: [] }
         }
-      } else {
+      } else if (savedPeerId) {
+        const topicPeer = await this.resolveInputPeer(accountId, savedPeerId)
         res = await holder.client.call({
-          _: 'messages.getHistory',
-          peer: inputPeer,
+          _: 'messages.getSavedHistory',
+          parentPeer: inputPeer,
+          peer: topicPeer,
           offsetId: offsetId || 0,
           offsetDate: 0,
           addOffset: addOffset || 0,
@@ -4199,10 +4235,32 @@ export class AccountManager {
           minId: 0,
           hash: Long.ZERO,
         })
+      } else {
+        let shouldTryMonoforumFallback = false
+        try {
+          res = await holder.client.call({
+            _: 'messages.getHistory',
+            peer: inputPeer,
+            offsetId: offsetId || 0,
+            offsetDate: 0,
+            addOffset: addOffset || 0,
+            limit,
+            maxId: 0,
+            minId: 0,
+            hash: Long.ZERO,
+          })
+        } catch (histErr: any) {
+          const errText = String(histErr?.text || histErr?.message || '')
+          if (errText.includes('MONOFORUM') || this.isKnownMonoforum(accountId, chatId)) {
+            shouldTryMonoforumFallback = true
+          } else {
+            throw histErr
+          }
+        }
 
         // Resilience Guard: if offsetId or addOffset resulted in empty messages (e.g. negative addOffset shifted past end of channel),
         // fallback to standard recent history fetch so conversation never opens blank
-        if ((!res?.messages || res.messages.length === 0) && (offsetId > 0 || addOffset !== 0)) {
+        if (!shouldTryMonoforumFallback && (!res?.messages || res.messages.length === 0) && (offsetId > 0 || addOffset !== 0)) {
           try {
             const fallbackRes: any = await holder.client.call({
               _: 'messages.getHistory',
@@ -4219,6 +4277,56 @@ export class AccountManager {
               res = fallbackRes
             }
           } catch (_) {}
+        }
+
+        if (
+          shouldTryMonoforumFallback ||
+          ((!res?.messages || res.messages.length === 0) && this.isKnownMonoforum(accountId, chatId))
+        ) {
+          try {
+            const monoRes: any = await holder.client.call({
+              _: 'messages.getSavedDialogs',
+              parentPeer: inputPeer,
+              offsetDate: 0,
+              offsetId: 0,
+              offsetPeer: { _: 'inputPeerEmpty' },
+              limit: Math.min(100, Math.max(1, limit)),
+              hash: Long.ZERO,
+            })
+            if (monoRes && (Array.isArray(monoRes.messages) || Array.isArray(monoRes.dialogs))) {
+              this.markKnownMonoforum(accountId, chatId)
+              res = {
+                messages: Array.isArray(monoRes.messages) ? [...monoRes.messages] : [],
+                users: Array.isArray(monoRes.users) ? [...monoRes.users] : [],
+                chats: Array.isArray(monoRes.chats) ? [...monoRes.chats] : [],
+              }
+              if (res.messages.length === 0 && Array.isArray(monoRes.dialogs) && monoRes.dialogs.length > 0) {
+                const topDialog = monoRes.dialogs[0]
+                const topPeerId = extractMessagePeerId(topDialog?.peer)
+                if (topPeerId) {
+                  try {
+                    const topTopicRes: any = await holder.client.call({
+                      _: 'messages.getSavedHistory',
+                      parentPeer: inputPeer,
+                      peer: await this.resolveInputPeer(accountId, topPeerId),
+                      offsetId: 0,
+                      offsetDate: 0,
+                      addOffset: 0,
+                      limit: Math.min(50, limit),
+                      maxId: 0,
+                      minId: 0,
+                      hash: Long.ZERO,
+                    })
+                    if (Array.isArray(topTopicRes?.messages)) res.messages.push(...topTopicRes.messages)
+                    if (Array.isArray(topTopicRes?.users)) res.users.push(...topTopicRes.users)
+                    if (Array.isArray(topTopicRes?.chats)) res.chats.push(...topTopicRes.chats)
+                  } catch (_) {}
+                }
+              }
+            }
+          } catch (monoErr) {
+            Logger.warn(`[AccountManager] monoforum getSavedDialogs fallback failed for ${chatId}:`, monoErr)
+          }
         }
       }
 
@@ -4652,11 +4760,19 @@ export class AccountManager {
 
         const entities = parseMtprotoEntities(m.entities)
 
-        let isForwarded = Boolean((m as any).fwdFrom || (m as any).fwd_from || (m as any).savedPeerId || (m as any).saved_peer_id)
+        const isSavedSelfChat =
+          targetChatId === 'me' ||
+          targetChatId === 'self' ||
+          Boolean(holder.info?.id && isPeerMatch(targetChatId, String(holder.info.id)))
+        const rawSavedPeer = (m as any).savedPeerId || (m as any).saved_peer_id
+        let isForwarded = Boolean((m as any).fwdFrom || (m as any).fwd_from || (isSavedSelfChat && rawSavedPeer))
         let forwardFromName: string | undefined = undefined
         let forwardFromId: string | undefined = undefined
         let forwardDate: number | undefined = undefined
         let postAuthor: string | undefined = undefined
+        let msgSavedPeerId: string | undefined = undefined
+        let msgSavedPeerName: string | undefined = undefined
+        let msgSavedPeerAvatarUrl: string | undefined = undefined
 
         const fwd = (m as any).fwdFrom || (m as any).fwd_from
         if (fwd) {
@@ -4686,23 +4802,53 @@ export class AccountManager {
           }
         }
 
-        const rawSavedPeer = (m as any).savedPeerId || (m as any).saved_peer_id
         if (rawSavedPeer) {
           if (rawSavedPeer._ === 'peerChannel') {
             const cid = rawSavedPeer.channelId?.toString()
-            if (!forwardFromId) forwardFromId = `-100${cid}`
+            msgSavedPeerId = `-100${cid}`
             const c = chats.get(cid) || chats.get(rawSavedPeer.channelId)
-            if (c && !forwardFromName) forwardFromName = formatEntityName(c)
+            if (c) {
+              msgSavedPeerName = formatEntityName(c)
+              msgSavedPeerAvatarUrl =
+                this.avatarCache.get(`${accountId}_-100${cid}`) ||
+                this.avatarCache.get(`${accountId}_-${cid}`) ||
+                this.thumbCache.get(`${accountId}_${cid}`) ||
+                extractStrippedThumb(c.photo)
+            }
+            if (isSavedSelfChat) {
+              if (!forwardFromId) forwardFromId = `-100${cid}`
+              if (c && !forwardFromName) forwardFromName = msgSavedPeerName
+            }
           } else if (rawSavedPeer._ === 'peerUser') {
             const uid = rawSavedPeer.userId?.toString()
-            if (!forwardFromId) forwardFromId = uid
+            msgSavedPeerId = uid
             const u = users.get(uid) || users.get(rawSavedPeer.userId)
-            if (u && !forwardFromName) forwardFromName = formatEntityName(u)
+            if (u) {
+              msgSavedPeerName = formatEntityName(u)
+              msgSavedPeerAvatarUrl =
+                this.avatarCache.get(`${accountId}_${uid}`) ||
+                this.thumbCache.get(`${accountId}_${uid}`) ||
+                extractStrippedThumb(u.photo)
+            }
+            if (isSavedSelfChat) {
+              if (!forwardFromId) forwardFromId = uid
+              if (u && !forwardFromName) forwardFromName = msgSavedPeerName
+            }
           } else if (rawSavedPeer._ === 'peerChat') {
             const cid = rawSavedPeer.chatId?.toString()
-            if (!forwardFromId) forwardFromId = `-${cid}`
+            msgSavedPeerId = `-${cid}`
             const c = chats.get(cid) || chats.get(rawSavedPeer.chatId)
-            if (c && !forwardFromName) forwardFromName = formatEntityName(c)
+            if (c) {
+              msgSavedPeerName = formatEntityName(c)
+              msgSavedPeerAvatarUrl =
+                this.avatarCache.get(`${accountId}_-${cid}`) ||
+                this.thumbCache.get(`${accountId}_${cid}`) ||
+                extractStrippedThumb(c.photo)
+            }
+            if (isSavedSelfChat) {
+              if (!forwardFromId) forwardFromId = `-${cid}`
+              if (c && !forwardFromName) forwardFromName = msgSavedPeerName
+            }
           }
         }
 
@@ -4740,6 +4886,9 @@ export class AccountManager {
           isForwarded,
           forwardFromName,
           forwardFromId,
+          savedPeerId: msgSavedPeerId || savedPeerId,
+          savedPeerName: msgSavedPeerName,
+          savedPeerAvatarUrl: msgSavedPeerAvatarUrl,
           forwardInfo,
           groupedId: (m as any).groupedId ? String((m as any).groupedId) : undefined,
           views: typeof (m as any).views === 'number' ? (m as any).views : undefined,
@@ -7060,12 +7209,17 @@ export class AccountManager {
           }
         }
 
-        // Comprehensive forward information (crucial for Saved Messages 2.0)
-        let isForwarded = Boolean((m as any).fwdFrom || (m as any).fwd_from || (m as any).savedPeerId || (m as any).saved_peer_id)
+        // Comprehensive forward information (crucial for Saved Messages 2.0 & Monoforum)
+        const isSavedSelfChat = Boolean(isSelf)
+        const rawSavedPeer = (m as any).savedPeerId || (m as any).saved_peer_id
+        let isForwarded = Boolean((m as any).fwdFrom || (m as any).fwd_from || (isSavedSelfChat && rawSavedPeer))
         let forwardFromName: string | undefined = undefined
         let forwardFromId: string | undefined = undefined
         let forwardDate: number | undefined = undefined
         let postAuthor: string | undefined = undefined
+        let msgSavedPeerId: string | undefined = undefined
+        let msgSavedPeerName: string | undefined = undefined
+        let msgSavedPeerAvatarUrl: string | undefined = undefined
 
         const fwd = (m as any).fwdFrom || (m as any).fwd_from
         if (fwd) {
@@ -7095,23 +7249,53 @@ export class AccountManager {
           }
         }
 
-        const rawSavedPeer = (m as any).savedPeerId || (m as any).saved_peer_id
         if (rawSavedPeer) {
           if (rawSavedPeer._ === 'peerChannel') {
             const cid = rawSavedPeer.channelId?.toString()
-            if (!forwardFromId) forwardFromId = `-100${cid}`
+            msgSavedPeerId = `-100${cid}`
             const c = chats.get(cid)
-            if (c && !forwardFromName) forwardFromName = formatEntityName(c)
+            if (c) {
+              msgSavedPeerName = formatEntityName(c)
+              msgSavedPeerAvatarUrl =
+                this.avatarCache.get(`${accountId}_-100${cid}`) ||
+                this.avatarCache.get(`${accountId}_-${cid}`) ||
+                this.thumbCache.get(`${accountId}_${cid}`) ||
+                extractStrippedThumb(c.photo)
+            }
+            if (isSavedSelfChat) {
+              if (!forwardFromId) forwardFromId = `-100${cid}`
+              if (c && !forwardFromName) forwardFromName = msgSavedPeerName
+            }
           } else if (rawSavedPeer._ === 'peerUser') {
             const uid = rawSavedPeer.userId?.toString()
-            if (!forwardFromId) forwardFromId = uid
+            msgSavedPeerId = uid
             const u = users.get(uid)
-            if (u && !forwardFromName) forwardFromName = formatEntityName(u)
+            if (u) {
+              msgSavedPeerName = formatEntityName(u)
+              msgSavedPeerAvatarUrl =
+                this.avatarCache.get(`${accountId}_${uid}`) ||
+                this.thumbCache.get(`${accountId}_${uid}`) ||
+                extractStrippedThumb(u.photo)
+            }
+            if (isSavedSelfChat) {
+              if (!forwardFromId) forwardFromId = uid
+              if (u && !forwardFromName) forwardFromName = msgSavedPeerName
+            }
           } else if (rawSavedPeer._ === 'peerChat') {
             const cid = rawSavedPeer.chatId?.toString()
-            if (!forwardFromId) forwardFromId = `-${cid}`
+            msgSavedPeerId = `-${cid}`
             const c = chats.get(cid)
-            if (c && !forwardFromName) forwardFromName = formatEntityName(c)
+            if (c) {
+              msgSavedPeerName = formatEntityName(c)
+              msgSavedPeerAvatarUrl =
+                this.avatarCache.get(`${accountId}_-${cid}`) ||
+                this.thumbCache.get(`${accountId}_${cid}`) ||
+                extractStrippedThumb(c.photo)
+            }
+            if (isSavedSelfChat) {
+              if (!forwardFromId) forwardFromId = `-${cid}`
+              if (c && !forwardFromName) forwardFromName = msgSavedPeerName
+            }
           }
         }
 
@@ -7269,6 +7453,9 @@ export class AccountManager {
           isForwarded,
           forwardFromName,
           forwardFromId,
+          savedPeerId: msgSavedPeerId,
+          savedPeerName: msgSavedPeerName,
+          savedPeerAvatarUrl: msgSavedPeerAvatarUrl,
           forwardInfo,
           postAuthor,
           reactions: reactions.length > 0 ? reactions : undefined,
@@ -7898,7 +8085,15 @@ export class AccountManager {
         const isCreator = Boolean(c?.creator || (c as any)?.isCreator)
         const adminRights = c?.adminRights || (c as any)?.admin_rights
         const isAdmin = isCreator || Boolean(adminRights)
-        const isSupergroup = !c?.broadcast
+        const isMonoforum = Boolean(c?.monoforum)
+        const rawLinkedMonoId = c?.linkedMonoforumId ?? (c as any)?.linked_monoforum_id
+        const linkedMonoforumId = rawLinkedMonoId ? `-100${Math.abs(Number(rawLinkedMonoId))}` : undefined
+        const broadcastMessagesAllowed = Boolean(c?.broadcastMessagesAllowed ?? (c as any)?.broadcast_messages_allowed)
+        const canManageDirectMessages = isCreator || Boolean(adminRights?.manageDirectMessages || (adminRights as any)?.manage_direct_messages)
+        if (isMonoforum) {
+          this.markKnownMonoforum(accountId, chatId)
+        }
+        const isSupergroup = !c?.broadcast && !isMonoforum
         const canManageCalls = isCreator || Boolean(adminRights?.manageCall || (adminRights as any)?.manage_call)
         const canManageTopics = isCreator || Boolean(adminRights?.manageTopics || (adminRights as any)?.manage_topics)
         const canViewAdminLog = isCreator || Boolean(res.fullChat?.canViewAdminLog || (res.fullChat as any)?.can_view_admin_log || adminRights)
@@ -7912,9 +8107,11 @@ export class AccountManager {
           adminRights?.addAdmins || (adminRights as any)?.add_admins ||
           adminRights?.other
         )
-        const canPostMessages = c?.broadcast
-          ? (isCreator || Boolean(adminRights?.postMessages || (adminRights as any)?.post_messages))
-          : (isCreator || Boolean(adminRights) || !c?.defaultBannedRights?.sendMessages)
+        const canPostMessages = isMonoforum
+          ? (canManageDirectMessages || !c?.defaultBannedRights?.sendMessages)
+          : c?.broadcast
+            ? (isCreator || Boolean(adminRights?.postMessages || (adminRights as any)?.post_messages))
+            : (isCreator || Boolean(adminRights) || !c?.defaultBannedRights?.sendMessages)
 
         const rawLinkedId = res.fullChat?.linkedChatId
         const linkedChatId = rawLinkedId && rawLinkedId !== 0 ? `-100${rawLinkedId}` : undefined
@@ -7928,8 +8125,8 @@ export class AccountManager {
           username: c?.username || undefined,
           about: res.fullChat?.about,
           membersCount: res.fullChat?.participantsCount,
-          isChannel: !!c?.broadcast,
-          isBroadcast: !!c?.broadcast,
+          isChannel: Boolean(c?.broadcast || isMonoforum),
+          isBroadcast: Boolean(c?.broadcast && !isMonoforum),
           isGroup: isSupergroup,
           isSupergroup,
           isUser: false,
@@ -7939,6 +8136,10 @@ export class AccountManager {
           canReactWithStars,
           verified: !!c?.verified,
           isForum: !!c?.forum,
+          isMonoforum: isMonoforum || undefined,
+          linkedMonoforumId,
+          broadcastMessagesAllowed: broadcastMessagesAllowed || undefined,
+          canManageDirectMessages: canManageDirectMessages || undefined,
           hasGroupCall,
           groupCallId,
           groupCallAccessHash,
@@ -8865,12 +9066,16 @@ export class AccountManager {
         : undefined
 
     const tlEntities = formatMtprotoEntities(options?.entities)
+    const monoforumTopicPeer = options?.monoforumPeerId
+      ? await this.resolveInputPeer(accountId, options.monoforumPeerId)
+      : undefined
 
     try {
-      // First attempt using mtcute's high-level sendText (automatically handles entities, drafts, schedule)
+      // First attempt using mtcute's high-level sendText (automatically handles entities, drafts, schedule, monoforum)
       const sendTextPayload = tlEntities ? { text, entities: tlEntities } : text
       const sentMsg: any = await holder.client.sendText(inputPeer as any, sendTextPayload as any, {
         replyTo: actualReplyTo,
+        toMonoforumPeer: monoforumTopicPeer,
         silent: options?.silent,
         schedule: targetSchedule ? (targetSchedule === 0x7ffffffe ? 0x7ffffffe : new Date(targetSchedule * 1000)) : undefined,
         entities: tlEntities,
@@ -8882,15 +9087,22 @@ export class AccountManager {
     } catch (sendErr: any) {
       Logger.warn(`[AccountManager] client.sendText fallback to messages.sendMessage for ${chatId}:`, sendErr?.message || sendErr)
       const randomId = toLong(Math.floor(Math.random() * 10000000000))
+      const replyToPayload = actualReplyTo
+        ? {
+            _: 'inputReplyToMessage' as const,
+            replyToMsgId: actualReplyTo,
+            ...(monoforumTopicPeer ? { monoforumPeerId: monoforumTopicPeer } : {}),
+          }
+        : monoforumTopicPeer
+          ? { _: 'inputReplyToMonoForum' as const, monoforumPeerId: monoforumTopicPeer }
+          : undefined
       const res: any = await holder.client.call({
         _: 'messages.sendMessage',
         peer: inputPeer,
         message: text,
         randomId,
         entities: tlEntities,
-        replyTo: actualReplyTo
-          ? { _: 'inputReplyToMessage', replyToMsgId: actualReplyTo }
-          : undefined,
+        replyTo: replyToPayload,
         silent: options?.silent,
         scheduleDate: targetSchedule,
       })
@@ -8915,6 +9127,7 @@ export class AccountManager {
       date: itemDate,
       isOutgoing: true,
       replyToMsgId: actualReplyTo,
+      savedPeerId: options?.monoforumPeerId,
       entities: options?.entities,
     }
     const currTop = this.topMessageIds.get(`${accountId}_${chatId}`) || 0
@@ -9660,9 +9873,13 @@ export class AccountManager {
       media.spoiler = true
     }
 
+    const monoforumTopicPeer = options?.monoforumPeerId
+      ? await this.resolveInputPeer(accountId, options.monoforumPeerId)
+      : undefined
     const uploaded = await holder.client.sendMedia(targetPeer as any, media, {
       caption: options?.caption,
       replyTo: options?.replyToMsgId,
+      toMonoforumPeer: monoforumTopicPeer,
       silent: options?.silent,
       schedule: options?.scheduleDate ? Math.floor(options.scheduleDate / 1000) : undefined,
       workers: 4,
@@ -9682,6 +9899,7 @@ export class AccountManager {
       text: options?.caption || '',
       date: Math.floor(Date.now() / 1000),
       isOutgoing: true,
+      savedPeerId: options?.monoforumPeerId,
       mediaType: mediaType === 'voice' ? 'voice' : options?.forceDocument ? 'document' : (isImage ? 'photo' : isVideo ? 'video' : isAudio ? 'audio' : 'document'),
       isVoice: options?.isVoice,
       mediaFileName: path.basename(filePath),
@@ -9931,7 +10149,7 @@ export class AccountManager {
     }
   }
 
-  public async markAsRead(accountId: string, chatId: string, maxId?: number): Promise<void> {
+  public async markAsRead(accountId: string, chatId: string, maxId?: number, savedPeerId?: string): Promise<void> {
     const holder = this.clients.get(accountId)
     if (!holder?.client) throw new Error(`Account ${accountId} is not connected.`)
     const client = holder.client
@@ -9939,6 +10157,17 @@ export class AccountManager {
     try {
       const inputPeer = await this.resolveInputPeer(accountId, chatId)
       const targetMaxId = typeof maxId === 'number' && maxId > 0 ? maxId : 2147483647
+
+      if (savedPeerId) {
+        const topicPeer = await this.resolveInputPeer(accountId, savedPeerId)
+        await client.call({
+          _: 'messages.readSavedHistory',
+          parentPeer: inputPeer,
+          peer: topicPeer,
+          maxId: targetMaxId,
+        })
+        return
+      }
 
       if (inputPeer._ === 'inputPeerChannel') {
         await client.call({
@@ -10551,14 +10780,17 @@ export class AccountManager {
 
   public async getSavedDialogs(
     accountId: string,
-    limit = 50
+    limit = 50,
+    parentPeerId?: string
   ): Promise<SavedDialogItem[]> {
     const holder = this.clients.get(accountId)
     if (!holder?.client) return []
 
     try {
+      const parentPeer = parentPeerId ? await this.resolveInputPeer(accountId, parentPeerId) : undefined
       const res: any = await holder.client.call({
         _: 'messages.getSavedDialogs',
+        parentPeer,
         offsetDate: 0,
         offsetId: 0,
         offsetPeer: { _: 'inputPeerEmpty' },
@@ -10572,6 +10804,7 @@ export class AccountManager {
 
       const chatMap = new Map<string, any>()
       const userMap = new Map<string, any>()
+      const msgMap = new Map<number, any>()
       if (Array.isArray(res.chats)) {
         for (const c of res.chats) {
           const cid = c.id?.toString()
@@ -10592,46 +10825,83 @@ export class AccountManager {
           }
         }
       }
+      if (Array.isArray(res.messages)) {
+        for (const m of res.messages) {
+          if (m && typeof m.id === 'number') {
+            msgMap.set(m.id, m)
+          }
+        }
+      }
 
       const items: SavedDialogItem[] = []
       for (const d of res.dialogs) {
+        if (!d || (d._ !== 'savedDialog' && d._ !== 'monoForumDialog')) continue
         let peerId = ''
         let title = 'Saved Chat'
         let username: string | undefined
+        let avatarUrl: string | undefined
         let peerType: 'user' | 'chat' | 'channel' = 'user'
 
         if (d.peer?._ === 'peerUser') {
-          peerId = d.peer.userId?.toString()
+          const rawId = d.peer.userId?.toString()
+          peerId = rawId
           peerType = 'user'
-          const user = userMap.get(peerId)
+          const user = userMap.get(rawId)
           if (user) {
             title = [user.firstName, user.lastName].filter(Boolean).join(' ') || user.username || 'User'
             username = user.username
+            avatarUrl =
+              this.avatarCache.get(`${accountId}_${rawId}`) ||
+              this.thumbCache.get(`${accountId}_${rawId}`) ||
+              extractStrippedThumb(user.photo)
           }
         } else if (d.peer?._ === 'peerChannel') {
-          peerId = d.peer.channelId?.toString()
+          const rawId = d.peer.channelId?.toString()
+          peerId = `-100${rawId}`
           peerType = 'channel'
-          const channel = chatMap.get(peerId)
+          const channel = chatMap.get(rawId)
           if (channel) {
             title = channel.title || 'Channel'
             username = channel.username
+            avatarUrl =
+              this.avatarCache.get(`${accountId}_-100${rawId}`) ||
+              this.avatarCache.get(`${accountId}_-${rawId}`) ||
+              this.thumbCache.get(`${accountId}_${rawId}`) ||
+              extractStrippedThumb(channel.photo)
           }
         } else if (d.peer?._ === 'peerChat') {
-          peerId = d.peer.chatId?.toString()
+          const rawId = d.peer.chatId?.toString()
+          peerId = `-${rawId}`
           peerType = 'chat'
-          const chat = chatMap.get(peerId)
+          const chat = chatMap.get(rawId)
           if (chat) {
             title = chat.title || 'Group'
+            avatarUrl =
+              this.avatarCache.get(`${accountId}_-${rawId}`) ||
+              this.thumbCache.get(`${accountId}_${rawId}`) ||
+              extractStrippedThumb(chat.photo)
           }
         }
+
+        const topMsgId = typeof d.topMessage === 'number' ? d.topMessage : Number(d.topMessage || 0)
+        const topMsg = topMsgId ? msgMap.get(topMsgId) : undefined
+        const lastMessageDate = topMsg?.date ? (topMsg.date < 1e11 ? topMsg.date * 1000 : topMsg.date) : undefined
+        const lastMessageText = topMsg?.message || (topMsg?.media ? '[Media]' : undefined)
 
         items.push({
           id: peerId,
           title,
           username,
+          avatarUrl,
           pinned: Boolean(d.pinned),
           unreadCount: d.unreadCount || 0,
+          readInboxMaxId: typeof d.readInboxMaxId === 'number' ? d.readInboxMaxId : undefined,
+          readOutboxMaxId: typeof d.readOutboxMaxId === 'number' ? d.readOutboxMaxId : undefined,
+          unreadMark: Boolean(d.unreadMark),
           topMessage: d.topMessage ? d.topMessage.toString() : undefined,
+          lastMessageText,
+          lastMessageDate,
+          date: lastMessageDate,
           peerType,
         })
       }
