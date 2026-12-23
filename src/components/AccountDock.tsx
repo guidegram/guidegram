@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import { Plus, Shield, Inbox, Settings, Bot, Smartphone, Wallet, ExternalLink, Copy, Check } from 'lucide-react'
 import { AccountInfo } from '../types/telegram'
 import { Avatar } from './Avatar'
@@ -47,6 +48,7 @@ export const AccountDock: React.FC<AccountDockProps> = ({
   const [isToolsHubOpen, setIsToolsHubOpen] = useState(false)
   const [hoveredTooltip, setHoveredTooltip] = useState<{
     y: number
+    anchorBottom?: number
     title: string
     subtitle?: string
     badge?: string
@@ -58,8 +60,10 @@ export const AccountDock: React.FC<AccountDockProps> = ({
     info: { title: string; subtitle?: string; badge?: string; hotkey?: string }
   ) => {
     const rect = el.getBoundingClientRect()
+    const nearBottom = window.innerHeight - rect.bottom < 80
     setHoveredTooltip({
-      y: rect.top + rect.height / 2,
+      y: Math.max(44, Math.min(window.innerHeight - 48, rect.top + rect.height / 2)),
+      anchorBottom: nearBottom ? Math.max(12, window.innerHeight - rect.bottom) : undefined,
       ...info,
     })
   }
@@ -574,31 +578,41 @@ export const AccountDock: React.FC<AccountDockProps> = ({
         </div>
       )}
 
-      {/* Floating In-DOM Tooltip (Zero Native Win32 Z-Order Glitches) */}
-      {hoveredTooltip && !contextMenu && (
-        <div
-          style={{ top: `${hoveredTooltip.y}px`, left: '80px' }}
-          className="fixed z-[998] -translate-y-1/2 pointer-events-none px-3 py-2 rounded-xl gg-tooltip-surface flex flex-col gap-0.5 min-w-[150px] max-w-[280px] animate-in fade-in zoom-in-95 duration-100 select-none"
-        >
-          <div className="flex items-center gap-2 justify-between">
-            <span className="text-xs font-bold text-gray-100 truncate">{hoveredTooltip.title}</span>
-            {hoveredTooltip.badge && (
-              <span className="text-[9px] font-bold px-1.5 py-0.5 bg-primary-600/80 text-white rounded">
-                {hoveredTooltip.badge}
-              </span>
-            )}
-          </div>
-          {hoveredTooltip.subtitle && (
-            <span className="text-[11px] text-gray-400 font-mono truncate">{hoveredTooltip.subtitle}</span>
-          )}
-          {hoveredTooltip.hotkey && (
-            <div className="text-[10px] text-accent-cyan/90 border-t border-white/5 pt-1 mt-0.5 flex items-center gap-1">
-              <span>💡</span>
-              <span>{hoveredTooltip.hotkey}</span>
+      {/* Floating In-DOM Tooltip (Portal + Viewport Clamping) */}
+      {hoveredTooltip &&
+        !contextMenu &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            style={
+              hoveredTooltip.anchorBottom !== undefined
+                ? { bottom: `${hoveredTooltip.anchorBottom}px`, left: '80px' }
+                : { top: `${hoveredTooltip.y}px`, left: '80px' }
+            }
+            className={`fixed z-[9999] ${
+              hoveredTooltip.anchorBottom !== undefined ? '' : '-translate-y-1/2'
+            } pointer-events-none px-3 py-2 rounded-xl gg-tooltip-surface flex flex-col gap-0.5 min-w-[150px] max-w-[280px] animate-in fade-in zoom-in-95 duration-100 select-none`}
+          >
+            <div className="flex items-center gap-2 justify-between">
+              <span className="text-xs font-bold text-gray-100 truncate">{hoveredTooltip.title}</span>
+              {hoveredTooltip.badge && (
+                <span className="text-[9px] font-bold px-1.5 py-0.5 bg-primary-600/80 text-white rounded">
+                  {hoveredTooltip.badge}
+                </span>
+              )}
             </div>
-          )}
-        </div>
-      )}
+            {hoveredTooltip.subtitle && (
+              <span className="text-[11px] text-gray-400 font-mono truncate">{hoveredTooltip.subtitle}</span>
+            )}
+            {hoveredTooltip.hotkey && (
+              <div className="text-[10px] text-accent-cyan/90 border-t border-white/5 pt-1 mt-0.5 flex items-center gap-1">
+                <span>💡</span>
+                <span>{hoveredTooltip.hotkey}</span>
+              </div>
+            )}
+          </div>,
+          document.body
+        )}
 
       {/* Account Right-Click Context Menu */}
       {contextMenu && (
