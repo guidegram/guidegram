@@ -2013,9 +2013,24 @@ export class AccountManager {
         networkReconnectManager.onAccountConnected(updatedInfo.id)
         this.onEventCallback?.('telegram:account-updated', { account: updatedInfo })
 
-        // Proactively audit contacts in background (staggered to avoid CPU/IPC spikes across many accounts)
+        // Proactively reconcile dialogs and contacts in background (staggered to avoid CPU/IPC spikes across many accounts)
         if (!isBot) {
           const idx = Array.from(this.clients.keys()).indexOf(updatedInfo.id)
+          const dialogSyncDelayMs = 2500 + Math.max(0, idx) * 1500
+          const dialogSyncTimer = setTimeout(() => {
+            this.getDialogs(updatedInfo.id, 50)
+              .then((freshDialogs) => {
+                if (freshDialogs && freshDialogs.length > 0) {
+                  this.onEventCallback?.('telegram:dialogs-updated', {
+                    accountId: updatedInfo.id,
+                    dialogs: freshDialogs,
+                  })
+                }
+              })
+              .catch(() => {})
+          }, dialogSyncDelayMs)
+          if (dialogSyncTimer.unref) dialogSyncTimer.unref()
+
           const delayMs = 4000 + Math.max(0, idx) * 2500
           const auditTimer = setTimeout(() => {
             this.syncAndAuditContacts(updatedInfo.id).catch(() => {})
@@ -3596,17 +3611,17 @@ export class AccountManager {
 
             let avatarUrl: string | undefined = undefined
             if (!isSelf) {
-              const diskCand = path.join(this.avatarsDir, `avatar_${accountId}_${cId}.jpg`)
-              if (fs.existsSync(diskCand)) {
-                try {
-                  avatarUrl = `data:image/jpeg;base64,${fs.readFileSync(diskCand).toString('base64')}`
-                } catch (_) {}
-              }
-              if (!avatarUrl) {
-                avatarUrl = this.avatarCache.get(`${accountId}_${cId}`) || this.avatarCache.get(`${accountId}_${cleanCId}`)
-              }
+              avatarUrl = this.avatarCache.get(`${accountId}_${cId}`) || this.avatarCache.get(`${accountId}_${cleanCId}`)
               if (!avatarUrl && existingCached?.avatarUrl) {
                 avatarUrl = existingCached.avatarUrl
+              }
+              if (!avatarUrl) {
+                const diskCand = path.join(this.avatarsDir, `avatar_${accountId}_${cId}.jpg`)
+                if (fs.existsSync(diskCand)) {
+                  try {
+                    avatarUrl = `data:image/jpeg;base64,${fs.readFileSync(diskCand).toString('base64')}`
+                  } catch (_) {}
+                }
               }
               if (!avatarUrl && incomingMsg?.senderAvatarUrl) {
                 avatarUrl = incomingMsg.senderAvatarUrl
@@ -3706,8 +3721,10 @@ export class AccountManager {
           }
           const fullCached = Array.from(mergedMap.values())
           this.store.saveDialogsCache(accountId, fullCached)
+          swrCache.set(`${accountId}_dialogs`, fullCached, 30_000, 300_000)
         } catch (_) {
           this.store.saveDialogsCache(accountId, dialogs)
+          swrCache.set(`${accountId}_dialogs`, dialogs, 30_000, 300_000)
         }
         // Background prefetch crystal-clear high-res avatars for top visible dialogs
         this.prefetchAvatars(accountId, dialogs.slice(0, 40))
@@ -19312,6 +19329,7 @@ export class AccountManager {
                 })
                 if (changed) {
                   this.store.saveDialogsCache(accountId, next)
+                  swrCache.set(`${accountId}_dialogs`, next, 30_000, 300_000)
                 }
               }
             } catch (_) {}
@@ -19463,6 +19481,7 @@ export class AccountManager {
                 })
                 if (changed) {
                   this.store.saveDialogsCache(accountId, next)
+                  swrCache.set(`${accountId}_dialogs`, next, 30_000, 300_000)
                 }
               }
             } catch (_) {}

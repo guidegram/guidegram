@@ -1677,7 +1677,7 @@ export const App: React.FC = () => {
       }
 
       // Snappy initial fetch (80 dialogs = 1 network chunk, <400ms)
-      const initialLimit = hasCached ? 150 : 80
+      const initialLimit = 80
       const dialogs = await window.guidegram.getDialogs(accountId, initialLimit)
       
       setDialogsByAccount((prev) => {

@@ -28,6 +28,7 @@ export class SessionStore {
   private saveBotChatsTimers: Map<string, NodeJS.Timeout> = new Map()
   private saveDialogsTimers: Map<string, NodeJS.Timeout> = new Map()
   private pendingDialogsToSave: Map<string, DialogItem[]> = new Map()
+  private dialogsMemoryCache: Map<string, DialogItem[]> = new Map()
   private saveConfigTimer: NodeJS.Timeout | null = null
   private isConfigDirty = false
 
@@ -425,6 +426,13 @@ export class SessionStore {
       // Safe fallback
     }
     this.config.accounts = this.config.accounts.filter(a => a.id !== accountId)
+    this.dialogsMemoryCache.delete(accountId)
+    this.pendingDialogsToSave.delete(accountId)
+    const pendingTimer = this.saveDialogsTimers.get(accountId)
+    if (pendingTimer) {
+      clearTimeout(pendingTimer)
+      this.saveDialogsTimers.delete(accountId)
+    }
     this.saveConfig()
   }
 
@@ -1627,6 +1635,7 @@ export class SessionStore {
    */
   public saveDialogsCache(accountId: string, dialogs: DialogItem[]): void {
     if (!accountId || !Array.isArray(dialogs) || dialogs.length === 0) return
+    this.dialogsMemoryCache.set(accountId, dialogs)
     this.pendingDialogsToSave.set(accountId, dialogs)
 
     if (this.saveDialogsTimers.has(accountId)) return
@@ -1666,10 +1675,11 @@ export class SessionStore {
           }
         })
 
+        const payloadJson = JSON.stringify(dataToSave)
         const tempPath = `${filePath}.tmp.${Date.now()}`
-        await fs.promises.writeFile(tempPath, JSON.stringify(dataToSave), 'utf-8')
+        await fs.promises.writeFile(tempPath, payloadJson, 'utf-8')
         await fs.promises.rename(tempPath, filePath).catch(async () => {
-          await fs.promises.writeFile(filePath, JSON.stringify(dataToSave), 'utf-8')
+          await fs.promises.writeFile(filePath, payloadJson, 'utf-8')
         })
       } catch (err) {
         console.error(`[SessionStore] Failed to save dialogs cache for ${accountId}:`, err)
@@ -1708,6 +1718,14 @@ export class SessionStore {
    */
   public loadDialogsCache(accountId: string): DialogItem[] {
     if (!accountId) return []
+    const pending = this.pendingDialogsToSave.get(accountId)
+    if (pending && pending.length > 0) {
+      return pending
+    }
+    const memCached = this.dialogsMemoryCache.get(accountId)
+    if (memCached && memCached.length > 0) {
+      return memCached
+    }
     try {
       const filePath = path.join(this.cacheDir, `dialogs_${accountId}.json`)
       if (fs.existsSync(filePath)) {
@@ -1715,7 +1733,7 @@ export class SessionStore {
         const parsed = JSON.parse(raw)
         if (Array.isArray(parsed)) {
           const avatarsDir = path.join(this.dataDir, 'avatars')
-          return parsed.map((d: DialogItem, idx: number) => {
+          const hydrated = parsed.map((d: DialogItem, idx: number) => {
             const isSelf = d.id === accountId || d.id === 'self' || d.id === 'me'
             if (isSelf) {
               d.title = 'Saved Messages'
@@ -1723,7 +1741,7 @@ export class SessionStore {
               d.isContact = false
               d.isUser = true
             }
-            // Only probe and load disk avatar base64 synchronously for the top 30 visible dialogs to avoid event loop stalls
+            // Only probe and load disk avatar base64 synchronously for the top 30 visible dialogs on cold load
             if (idx < 30 && (!d.avatarUrl || d.avatarUrl.length < 2000)) {
               const cleanId = String(d.id).replace(/^-100/, '').replace(/^-/, '')
               const candidates = [
@@ -1746,6 +1764,8 @@ export class SessionStore {
             }
             return d
           })
+          this.dialogsMemoryCache.set(accountId, hydrated)
+          return hydrated
         }
       }
     } catch (err) {
