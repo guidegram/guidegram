@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { WebrtcSecurityGuard } from '../electron/webrtcSecurityGuard.ts'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 test('Phase 26: WebRTC Media Constraints & IP Leak Prevention Verification', async (t) => {
   await t.test('1. Verify applyCommandLineSwitches policy selection', () => {
@@ -86,7 +87,7 @@ test('Phase 26: WebRTC Media Constraints & IP Leak Prevention Verification', asy
   })
 
   await t.test('5. Verify electron/main.ts incorporates WebrtcSecurityGuard', () => {
-    const mainSource = fs.readFileSync(path.resolve('electron/main.ts'), 'utf-8')
+    const mainSource = readSourceTree(path.resolve('electron/main.ts'))
     assert.ok(mainSource.includes('WebrtcSecurityGuard.applyCommandLineSwitches'), 'main.ts must call applyCommandLineSwitches')
   })
 })

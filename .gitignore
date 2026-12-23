@@ -13,6 +13,8 @@ release/
 build/
 out/
 crash_dumps/
+target/
+native/*.node
 
 # Portable User Data & Telegram Sessions (Crucial: Keep local sessions confidential)
 data/

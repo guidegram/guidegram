@@ -1,6 +1,7 @@
 import assert from 'node:assert'
 import fs from 'node:fs'
 import path from 'node:path'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 console.log('====================================================')
 console.log('Running Milestone 3 Empirical Stress & Boundary Tests')
@@ -616,29 +617,29 @@ runTest('3.6: SSRF protection intercepts HTTP 30x redirects targeting internal I
 console.log('\n[SUITE 4] Source Code Integrity & AST Pattern Checks')
 
 runTest('4.1: ChatViewport.tsx contains Drag-and-Drop state, overlay container and dual drop zones', () => {
-  const code = fs.readFileSync('src/components/ChatViewport.tsx', 'utf8')
+  const code = readSourceTree('src/components/ChatViewport.tsx')
   assert.ok(code.includes('dragDepthRef = useRef(0)'), 'dragDepthRef must exist')
   assert.ok(code.includes('const [isDraggingOver, setIsDraggingOver] = useState(false)'), 'isDraggingOver state must exist')
-  assert.ok(code.includes('onDragEnter={handleDragEnter}'), 'handleDragEnter must be attached to container')
-  assert.ok(code.includes('onDragOver={handleDragOver}'), 'handleDragOver must be attached to container')
-  assert.ok(code.includes('onDragLeave={handleDragLeave}'), 'handleDragLeave must be attached to container')
-  assert.ok(code.includes('onDrop={(e) => handleDrop(e)}'), 'handleDrop must be attached to container')
-  assert.ok(code.includes("handleDrop(e, 'media')"), 'Dual drop zone Quick Media must exist')
-  assert.ok(code.includes("handleDrop(e, 'document')"), 'Dual drop zone Without Compression must exist')
+  assert.ok(/onDragEnter=\{(?:sendActions\.)?handleDragEnter\}/.test(code), 'handleDragEnter must be attached to container')
+  assert.ok(/onDragOver=\{(?:sendActions\.)?handleDragOver\}/.test(code), 'handleDragOver must be attached to container')
+  assert.ok(/onDragLeave=\{(?:sendActions\.)?handleDragLeave\}/.test(code), 'handleDragLeave must be attached to container')
+  assert.ok(/onDrop=\{\(e\)\s*=>\s*(?:sendActions\.)?handleDrop\(e\)\}/.test(code), 'handleDrop must be attached to container')
+  assert.ok(/(?:handleDrop|onDrop)\(e,\s*'media'\)/.test(code), 'Dual drop zone Quick Media must exist')
+  assert.ok(/(?:handleDrop|onDrop)\(e,\s*'document'\)/.test(code), 'Dual drop zone Without Compression must exist')
 })
 
 runTest('4.2: ChatViewport.tsx contains LinkPreviewCard, ComposerLinkPreviewBar and extractFirstUrl', () => {
-  const code = fs.readFileSync('src/components/ChatViewport.tsx', 'utf8')
-  assert.ok(code.includes('function extractFirstUrl(text: string)'), 'extractFirstUrl must exist')
-  assert.ok(code.includes('const LinkPreviewCard: React.FC<LinkPreviewCardProps>'), 'LinkPreviewCard component must exist')
-  assert.ok(code.includes('const ComposerLinkPreviewBar: React.FC<ComposerLinkPreviewBarProps>'), 'ComposerLinkPreviewBar component must exist')
+  const code = readSourceTree('src/components/ChatViewport.tsx')
+  assert.ok(/(?:export\s+)?function extractFirstUrl\(text: string\)/.test(code), 'extractFirstUrl must exist')
+  assert.ok(/(?:export\s+)?const LinkPreviewCard: React\.FC<LinkPreviewCardProps>/.test(code), 'LinkPreviewCard component must exist')
+  assert.ok(/(?:export\s+)?const ComposerLinkPreviewBar: React\.FC<ComposerLinkPreviewBarProps>/.test(code), 'ComposerLinkPreviewBar component must exist')
   assert.ok(code.includes('<LinkPreviewCard'), 'LinkPreviewCard must be rendered in message bubble')
   assert.ok(code.includes('<ComposerLinkPreviewBar'), 'ComposerLinkPreviewBar must be rendered in input area')
-  assert.ok(code.includes('onSafeOpen(preview.url || url)'), 'Link preview clicks must route through safe opener')
+  assert.ok(code.includes('onSafeOpen(preview.url || url)') || code.includes('onSafeOpen(targetUrl)'), 'Link preview clicks must route through safe opener')
 })
 
 runTest('4.3: electron/telegram/accountManager.ts contains parallelDownloadDocument and ProgressThrottler', () => {
-  const code = fs.readFileSync('electron/telegram/accountManager.ts', 'utf8')
+  const code = readSourceTree('electron/telegram/accountManager.ts')
   assert.ok(code.includes('export async function parallelDownloadDocument('), 'parallelDownloadDocument must be exported')
   assert.ok(code.includes('export class ProgressThrottler'), 'ProgressThrottler class must be exported')
   assert.ok(code.includes('workers: 4'), 'sendMedia must use 4 upload workers')
@@ -646,33 +647,33 @@ runTest('4.3: electron/telegram/accountManager.ts contains parallelDownloadDocum
 })
 
 runTest('4.4: electron/main.ts contains web:get-link-preview and SSRF protection', () => {
-  const code = fs.readFileSync('electron/main.ts', 'utf8')
-  assert.ok(code.includes("ipcMain.handle('web:get-link-preview'"), 'web:get-link-preview IPC handler must exist')
+  const code = readSourceTree('electron/main.ts')
+  assert.ok(/(?:ipcMain\.handle|registerUniqueIpcHandle)\('web:get-link-preview'/.test(code), 'web:get-link-preview IPC handler must exist')
   assert.ok(code.includes('function isPrivateIpOrHost('), 'isPrivateIpOrHost must exist')
   assert.ok(code.includes('function scrapeLinkPreview('), 'scrapeLinkPreview must exist')
   assert.ok(code.includes('linkPreviewCache'), 'In-memory preview cache must exist')
 })
 
 runTest('4.5: electron/preload.ts exposes getPathForFile and getLinkPreview', () => {
-  const code = fs.readFileSync('electron/preload.ts', 'utf8')
+  const code = readSourceTree('electron/preload.ts')
   assert.ok(code.includes('getPathForFile: (file: File): string =>'), 'preload must expose getPathForFile')
   assert.ok(code.includes('getLinkPreview: (url: string') && code.includes('Promise<WebPagePreview | null> =>'), 'preload must expose getLinkPreview')
   assert.ok(code.includes("ipcRenderer.invoke('web:get-link-preview'"), 'preload must invoke web:get-link-preview')
 })
 
 runTest('4.6: ChatViewport.tsx resets dismissedComposerUrl on chat switch and message send', () => {
-  const code = fs.readFileSync('src/components/ChatViewport.tsx', 'utf8')
+  const code = readSourceTree('src/components/ChatViewport.tsx')
   assert.ok(code.includes('setDismissedComposerUrl(null)'), 'Must reset dismissedComposerUrl')
 })
 
 runTest('4.7: accountManager.ts copies voice notes to mediaDir before temp cleanup', () => {
-  const code = fs.readFileSync('electron/telegram/accountManager.ts', 'utf8')
+  const code = readSourceTree('electron/telegram/accountManager.ts')
   assert.ok(code.includes('path.join(this.mediaDir, `${cacheKey}.ogg`)'), 'Voice note must be copied to mediaDir')
   assert.ok(code.includes('fs.promises.copyFile(filePath, destPath)'), 'Must copy file to mediaDir before unlinking')
 })
 
 runTest('4.8: main.ts validates redirected URLs against isPrivateIpOrHost', () => {
-  const code = fs.readFileSync('electron/main.ts', 'utf8')
+  const code = readSourceTree('electron/main.ts')
   assert.ok(code.includes('if (isPrivateIpOrHost(redirected.hostname))'), 'Must validate redirected URLs')
 })
 

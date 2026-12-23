@@ -1,5 +1,6 @@
 import { readFileSync } from 'fs'
 import { join } from 'path'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const ROOT = process.cwd()
 let passed = 0
@@ -38,7 +39,7 @@ assert(appTsx.includes('role="separator"'), 'App.tsx defines role="separator" on
 
 // 3. ChatViewport.tsx A11y Attributes
 console.log('\n--- 3. ChatViewport.tsx Accessible Controls & Message Stream ---')
-const chatViewportTsx = readFileSync(join(ROOT, 'src/components/ChatViewport.tsx'), 'utf-8')
+const chatViewportTsx = readSourceTree(join(ROOT, 'src/components/ChatViewport.tsx'))
 assert(chatViewportTsx.includes('role="log"'), 'Messages feed defines role="log"')
 assert(chatViewportTsx.includes('aria-label="Messages stream"'), 'Messages feed defines aria-label="Messages stream"')
 assert(chatViewportTsx.includes('aria-label="Write a message"'), 'Textarea defines aria-label="Write a message"')

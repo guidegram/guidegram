@@ -1,15 +1,21 @@
 import { readFileSync } from 'fs'
 import { join } from 'path'
+import {
+  readAccountManagerTree,
+  readChatViewportTree,
+  readMainTree,
+  readPreloadTree,
+  readTranslationsTree,
+} from './helpers/readSourceTree.mjs'
 
 console.log('--- Admin Log / Recent Actions Verification ---')
 
 const workspaceRoot = process.cwd()
 
 // 1. Check accountManager.ts
-const accountManagerPath = join(workspaceRoot, 'electron', 'telegram', 'accountManager.ts')
-const accountManagerContent = readFileSync(accountManagerPath, 'utf-8')
+const accountManagerContent = readAccountManagerTree(workspaceRoot)
 
-if (!accountManagerContent.includes('public async getAdminLog(')) {
+if (!/(?:public\s+)?async\s+getAdminLog\(/.test(accountManagerContent)) {
   throw new Error('accountManager.ts missing getAdminLog implementation')
 }
 if (!accountManagerContent.includes('channels.getAdminLog')) {
@@ -18,8 +24,7 @@ if (!accountManagerContent.includes('channels.getAdminLog')) {
 console.log('✓ Check 1 passed: accountManager.ts implements getAdminLog with MTProto channels.getAdminLog')
 
 // 2. Check main.ts
-const mainPath = join(workspaceRoot, 'electron', 'main.ts')
-const mainContent = readFileSync(mainPath, 'utf-8')
+const mainContent = readMainTree(workspaceRoot)
 
 if (!mainContent.includes('telegram:get-admin-log')) {
   throw new Error('main.ts missing telegram:get-admin-log IPC handler')
@@ -27,8 +32,7 @@ if (!mainContent.includes('telegram:get-admin-log')) {
 console.log('✓ Check 2 passed: main.ts registers telegram:get-admin-log IPC handler')
 
 // 3. Check preload.ts
-const preloadPath = join(workspaceRoot, 'electron', 'preload.ts')
-const preloadContent = readFileSync(preloadPath, 'utf-8')
+const preloadContent = readPreloadTree(workspaceRoot)
 
 if (!preloadContent.includes('getAdminLog:')) {
   throw new Error('preload.ts missing getAdminLog exposure')
@@ -60,11 +64,10 @@ if (!modalContent.includes('getActionBadge')) {
 console.log('✓ Check 5 passed: AdminLogModal.tsx created with search, filter tabs, and chronological timeline')
 
 // 6. Check ChatViewport.tsx
-const chatViewportPath = join(workspaceRoot, 'src', 'components', 'ChatViewport.tsx')
-const chatViewportContent = readFileSync(chatViewportPath, 'utf-8')
+const chatViewportContent = readChatViewportTree(workspaceRoot)
 
-if (!chatViewportContent.includes("import { AdminLogModal } from './AdminLogModal'")) {
-  throw new Error('ChatViewport.tsx missing AdminLogModal import')
+if (!/AdminLogModal\s*=\s*React\.lazy|import\s*\{[^}]*AdminLogModal[^}]*\}/.test(chatViewportContent)) {
+  throw new Error('ChatViewport.tsx missing AdminLogModal import or lazy loader')
 }
 if (!chatViewportContent.includes('isAdminLogOpen') || !chatViewportContent.includes('setIsAdminLogOpen')) {
   throw new Error('ChatViewport.tsx missing isAdminLogOpen state')
@@ -75,8 +78,7 @@ if (!chatViewportContent.includes('<AdminLogModal')) {
 console.log('✓ Check 6 passed: ChatViewport.tsx integrates AdminLogModal and drawer entry point')
 
 // 7. Check translations.ts
-const translationsPath = join(workspaceRoot, 'src', 'i18n', 'translations.ts')
-const translationsContent = readFileSync(translationsPath, 'utf-8')
+const translationsContent = readTranslationsTree(workspaceRoot)
 
 const requiredKeys = [
   'admin_log.title',

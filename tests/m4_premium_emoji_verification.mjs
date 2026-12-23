@@ -2,6 +2,7 @@ import zlib from 'zlib'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const rootDir = path.resolve(__dirname, '..')
@@ -71,10 +72,10 @@ assert(imagePayload.format === 'image' && imagePayload.url.includes('.webp'), 'S
 
 // Suite 3: AST Pattern & Source Code Verification
 console.log('\n[SUITE 3] Source Code & IPC Integrity Verification')
-const accountManagerSrc = fs.readFileSync(path.join(rootDir, 'electron/telegram/accountManager.ts'), 'utf-8')
-const mainSrc = fs.readFileSync(path.join(rootDir, 'electron/main.ts'), 'utf-8')
-const preloadSrc = fs.readFileSync(path.join(rootDir, 'electron/preload.ts'), 'utf-8')
-const chatViewportSrc = fs.readFileSync(path.join(rootDir, 'src/components/ChatViewport.tsx'), 'utf-8')
+const accountManagerSrc = readSourceTree(path.join(rootDir, 'electron/telegram/accountManager.ts'))
+const mainSrc = readSourceTree(path.join(rootDir, 'electron/main.ts'))
+const preloadSrc = readSourceTree(path.join(rootDir, 'electron/preload.ts'))
+const chatViewportSrc = readSourceTree(path.join(rootDir, 'src/components/ChatViewport.tsx'))
 const chatListSrc = fs.readFileSync(path.join(rootDir, 'src/components/ChatList.tsx'), 'utf-8')
 
 assert(accountManagerSrc.includes('getCustomEmojiData'), 'accountManager.ts implements getCustomEmojiData')

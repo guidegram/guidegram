@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { readMainTree, readPreloadTree, readSettingsModalTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -78,8 +79,7 @@ console.log('   ✅ All MCP module files and core exports verified.')
 
 // 2. Main Process & Preload API Integration
 console.log('🔹 2. Verifying Main Process & Preload IPC Integration...')
-const mainTsPath = path.join(rootDir, 'electron', 'main.ts')
-const mainContent = fs.readFileSync(mainTsPath, 'utf-8')
+const mainContent = readMainTree(rootDir)
 assert.ok(mainContent.includes('GuidegramMcpServer'), 'main.ts must import and instantiate GuidegramMcpServer')
 assert.ok(mainContent.includes('--headless'), 'main.ts must support --headless flag')
 assert.ok(mainContent.includes('mcp:get-status'), 'main.ts must register mcp:get-status IPC')
@@ -87,8 +87,7 @@ assert.ok(mainContent.includes('mcp:get-config'), 'main.ts must register mcp:get
 assert.ok(mainContent.includes('mcp:update-config'), 'main.ts must register mcp:update-config IPC')
 assert.ok(mainContent.includes('mcp:get-config-snippets'), 'main.ts must register mcp:get-config-snippets IPC')
 
-const preloadPath = path.join(rootDir, 'electron', 'preload.ts')
-const preloadContent = fs.readFileSync(preloadPath, 'utf-8')
+const preloadContent = readPreloadTree(rootDir)
 assert.ok(preloadContent.includes('mcpGetStatus'), 'preload.ts must expose mcpGetStatus')
 assert.ok(preloadContent.includes('mcpGetConfig'), 'preload.ts must expose mcpGetConfig')
 assert.ok(preloadContent.includes('mcpUpdateConfig'), 'preload.ts must expose mcpUpdateConfig')
@@ -98,9 +97,12 @@ console.log('   ✅ Main process & Preload IPC bindings verified.')
 
 // 3. UI Settings Integration
 console.log('🔹 3. Verifying UI Settings Modal AI & MCP Tab...')
-const settingsModalPath = path.join(rootDir, 'src', 'components', 'SettingsModal.tsx')
-const settingsModalContent = fs.readFileSync(settingsModalPath, 'utf-8')
-assert.ok(settingsModalContent.includes("activeTab === 'mcp'"), 'SettingsModal must have mcp tab panel')
+const settingsModalContent = readSettingsModalTree(rootDir)
+assert.ok(
+  settingsModalContent.includes("activeTab === 'mcp'") ||
+    (settingsModalContent.includes('mcp: McpAgentsTab') && settingsModalContent.includes("id: 'mcp'")),
+  'SettingsModal must have mcp tab panel'
+)
 assert.ok(settingsModalContent.includes('AI & MCP Agents'), 'SettingsModal must have AI & MCP Agents button')
 assert.ok(settingsModalContent.includes('mcpGetConfigSnippets'), 'SettingsModal must fetch config snippets')
 assert.ok(settingsModalContent.includes('claude_desktop_config.json'), 'SettingsModal must render Claude Desktop snippet')

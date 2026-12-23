@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import assert from 'assert'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 console.log('====================================================')
 console.log('Running Verification: Telegram Parity Image Paste Preview & Default Compression')
@@ -52,11 +53,11 @@ console.log('  [PASS] Supports Telegram spoiler protection')
 
 // Suite 2: ChatViewport Paste & Workflow Integration
 console.log('\n[SUITE 2] ChatViewport Paste & Workflow Integration')
-const viewportContent = fs.readFileSync(viewportPath, 'utf8')
+const viewportContent = readSourceTree(viewportPath)
 
 assert.ok(
-  viewportContent.includes("import { SendMediaPreviewModal } from './media/SendMediaPreviewModal'"),
-  'ChatViewport must import SendMediaPreviewModal'
+  /SendMediaPreviewModal\s*=\s*React\.lazy|import\s*\{[^}]*SendMediaPreviewModal[^}]*\}/.test(viewportContent),
+  'ChatViewport must import or lazy-load SendMediaPreviewModal'
 )
 console.log('  [PASS] ChatViewport imports SendMediaPreviewModal')
 
@@ -67,7 +68,7 @@ assert.ok(
 console.log('  [PASS] ChatViewport manages modal state on media capture')
 
 assert.ok(
-  viewportContent.includes('handleGlobalPaste'),
+  viewportContent.includes('handleGlobalPaste') || viewportContent.includes("window.addEventListener('paste', onPaste)"),
   'ChatViewport must attach a global paste listener for instant Ctrl+V'
 )
 console.log('  [PASS] ChatViewport binds global paste listener for instant Ctrl+V')
@@ -79,7 +80,7 @@ assert.ok(
 console.log('  [PASS] Implements handleSendFromPreviewModal')
 
 assert.ok(
-  viewportContent.includes('forceDocument: !options.compress'),
+  viewportContent.includes('forceDocument: !options.compress') || viewportContent.includes('forceDocument: !opts.compress'),
   'Media dispatch must map compress flag to forceDocument (!compress)'
 )
 console.log('  [PASS] Correctly maps compress flag to forceDocument (!compress)')

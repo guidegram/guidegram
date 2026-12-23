@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 console.log('====================================================')
 console.log('Running Milestone 27: Bot Token Authentication Verification')
@@ -20,7 +21,7 @@ function assert(condition, msg) {
 
 // 1. AccountManager Verification
 console.log('[SUITE 1] AccountManager Bot Auth Implementation')
-const accountManagerCode = fs.readFileSync(path.join(process.cwd(), 'electron/telegram/accountManager.ts'), 'utf8')
+const accountManagerCode = readSourceTree(path.join(process.cwd(), 'electron/telegram/accountManager.ts'))
 assert(accountManagerCode.includes('startBotAuth('), 'accountManager.ts implements startBotAuth')
 assert(accountManagerCode.includes('client.signInBot('), 'accountManager.ts calls client.signInBot')
 assert(accountManagerCode.includes('isBot: true'), 'accountManager.ts marks registered bot with isBot: true')
@@ -33,13 +34,13 @@ assert(typesCode.includes('isBot?: boolean'), 'electron/telegram/types.ts define
 
 // 3. Main IPC Handlers Verification
 console.log('\n[SUITE 3] Electron Main IPC Registration')
-const mainCode = fs.readFileSync(path.join(process.cwd(), 'electron/main.ts'), 'utf8')
+const mainCode = readSourceTree(path.join(process.cwd(), 'electron/main.ts'))
 assert(mainCode.includes("'telegram:login-bot'"), 'main.ts registers telegram:login-bot')
 assert(mainCode.includes('accountManager.startBotAuth('), 'main.ts invokes accountManager.startBotAuth')
 
 // 4. Preload API Verification
 console.log('\n[SUITE 4] Electron Preload API Exposure')
-const preloadCode = fs.readFileSync(path.join(process.cwd(), 'electron/preload.ts'), 'utf8')
+const preloadCode = readSourceTree(path.join(process.cwd(), 'electron/preload.ts'))
 assert(preloadCode.includes('loginBot:'), 'preload.ts exposes loginBot')
 assert(preloadCode.includes("'telegram:login-bot'"), 'preload.ts invokes telegram:login-bot')
 
@@ -72,7 +73,7 @@ assert(chatListCode.includes('account.isBot') && chatListCode.includes('BOT'), '
 
 // 8. Bot Messages & Keyboards Parity Verification
 console.log('\n[SUITE 8] Bot Messages & Keyboards Parity')
-const viewportCode = fs.readFileSync(path.join(process.cwd(), 'src/components/ChatViewport.tsx'), 'utf8')
+const viewportCode = readSourceTree(path.join(process.cwd(), 'src/components/ChatViewport.tsx'))
 const replyKeyboardCode = fs.readFileSync(path.join(process.cwd(), 'src/components/chat/ReplyKeyboardPanel.tsx'), 'utf8')
 assert(accountManagerCode.includes('holder.info?.isBot'), 'accountManager.ts handles bot-specific message fetching')
 assert(accountManagerCode.includes("messages.getMessages"), 'accountManager.ts uses messages.getMessages for bots')

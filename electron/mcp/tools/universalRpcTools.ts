@@ -3,10 +3,14 @@ import path from 'path'
 import { app } from 'electron'
 import type { AccountManager } from '../../telegram/accountManager'
 import { resolveAccountId } from './accountTools.js'
-import { dispatchMtprotoRpc, ALL_MTPROTO_METHODS } from '../../telegram/mtprotoRegistry.js'
+import { dispatchMtprotoRpc } from '../../telegram/mtprotoRegistry.js'
 import { safeJsonSerialize } from '../utils/safeJson.js'
 import { Logger } from '../../telegram/logger'
 import { Long } from '@mtcute/core'
+import {
+  searchMtprotoSchema as rustSearchMtprotoSchema,
+  getMtprotoSchemaCount as rustGetMtprotoSchemaCount,
+} from '../../native/rustCore.ts'
 
 // Blocked destructive MTProto methods
 const BLOCKED_DESTRUCTIVE_METHODS = new Set([
@@ -24,42 +28,8 @@ interface CompactMethodSchema {
   params: string[]
 }
 
-let cachedSchema: CompactMethodSchema[] | null = null
-
-function loadCompactSchema(): CompactMethodSchema[] {
-  if (cachedSchema) return cachedSchema
-
-  try {
-    const candidates = [
-      path.resolve(process.cwd(), 'electron', 'mcp', 'data', 'mtprotoSchemaCompact.json'),
-      path.join(__dirname, '..', 'data', 'mtprotoSchemaCompact.json'),
-      path.join(__dirname, 'data', 'mtprotoSchemaCompact.json'),
-    ]
-
-    for (const p of candidates) {
-      if (fs.existsSync(p)) {
-        const raw = fs.readFileSync(p, 'utf8')
-        cachedSchema = JSON.parse(raw)
-        return cachedSchema!
-      }
-    }
-  } catch (err) {
-    Logger.warn('[UniversalRpcTools] Failed to load mtprotoSchemaCompact.json, building runtime fallback:', err)
-  }
-
-  // Fallback to ALL_MTPROTO_METHODS in memory
-  cachedSchema = ALL_MTPROTO_METHODS.map((m: string) => {
-    const parts = m.split('.')
-    return {
-      method: m,
-      category: parts.length > 1 ? parts[0] : 'core',
-      action: parts.length > 1 ? parts[1] : parts[0],
-      description: `MTProto API method: ${m}`,
-      params: ['peer', 'id', 'flags'],
-    }
-  })
-
-  return cachedSchema
+export function getMtprotoSchemaTotalCount(): number {
+  return rustGetMtprotoSchemaCount()
 }
 
 function resolveAccount(accountManager: AccountManager, accountId?: string): string {
@@ -215,33 +185,14 @@ export async function discoverMethodsHandler(
   const limit = Math.min(Math.max(args.limit || 20, 1), 100)
   const categoryFilter = args.category?.trim().toLowerCase()
 
-  const schema = loadCompactSchema()
-
-  let matches = schema.filter((item) => {
-    if (categoryFilter && item.category.toLowerCase() !== categoryFilter) {
-      return false
-    }
-    if (!query) return true
-
-    if (item.method.toLowerCase().includes(query)) return true
-    if (item.action.toLowerCase().includes(query)) return true
-    if (item.description.toLowerCase().includes(query)) return true
-    if (item.keywords?.some((k) => k.toLowerCase().includes(query))) return true
-    return false
-  })
-
-  // Rank matches: exact prefix matches first
-  matches.sort((a, b) => {
-    const aMethod = a.method.toLowerCase()
-    const bMethod = b.method.toLowerCase()
-    if (aMethod.startsWith(query) && !bMethod.startsWith(query)) return -1
-    if (!aMethod.startsWith(query) && bMethod.startsWith(query)) return 1
-    return 0
-  })
+  const json = rustSearchMtprotoSchema(query, categoryFilter || null, limit)
+  const methods = JSON.parse(json) as CompactMethodSchema[]
+  const totalFound =
+    !query && !categoryFilter ? Math.max(methods.length, rustGetMtprotoSchemaCount()) : methods.length
 
   return {
-    methods: matches.slice(0, limit),
-    totalFound: matches.length,
+    methods,
+    totalFound,
     query,
   }
 }

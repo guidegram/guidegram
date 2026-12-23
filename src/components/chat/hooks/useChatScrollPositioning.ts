@@ -1,0 +1,137 @@
+import { useEffect, useRef } from 'react'
+import { DialogItem, MessageItem } from '../../../types/telegram'
+
+interface UseChatScrollPositioningParams {
+  chat: DialogItem | null
+  messages: MessageItem[]
+  initialScrollMsgId?: number | null
+  onClearInitialScroll?: () => void
+  handleScrollToReply: (msgId: number) => void
+  messagesContainerRef: React.RefObject<HTMLDivElement | null>
+  messagesEndRef: React.RefObject<HTMLDivElement | null>
+  userHasScrolledRef: React.MutableRefObject<boolean>
+  initialPositionDoneRef: React.MutableRefObject<string | null>
+  hasMoreOlderRef: React.MutableRefObject<boolean>
+  isLoadingOlderRef: React.MutableRefObject<boolean>
+  autoDownloadedIdsRef: React.MutableRefObject<Set<string | number>>
+  setIsLoadingOlder: (v: boolean) => void
+  setShowScrollBottom: (v: boolean) => void
+  setUnreadScrollCount: React.Dispatch<React.SetStateAction<number>>
+  onResetChatSwitchState: () => void
+}
+
+export function useChatScrollPositioning(p: UseChatScrollPositioningParams) {
+  const previousChatIdRef = useRef<string | null>(null)
+  const prevLastMessageIdRef = useRef<number | null>(null)
+  const prevMessagesLengthRef = useRef<number>(0)
+
+  useEffect(() => {
+    if (p.chat?.id !== previousChatIdRef.current) {
+      previousChatIdRef.current = p.chat?.id || null
+      p.initialPositionDoneRef.current = null
+      p.userHasScrolledRef.current = false
+      p.hasMoreOlderRef.current = true
+      p.isLoadingOlderRef.current = false
+      p.setIsLoadingOlder(false)
+      p.setShowScrollBottom(false)
+      p.setUnreadScrollCount(0)
+      p.autoDownloadedIdsRef.current.clear()
+      p.onResetChatSwitchState()
+      if (p.messagesContainerRef.current) {
+        p.messagesContainerRef.current.scrollTop =
+          p.chat?.unreadCount && p.chat.unreadCount > 0 ? 0 : p.messagesContainerRef.current.scrollHeight
+      }
+    }
+  }, [p.chat?.id])
+
+  useEffect(() => {
+    if (!p.chat || p.messages.length === 0) return
+    const chatId = p.chat.id
+    if (p.initialPositionDoneRef.current !== chatId) {
+      prevLastMessageIdRef.current = p.messages[p.messages.length - 1].id
+      prevMessagesLengthRef.current = p.messages.length
+
+      if (p.initialScrollMsgId) {
+        const timer = setTimeout(() => {
+          p.handleScrollToReply(p.initialScrollMsgId!)
+          p.onClearInitialScroll?.()
+          p.initialPositionDoneRef.current = chatId
+        }, 100)
+        return () => clearTimeout(timer)
+      }
+
+      const unreadCount = p.chat.unreadCount || 0
+      if (unreadCount > 0) {
+        const incoming = p.messages.filter((m) => !m.isOutgoing)
+        const firstUnread =
+          p.chat.readInboxMaxId && p.chat.readInboxMaxId > 0
+            ? p.messages.find((m) => m.id > p.chat!.readInboxMaxId! && !m.isOutgoing)
+            : incoming.length > 0
+            ? incoming[Math.max(0, incoming.length - unreadCount)]
+            : null
+        const timer = setTimeout(() => {
+          const container = p.messagesContainerRef.current
+          if (!container) return
+          const targetEl = document.getElementById('unread-separator') || (firstUnread ? document.getElementById(`msg-${firstUnread.id}`) : null)
+          if (targetEl) {
+            container.scrollTop += targetEl.getBoundingClientRect().top - container.getBoundingClientRect().top - 50
+          } else {
+            container.scrollTop = 0
+          }
+          p.setShowScrollBottom(true)
+          p.setUnreadScrollCount(unreadCount)
+          p.initialPositionDoneRef.current = chatId
+        }, 60)
+        return () => clearTimeout(timer)
+      }
+
+      const scrollToBottomImmediate = () => {
+        if (p.messagesContainerRef.current) p.messagesContainerRef.current.scrollTop = p.messagesContainerRef.current.scrollHeight
+        p.messagesEndRef.current?.scrollIntoView({ behavior: 'auto' })
+        p.setShowScrollBottom(false)
+        p.setUnreadScrollCount(0)
+      }
+      scrollToBottomImmediate()
+      p.initialPositionDoneRef.current = chatId
+      const timers = [
+        setTimeout(() => { if (!p.userHasScrolledRef.current && p.initialPositionDoneRef.current === chatId) scrollToBottomImmediate() }, 80),
+        setTimeout(() => { if (!p.userHasScrolledRef.current && p.initialPositionDoneRef.current === chatId) scrollToBottomImmediate() }, 220),
+      ]
+      return () => timers.forEach(clearTimeout)
+    }
+
+    const lastMsg = p.messages[p.messages.length - 1]
+    const prevLastId = prevLastMessageIdRef.current
+    const prevLen = prevMessagesLengthRef.current
+    prevLastMessageIdRef.current = lastMsg ? lastMsg.id : null
+    prevMessagesLengthRef.current = p.messages.length
+    if (!lastMsg || prevLastId === null || lastMsg.id <= prevLastId || p.messages.length <= prevLen) return
+
+    if (lastMsg.isOutgoing) {
+      p.messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+      p.setShowScrollBottom(false)
+      p.setUnreadScrollCount(0)
+      return
+    }
+
+    const el = p.messagesContainerRef.current
+    if (!el || el.scrollHeight - el.scrollTop - el.clientHeight <= 300) {
+      p.messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+      p.setShowScrollBottom(false)
+      p.setUnreadScrollCount(0)
+    } else {
+      p.setUnreadScrollCount((prev) => prev + 1)
+      p.setShowScrollBottom(true)
+    }
+  }, [p.chat?.id, p.messages, p.initialScrollMsgId, p.onClearInitialScroll])
+
+  useEffect(() => {
+    if (p.initialScrollMsgId && p.messages.length > 0 && p.initialPositionDoneRef.current === p.chat?.id) {
+      const timer = setTimeout(() => {
+        p.handleScrollToReply(p.initialScrollMsgId!)
+        p.onClearInitialScroll?.()
+      }, 150)
+      return () => clearTimeout(timer)
+    }
+  }, [p.initialScrollMsgId, p.messages.length, p.chat?.id])
+}

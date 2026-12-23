@@ -1,4 +1,9 @@
 import crypto from 'crypto'
+import {
+  aes256GcmEncrypt as rustAes256GcmEncrypt,
+  aes256GcmDecrypt as rustAes256GcmDecrypt,
+  pbkdf2Sha256 as rustPbkdf2Sha256,
+} from '../native/rustCore.ts'
 
 // Resilient logger fallback
 let Logger: any = {
@@ -92,7 +97,7 @@ export class AccountVaultManager {
       salt = crypto.randomBytes(16)
       this.accountSalts.set(accountId, salt)
     }
-    return crypto.pbkdf2Sync(this.masterSecret, salt, 10_000, 32, 'sha256')
+    return rustPbkdf2Sha256(this.masterSecret, salt, 10_000, 32)
   }
 
   /**
@@ -155,18 +160,17 @@ export class AccountVaultManager {
     const key = this.getAccountKey(safeId)
     const iv = crypto.randomBytes(12) // GCM standard 96-bit IV
 
-    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv)
-    const ciphertext = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()])
-    const authTag = cipher.getAuthTag()
-
-    // Zero-out ephemeral key from memory
-    key.fill(0)
-
-    return {
-      ivHex: iv.toString('hex'),
-      authTagHex: authTag.toString('hex'),
-      ciphertextHex: ciphertext.toString('hex'),
-      updatedAt: Date.now(),
+    try {
+      const { ciphertext, tag } = rustAes256GcmEncrypt(key, iv, Buffer.from(plaintext, 'utf8'), null)
+      return {
+        ivHex: iv.toString('hex'),
+        authTagHex: tag.toString('hex'),
+        ciphertextHex: ciphertext.toString('hex'),
+        updatedAt: Date.now(),
+      }
+    } finally {
+      // Zero-out ephemeral key from memory
+      key.fill(0)
     }
   }
 
@@ -180,15 +184,12 @@ export class AccountVaultManager {
     const authTag = Buffer.from(record.authTagHex, 'hex')
     const ciphertext = Buffer.from(record.ciphertextHex, 'hex')
 
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv)
-    decipher.setAuthTag(authTag)
-
-    const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8')
-
-    // Zero-out ephemeral key
-    key.fill(0)
-
-    return plaintext
+    try {
+      return rustAes256GcmDecrypt(key, iv, ciphertext, authTag, null).toString('utf8')
+    } finally {
+      // Zero-out ephemeral key
+      key.fill(0)
+    }
   }
 
   /**

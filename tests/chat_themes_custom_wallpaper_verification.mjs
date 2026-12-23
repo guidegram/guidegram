@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -18,21 +19,21 @@ console.log('  ✅ 1. chatTheme & chatWallpaper types verified.')
 
 // 2. Verify AccountManager MTProto methods
 const accountManagerPath = path.join(root, 'electron/telegram/accountManager.ts')
-const accountManagerContent = fs.readFileSync(accountManagerPath, 'utf8')
-assert(accountManagerContent.includes('public async setChatTheme('), 'AccountManager must implement setChatTheme')
+const accountManagerContent = readSourceTree(accountManagerPath)
+assert(/(?:public\s+)?async\s+setChatTheme\(/.test(accountManagerContent), 'AccountManager must implement setChatTheme')
 assert(accountManagerContent.includes("messages.setChatTheme"), 'setChatTheme must invoke messages.setChatTheme')
-assert(accountManagerContent.includes('public async setChatWallPaper('), 'AccountManager must implement setChatWallPaper')
+assert(/(?:public\s+)?async\s+setChatWallPaper\(/.test(accountManagerContent), 'AccountManager must implement setChatWallPaper')
 assert(accountManagerContent.includes("messages.setChatWallPaper"), 'setChatWallPaper must invoke messages.setChatWallPaper')
 console.log('  ✅ 2. AccountManager setChatTheme & setChatWallPaper MTProto methods verified.')
 
 // 3. Verify Electron Main IPC and Preload
 const mainPath = path.join(root, 'electron/main.ts')
-const mainContent = fs.readFileSync(mainPath, 'utf8')
+const mainContent = readSourceTree(mainPath)
 assert(mainContent.includes("'telegram:set-chat-theme'"), 'main.ts must register telegram:set-chat-theme')
 assert(mainContent.includes("'telegram:set-chat-wallpaper'"), 'main.ts must register telegram:set-chat-wallpaper')
 
 const preloadPath = path.join(root, 'electron/preload.ts')
-const preloadContent = fs.readFileSync(preloadPath, 'utf8')
+const preloadContent = readSourceTree(preloadPath)
 assert(preloadContent.includes('setChatTheme:'), 'preload.ts must expose setChatTheme')
 assert(preloadContent.includes('setChatWallPaper:'), 'preload.ts must expose setChatWallPaper')
 console.log('  ✅ 3. IPC & Preload bridge verified.')
@@ -48,7 +49,7 @@ console.log('  ✅ 4. ChatThemeModal and official theme palettes verified.')
 
 // 5. Verify ChatViewport UI integration
 const viewportPath = path.join(root, 'src/components/ChatViewport.tsx')
-const viewportContent = fs.readFileSync(viewportPath, 'utf8')
+const viewportContent = readSourceTree(viewportPath)
 assert(viewportContent.includes('ChatThemeModal'), 'ChatViewport must import and render ChatThemeModal')
 assert(viewportContent.includes('isChatThemeModalOpen'), 'ChatViewport must hold isChatThemeModalOpen state')
 assert(viewportContent.includes('handleSetChatTheme'), 'ChatViewport must handle theme change')

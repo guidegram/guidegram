@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -23,25 +24,25 @@ console.log('  ✅ 1. QuickReplyShortcutItem types verified.')
 
 // 2. Verify accountManager.ts methods
 const accountManagerPath = path.join(root, 'electron/telegram/accountManager.ts')
-const accountManagerContent = fs.readFileSync(accountManagerPath, 'utf8')
-assert(accountManagerContent.includes('public async getQuickReplies('), 'AccountManager must implement getQuickReplies')
+const accountManagerContent = readSourceTree(accountManagerPath)
+assert(/(?:public\s+)?async\s+getQuickReplies\(/.test(accountManagerContent), 'AccountManager must implement getQuickReplies')
 assert(accountManagerContent.includes("messages.getQuickReplies"), 'getQuickReplies must call messages.getQuickReplies')
-assert(accountManagerContent.includes('public async sendQuickReplyMessages('), 'AccountManager must implement sendQuickReplyMessages')
+assert(/(?:public\s+)?async\s+sendQuickReplyMessages\(/.test(accountManagerContent), 'AccountManager must implement sendQuickReplyMessages')
 assert(accountManagerContent.includes("messages.sendQuickReplyMessages"), 'sendQuickReplyMessages must call messages.sendQuickReplyMessages')
-assert(accountManagerContent.includes('public async editQuickReplyShortcut('), 'AccountManager must implement editQuickReplyShortcut')
-assert(accountManagerContent.includes('public async deleteQuickReplyShortcut('), 'AccountManager must implement deleteQuickReplyShortcut')
+assert(/(?:public\s+)?async\s+editQuickReplyShortcut\(/.test(accountManagerContent), 'AccountManager must implement editQuickReplyShortcut')
+assert(/(?:public\s+)?async\s+deleteQuickReplyShortcut\(/.test(accountManagerContent), 'AccountManager must implement deleteQuickReplyShortcut')
 console.log('  ✅ 2. AccountManager Quick Replies MTProto methods verified.')
 
 // 3. Verify Electron Main IPC and Preload
 const mainPath = path.join(root, 'electron/main.ts')
-const mainContent = fs.readFileSync(mainPath, 'utf8')
+const mainContent = readSourceTree(mainPath)
 assert(mainContent.includes("'telegram:get-quick-replies'"), 'main.ts must register telegram:get-quick-replies')
 assert(mainContent.includes("'telegram:send-quick-reply-messages'"), 'main.ts must register telegram:send-quick-reply-messages')
 assert(mainContent.includes("'telegram:edit-quick-reply-shortcut'"), 'main.ts must register telegram:edit-quick-reply-shortcut')
 assert(mainContent.includes("'telegram:delete-quick-reply-shortcut'"), 'main.ts must register telegram:delete-quick-reply-shortcut')
 
 const preloadPath = path.join(root, 'electron/preload.ts')
-const preloadContent = fs.readFileSync(preloadPath, 'utf8')
+const preloadContent = readSourceTree(preloadPath)
 assert(preloadContent.includes('getQuickReplies:'), 'preload.ts must expose getQuickReplies')
 assert(preloadContent.includes('sendQuickReplyMessages:'), 'preload.ts must expose sendQuickReplyMessages')
 assert(preloadContent.includes('editQuickReplyShortcut:'), 'preload.ts must expose editQuickReplyShortcut')
@@ -58,7 +59,7 @@ console.log('  ✅ 4. QuickRepliesPanel UI component verified.')
 
 // 5. Verify ChatViewport integration
 const viewportPath = path.join(root, 'src/components/ChatViewport.tsx')
-const viewportContent = fs.readFileSync(viewportPath, 'utf8')
+const viewportContent = readSourceTree(viewportPath)
 assert(viewportContent.includes('QuickRepliesPanel'), 'ChatViewport must import and render QuickRepliesPanel')
 assert(viewportContent.includes('quickReplyQuery'), 'ChatViewport must hold quickReplyQuery state')
 assert(viewportContent.includes('handleSelectQuickReply'), 'ChatViewport must handle quick reply selection')

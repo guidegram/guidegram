@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -24,27 +25,27 @@ function assert(condition, message) {
 
 // 1. AccountManager verification
 const accountManagerPath = path.join(rootDir, 'electron', 'telegram', 'accountManager.ts')
-const accountManagerContent = fs.readFileSync(accountManagerPath, 'utf-8')
+const accountManagerContent = readSourceTree(accountManagerPath)
 
 assert(
-  accountManagerContent.includes('public async botInvokeWebViewCustomMethod(') &&
+  /(?:public\s+)?async\s+botInvokeWebViewCustomMethod\(/.test(accountManagerContent) &&
   accountManagerContent.includes('invokeWebViewCustomMethod'),
   'AccountManager implements botInvokeWebViewCustomMethod'
 )
 
 // 2. main.ts IPC registration verification
 const mainPath = path.join(rootDir, 'electron', 'main.ts')
-const mainContent = fs.readFileSync(mainPath, 'utf-8')
+const mainContent = readSourceTree(mainPath)
 
 assert(
-  mainContent.includes("ipcMain.handle('telegram:bot-invoke-webview-custom-method'") &&
+  /(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:bot-invoke-webview-custom-method['"]/.test(mainContent) &&
   mainContent.includes('accountManager.botInvokeWebViewCustomMethod'),
   'main.ts registers telegram:bot-invoke-webview-custom-method IPC handler'
 )
 
 // 3. preload.ts API exposure verification
 const preloadPath = path.join(rootDir, 'electron', 'preload.ts')
-const preloadContent = fs.readFileSync(preloadPath, 'utf-8')
+const preloadContent = readSourceTree(preloadPath)
 
 assert(
   preloadContent.includes('botInvokeWebViewCustomMethod:') &&

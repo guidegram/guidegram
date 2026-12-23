@@ -2,6 +2,7 @@ import assert from 'assert'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -41,25 +42,25 @@ testAssert(sessionStoreSrc.includes('public purgeChatDeletedMessages(accountId: 
 testAssert(sessionStoreSrc.includes('public purgeSingleAuditMessage(accountId: string'), 'sessionStore implements purgeSingleAuditMessage')
 testAssert(sessionStoreSrc.includes('public purgeAllShieldVault(accountId: string'), 'sessionStore implements purgeAllShieldVault')
 
-const mainSrc = fs.readFileSync(path.join(rootDir, 'electron', 'main.ts'), 'utf-8')
-testAssert(mainSrc.includes("ipcMain.handle('telegram:get-shield-audit-stats'"), 'main.ts handles telegram:get-shield-audit-stats')
-testAssert(mainSrc.includes("ipcMain.handle('telegram:purge-chat-deleted-messages'"), 'main.ts handles telegram:purge-chat-deleted-messages')
-testAssert(mainSrc.includes("ipcMain.handle('telegram:purge-single-audit-message'"), 'main.ts handles telegram:purge-single-audit-message')
-testAssert(mainSrc.includes("ipcMain.handle('telegram:purge-all-shield-vault'"), 'main.ts handles telegram:purge-all-shield-vault')
+const mainSrc = readSourceTree(path.join(rootDir, 'electron', 'main.ts'))
+testAssert(/(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:get-shield-audit-stats['"]/.test(mainSrc), 'main.ts handles telegram:get-shield-audit-stats')
+testAssert(/(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:purge-chat-deleted-messages['"]/.test(mainSrc), 'main.ts handles telegram:purge-chat-deleted-messages')
+testAssert(/(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:purge-single-audit-message['"]/.test(mainSrc), 'main.ts handles telegram:purge-single-audit-message')
+testAssert(/(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:purge-all-shield-vault['"]/.test(mainSrc), 'main.ts handles telegram:purge-all-shield-vault')
 
-const preloadSrc = fs.readFileSync(path.join(rootDir, 'electron', 'preload.ts'), 'utf-8')
+const preloadSrc = readSourceTree(path.join(rootDir, 'electron', 'preload.ts'))
 testAssert(preloadSrc.includes('getShieldAuditStats:'), 'preload.ts defines getShieldAuditStats')
 testAssert(preloadSrc.includes('purgeChatDeletedMessages:'), 'preload.ts defines purgeChatDeletedMessages')
 testAssert(preloadSrc.includes('purgeSingleAuditMessage:'), 'preload.ts defines purgeSingleAuditMessage')
 testAssert(preloadSrc.includes('purgeAllShieldVault:'), 'preload.ts defines purgeAllShieldVault')
 
-const chatViewportSrc = fs.readFileSync(path.join(rootDir, 'src', 'components', 'ChatViewport.tsx'), 'utf-8')
+const chatViewportSrc = readSourceTree(path.join(rootDir, 'src', 'components', 'ChatViewport.tsx'))
 testAssert(chatViewportSrc.includes('localDeletedCount'), 'ChatViewport calculates localDeletedCount')
-testAssert(chatViewportSrc.includes('handlePurgeChatDeleted'), 'ChatViewport defines handlePurgeChatDeleted')
+testAssert(chatViewportSrc.includes('handlePurgeChatDeleted') || chatViewportSrc.includes('executePurgeChatDeleted'), 'ChatViewport defines handlePurgeChatDeleted/executePurgeChatDeleted')
 testAssert(chatViewportSrc.includes('purgeSingleAuditMessage'), 'ChatViewport links context menu to purgeSingleAuditMessage')
 testAssert(chatViewportSrc.includes('purgeChatDeletedMessages'), 'ChatViewport calls purgeChatDeletedMessages API')
 
-const settingsModalSrc = fs.readFileSync(path.join(rootDir, 'src', 'components', 'SettingsModal.tsx'), 'utf-8')
+const settingsModalSrc = readSourceTree(path.join(rootDir, 'src', 'components', 'SettingsModal.tsx'))
 testAssert(settingsModalSrc.includes('shieldAuditStats'), 'SettingsModal defines shieldAuditStats state')
 testAssert(settingsModalSrc.includes('handlePurgeAllShieldVault'), 'SettingsModal defines handlePurgeAllShieldVault')
 testAssert(settingsModalSrc.includes('purgeAllShieldVault'), 'SettingsModal wires purgeAllShieldVault API')

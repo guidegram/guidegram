@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 console.log('🧪 Starting Phase 70 Verification: Chat History Export & Local Archive Exporter...')
 
@@ -19,9 +20,9 @@ console.log('✅ Test 1 Passed: Types match Telegram archive specifications.')
 // Test 2: Check accountManager.ts for exportChatHistory implementation
 console.log('▶ Test 2: Verifying exportChatHistory engine in accountManager.ts...')
 const accountManagerPath = path.join(repoRoot, 'electron/telegram/accountManager.ts')
-const accountManagerContent = fs.readFileSync(accountManagerPath, 'utf8')
+const accountManagerContent = readSourceTree(accountManagerPath)
 
-assert(accountManagerContent.includes('public async exportChatHistory('), 'AccountManager must implement exportChatHistory')
+assert(/(?:public\s+)?async\s+exportChatHistory\(/.test(accountManagerContent), 'AccountManager must implement exportChatHistory')
 assert(accountManagerContent.includes("options.format === 'json'"), 'exportChatHistory must support JSON format output')
 assert(accountManagerContent.includes('<!DOCTYPE html>'), 'exportChatHistory must generate self-contained HTML archive')
 assert(accountManagerContent.includes('this.getMessages('), 'exportChatHistory must paginate through chat history')
@@ -30,7 +31,7 @@ console.log('✅ Test 2 Passed: AccountManager provides HTML and JSON export eng
 // Test 3: Check electron/main.ts IPC registration
 console.log('▶ Test 3: Verifying IPC registration in main.ts...')
 const mainPath = path.join(repoRoot, 'electron/main.ts')
-const mainContent = fs.readFileSync(mainPath, 'utf8')
+const mainContent = readSourceTree(mainPath)
 
 assert(mainContent.includes("'telegram:export-chat-history'"), 'main.ts must register telegram:export-chat-history')
 assert(mainContent.includes('dialog.showSaveDialog'), 'main.ts must support user save dialog for exports')
@@ -40,7 +41,7 @@ console.log('✅ Test 3 Passed: main.ts handles export requests and saves files 
 // Test 4: Check electron/preload.ts exposure
 console.log('▶ Test 4: Verifying preload bridge exposure...')
 const preloadPath = path.join(repoRoot, 'electron/preload.ts')
-const preloadContent = fs.readFileSync(preloadPath, 'utf8')
+const preloadContent = readSourceTree(preloadPath)
 
 assert(preloadContent.includes('exportChatHistory:'), 'preload.ts must expose exportChatHistory')
 console.log('✅ Test 4 Passed: Preload API safely exposes exportChatHistory to renderer.')
@@ -55,7 +56,7 @@ assert(modalContent.includes("format === 'html'"), 'ExportChatModal must provide
 assert(modalContent.includes("format === 'json'"), 'ExportChatModal must provide JSON format selector')
 
 const viewportPath = path.join(repoRoot, 'src/components/ChatViewport.tsx')
-const viewportContent = fs.readFileSync(viewportPath, 'utf8')
+const viewportContent = readSourceTree(viewportPath)
 assert(viewportContent.includes('ExportChatModal'), 'ChatViewport must import and render ExportChatModal')
 assert(viewportContent.includes('isExportChatOpen'), 'ChatViewport must hold isExportChatOpen state')
 assert(viewportContent.includes('FolderDown'), 'ChatViewport header must feature FolderDown export action')

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -22,8 +23,8 @@ console.log('  ✅ 1. Export options & result types verified.')
 
 // 2. Verify accountManager.ts exportChatHistory engine
 const accountManagerPath = path.join(root, 'electron/telegram/accountManager.ts')
-const accountManagerContent = fs.readFileSync(accountManagerPath, 'utf8')
-assert(accountManagerContent.includes('public async exportChatHistory('), 'AccountManager must implement exportChatHistory')
+const accountManagerContent = readSourceTree(accountManagerPath)
+assert(/(?:public\s+)?async\s+exportChatHistory\(/.test(accountManagerContent), 'AccountManager must implement exportChatHistory')
 assert(accountManagerContent.includes("options.format === 'json'"), 'exportChatHistory must support JSON format output')
 assert(accountManagerContent.includes('<!DOCTYPE html>'), 'exportChatHistory must generate self-contained HTML archive')
 assert(accountManagerContent.includes('this.getMessages('), 'exportChatHistory must paginate through chat history')
@@ -34,12 +35,12 @@ console.log('  ✅ 2. AccountManager exportChatHistory engine with filters verif
 
 // 3. Verify Electron Main IPC and Preload
 const mainPath = path.join(root, 'electron/main.ts')
-const mainContent = fs.readFileSync(mainPath, 'utf8')
+const mainContent = readSourceTree(mainPath)
 assert(mainContent.includes("'telegram:export-chat-history'"), 'main.ts must register telegram:export-chat-history')
 assert(mainContent.includes('dialog.showSaveDialog'), 'main.ts must support user save dialog')
 
 const preloadPath = path.join(root, 'electron/preload.ts')
-const preloadContent = fs.readFileSync(preloadPath, 'utf8')
+const preloadContent = readSourceTree(preloadPath)
 assert(preloadContent.includes('exportChatHistory:'), 'preload.ts must expose exportChatHistory')
 console.log('  ✅ 3. IPC & Preload bridge verified.')
 
@@ -56,7 +57,7 @@ console.log('  ✅ 4. ExportChatModal UI component with media and date filters v
 
 // 5. Verify ChatViewport integration
 const viewportPath = path.join(root, 'src/components/ChatViewport.tsx')
-const viewportContent = fs.readFileSync(viewportPath, 'utf8')
+const viewportContent = readSourceTree(viewportPath)
 assert(viewportContent.includes('ExportChatModal'), 'ChatViewport must import and render ExportChatModal')
 assert(viewportContent.includes('isExportChatOpen'), 'ChatViewport must hold isExportChatOpen state')
 assert(viewportContent.includes('FolderDown'), 'ChatViewport header must feature FolderDown export action')

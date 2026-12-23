@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 console.log('🧪 Starting Phase 69 Verification: Contact QR Code Sharing & VCard Parsing...')
 
@@ -22,27 +23,27 @@ console.log('▶ Test 2: Verifying ContactsService MTProto exportCard implementa
 const contactsServicePath = path.join(repoRoot, 'electron/telegram/services/contactsService.ts')
 const contactsServiceContent = fs.readFileSync(contactsServicePath, 'utf8')
 
-assert(contactsServiceContent.includes('public async exportCard('), 'ContactsService must implement exportCard')
+assert(/(?:public\s+)?async\s+exportCard\(/.test(contactsServiceContent), 'ContactsService must implement exportCard')
 assert(contactsServiceContent.includes("_: 'contacts.exportCard'"), 'ContactsService.exportCard must invoke contacts.exportCard MTProto TL method')
 console.log('✅ Test 2 Passed: ContactsService provides MTProto contacts.exportCard.')
 
 // Test 3: Verify AccountManager exportContactCard integration
 console.log('▶ Test 3: Verifying AccountManager exportContactCard delegation...')
 const accountManagerPath = path.join(repoRoot, 'electron/telegram/accountManager.ts')
-const accountManagerContent = fs.readFileSync(accountManagerPath, 'utf8')
+const accountManagerContent = readSourceTree(accountManagerPath)
 
-assert(accountManagerContent.includes('public async exportContactCard('), 'AccountManager must implement exportContactCard')
+assert(/(?:public\s+)?async\s+exportContactCard\(/.test(accountManagerContent), 'AccountManager must implement exportContactCard')
 assert(accountManagerContent.includes('this.contactsService.exportCard('), 'AccountManager must delegate to contactsService.exportCard')
 console.log('✅ Test 3 Passed: AccountManager safely wires contact card export.')
 
 // Test 4: Verify IPC registration and Preload bridge exposure
 console.log('▶ Test 4: Verifying IPC handler in main.ts and bridge in preload.ts...')
 const mainPath = path.join(repoRoot, 'electron/main.ts')
-const mainContent = fs.readFileSync(mainPath, 'utf8')
+const mainContent = readSourceTree(mainPath)
 assert(mainContent.includes("'telegram:export-contact-card'"), 'main.ts must register telegram:export-contact-card')
 
 const preloadPath = path.join(repoRoot, 'electron/preload.ts')
-const preloadContent = fs.readFileSync(preloadPath, 'utf8')
+const preloadContent = readSourceTree(preloadPath)
 assert(preloadContent.includes('exportContactCard:'), 'preload.ts must expose exportContactCard')
 console.log('✅ Test 4 Passed: IPC channel and preload bridge are securely connected.')
 

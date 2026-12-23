@@ -33,6 +33,10 @@ window.addEventListener('unhandledrejection', (event) => {
 import { I18nProvider } from './i18n'
 import { initFontManager } from './utils/fontManager'
 import { DesktopNotificationOverlay } from './components/DesktopNotificationOverlay'
+import { initWasmEngine } from './wasm'
+
+// Initialize Rust/WASM frontend engine non-blockingly (transparent TS fallback until ready)
+initWasmEngine().catch((err) => console.warn('[WASM] init failed, using TS fallback:', err))
 
 // Initialize offline/cached font manager
 initFontManager().catch((err) => console.warn('[FontManager] init failed:', err))

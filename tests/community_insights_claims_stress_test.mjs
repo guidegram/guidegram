@@ -8,6 +8,7 @@
 import fs from 'fs'
 import path from 'path'
 import assert from 'assert'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const results = {
   passed: 0,
@@ -132,7 +133,7 @@ test('5.1: DeviceProfileManager seeded deterministic generation with real OEM mo
 })
 
 test('5.2: accountManager.ts binds DeviceProfileManager and per-account proxy at line 327+', () => {
-  const code = fs.readFileSync('electron/telegram/accountManager.ts', 'utf8')
+  const code = readSourceTree('electron/telegram/accountManager.ts')
   const lines = code.split('\n')
   const line327 = lines[326] || ''
   assert.ok(code.includes('ProxyManager.toMtcuteTransport'), 'Must bind per-account transport')
@@ -146,13 +147,13 @@ test('5.2: accountManager.ts binds DeviceProfileManager and per-account proxy at
 console.log('\n[SUITE 6] Media Streaming Protocol (guidegram-media://)')
 
 test('6.1: electron/main.ts registers guidegram-media protocol handler', () => {
-  const code = fs.readFileSync('electron/main.ts', 'utf8')
+  const code = readSourceTree('electron/main.ts')
   assert.ok(code.includes("protocol.handle('guidegram-media'"), 'Must handle guidegram-media scheme')
   assert.ok(code.includes('net.fetch'), 'Must use net.fetch to preserve Range headers for media seeking')
 })
 
 test('6.2: accountManager.ts parallelDownloadDocument exists at line 143-174 with 512KB chunks', () => {
-  const code = fs.readFileSync('electron/telegram/accountManager.ts', 'utf8')
+  const code = readSourceTree('electron/telegram/accountManager.ts')
   const lines = code.split('\n')
   const line143 = lines[142] || ''
   assert.ok(line143.includes('parallelDownloadDocument'), `Line 143 must be parallelDownloadDocument (got: "${line143.trim()}")`)
@@ -166,26 +167,26 @@ test('6.2: accountManager.ts parallelDownloadDocument exists at line 143-174 wit
 console.log('\n[SUITE 7] Code Citations & Line Number Verification')
 
 test('7.1: forwardMessages uses dropAuthor: options?.withoutQuote (line 1910)', () => {
-  const code = fs.readFileSync('electron/telegram/accountManager.ts', 'utf8')
+  const code = readSourceTree('electron/telegram/accountManager.ts')
   assert.ok(code.includes('dropAuthor: options?.withoutQuote'), 'Must match dropAuthor camelCase syntax in accountManager.ts')
 })
 
 test('7.2: ChatViewport.tsx formatMessageTime uses showSeconds (line 2086)', () => {
-  const code = fs.readFileSync('src/components/ChatViewport.tsx', 'utf8')
+  const code = readSourceTree('src/components/ChatViewport.tsx')
   const lines = code.split('\n')
   const line2086 = lines[2085] || ''
   assert.ok(line2086.includes('showSeconds'), `Line 2086 must contain showSeconds (got: "${line2086.trim()}")`)
 })
 
 test('7.3: ChatViewport.tsx line 3062+ renders showChatId header pill', () => {
-  const code = fs.readFileSync('src/components/ChatViewport.tsx', 'utf8')
+  const code = readSourceTree('src/components/ChatViewport.tsx')
   const lines = code.split('\n')
   const line3062 = lines[3061] || ''
   assert.ok(line3062.includes('showChatId'), `Line 3062 must contain showChatId (got: "${line3062.trim()}")`)
 })
 
 test('7.4: accountManager.ts line 1939 is markAllAsRead', () => {
-  const code = fs.readFileSync('electron/telegram/accountManager.ts', 'utf8')
+  const code = readSourceTree('electron/telegram/accountManager.ts')
   assert.ok(code.includes('markAllAsRead(accountId: string)'), 'accountManager.ts must contain markAllAsRead')
 })
 

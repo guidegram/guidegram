@@ -1,5 +1,6 @@
 import { readFileSync } from 'fs'
 import { join } from 'path'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const ROOT = process.cwd()
 let passed = 0
@@ -42,7 +43,7 @@ assert(indexCss.includes('@media (pointer: coarse)'), 'src/index.css defines coa
 
 // 3. ChatViewport Touch Ergonomics
 console.log('\n--- 3. ChatViewport Touch Slops ---')
-const chatViewportTsx = readFileSync(join(ROOT, 'src/components/ChatViewport.tsx'), 'utf-8')
+const chatViewportTsx = readSourceTree(join(ROOT, 'src/components/ChatViewport.tsx'))
 assert(chatViewportTsx.includes('touch-hit-slop min-w-[36px] min-h-[36px]'), 'ChatViewport header toolbar buttons have touch-hit-slop and min size')
 assert(chatViewportTsx.includes('touch-hit-slop min-w-[40px] min-h-[40px]'), 'ChatViewport send and voice recorder buttons have touch-hit-slop min-w 40px')
 assert(chatViewportTsx.includes('isAttachMenuOpen') && chatViewportTsx.includes('touch-hit-slop'), 'Paperclip attach button has touch-hit-slop')

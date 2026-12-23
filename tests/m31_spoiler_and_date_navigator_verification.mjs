@@ -1,5 +1,6 @@
 import { readFileSync } from 'fs'
 import { join } from 'path'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 console.log('🧪 Starting Verification Suite: M31 - Interactive Spoiler & Floating Date Navigator')
 
@@ -23,15 +24,18 @@ console.log('✅ Check 1 Passed: InteractiveSpoiler component properly implement
 
 // 2. Verify ChatViewport integration of InteractiveSpoiler and renderInlineRange
 const chatViewportPath = join(process.cwd(), 'src', 'components', 'ChatViewport.tsx')
-const chatViewportSource = readFileSync(chatViewportPath, 'utf8')
+const chatViewportSource = readSourceTree(chatViewportPath)
 
-if (!chatViewportSource.includes("import { InteractiveSpoiler } from './chat/InteractiveSpoiler'")) {
+if (
+  !chatViewportSource.includes("import { InteractiveSpoiler } from './chat/InteractiveSpoiler'") &&
+  !chatViewportSource.includes("import { InteractiveSpoiler } from './InteractiveSpoiler'")
+) {
   throw new Error('FAILED: ChatViewport missing InteractiveSpoiler import')
 }
 if (!chatViewportSource.includes('renderBasicInlineRange')) {
   throw new Error('FAILED: ChatViewport missing renderBasicInlineRange helper')
 }
-if (!chatViewportSource.includes('renderInlineRange = (')) {
+if (!chatViewportSource.includes('renderInlineRange = (') && !chatViewportSource.includes('function renderEntityInlineRange(')) {
   throw new Error('FAILED: ChatViewport missing updated renderInlineRange')
 }
 if (!chatViewportSource.includes('<InteractiveSpoiler key={`${keyPrefix}-spoiler-${spStart}-${spEnd}`}>')) {

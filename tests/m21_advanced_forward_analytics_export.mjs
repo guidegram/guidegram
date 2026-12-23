@@ -2,6 +2,7 @@ import assert from 'node:assert'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -136,9 +137,9 @@ runTest('1.6: DirectForwardModal dispatches complete payload with all options', 
 console.log('\n[SUITE 2] Backend Forwarding Alignment in electron/main.ts & accountManager.ts')
 
 const mainPath = path.join(rootDir, 'electron', 'main.ts')
-const mainSrc = fs.readFileSync(mainPath, 'utf8')
+const mainSrc = readSourceTree(mainPath)
 const accountMgrPath = path.join(rootDir, 'electron', 'telegram', 'accountManager.ts')
-const accountMgrSrc = fs.readFileSync(accountMgrPath, 'utf8')
+const accountMgrSrc = readSourceTree(accountMgrPath)
 const typesPath = path.join(rootDir, 'electron', 'telegram', 'types.ts')
 const typesSrc = fs.readFileSync(typesPath, 'utf8')
 

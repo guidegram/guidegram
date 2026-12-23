@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 console.log('====================================================')
 console.log('Phase 72 Verification: Sound & Notification Tones Customization')
@@ -34,10 +35,10 @@ assert(sessionStore.includes("notificationTone: 'classic'"), 'sessionStore sets 
 
 // 3. AccountManager & AccountSecurityService MTProto RPCs
 console.log('\n[SUITE 3] MTProto Ringtone RPC Methods')
-const accountManager = fs.readFileSync(path.join(process.cwd(), 'electron/telegram/accountManager.ts'), 'utf8')
-assert(accountManager.includes('public async getSavedRingtones('), 'accountManager implements getSavedRingtones')
-assert(accountManager.includes('public async saveRingtone('), 'accountManager implements saveRingtone')
-assert(accountManager.includes('public async uploadRingtone('), 'accountManager implements uploadRingtone')
+const accountManager = readSourceTree(path.join(process.cwd(), 'electron/telegram/accountManager.ts'))
+assert(/(?:public\s+)?async\s+getSavedRingtones\(/.test(accountManager), 'accountManager implements getSavedRingtones')
+assert(/(?:public\s+)?async\s+saveRingtone\(/.test(accountManager), 'accountManager implements saveRingtone')
+assert(/(?:public\s+)?async\s+uploadRingtone\(/.test(accountManager), 'accountManager implements uploadRingtone')
 
 const secService = fs.readFileSync(path.join(process.cwd(), 'electron/telegram/services/accountSecurityService.ts'), 'utf8')
 assert(secService.includes("account.getSavedRingtones"), 'accountSecurityService calls account.getSavedRingtones')
@@ -46,12 +47,12 @@ assert(secService.includes("account.uploadRingtone"), 'accountSecurityService ca
 
 // 4. Main & Preload IPC Channels
 console.log('\n[SUITE 4] IPC Bridge Wiring')
-const mainCode = fs.readFileSync(path.join(process.cwd(), 'electron/main.ts'), 'utf8')
+const mainCode = readSourceTree(path.join(process.cwd(), 'electron/main.ts'))
 assert(mainCode.includes("telegram:get-saved-ringtones"), 'main.ts registers telegram:get-saved-ringtones')
 assert(mainCode.includes("telegram:save-ringtone"), 'main.ts registers telegram:save-ringtone')
 assert(mainCode.includes("telegram:upload-ringtone"), 'main.ts registers telegram:upload-ringtone')
 
-const preloadCode = fs.readFileSync(path.join(process.cwd(), 'electron/preload.ts'), 'utf8')
+const preloadCode = readSourceTree(path.join(process.cwd(), 'electron/preload.ts'))
 assert(preloadCode.includes("getSavedRingtones: (accountId: string"), 'preload.ts exposes getSavedRingtones')
 assert(preloadCode.includes("saveRingtone: (accountId: string"), 'preload.ts exposes saveRingtone')
 assert(preloadCode.includes("uploadRingtone: (accountId: string"), 'preload.ts exposes uploadRingtone')
@@ -72,7 +73,7 @@ assert(appCode.includes("playNotificationSound(configRef.current?.notificationTo
 
 // 7. SettingsModal UI & Cloud Tones
 console.log('\n[SUITE 7] SettingsModal Notification Tone UI')
-const settingsModal = fs.readFileSync(path.join(process.cwd(), 'src/components/SettingsModal.tsx'), 'utf8')
+const settingsModal = readSourceTree(path.join(process.cwd(), 'src/components/SettingsModal.tsx'))
 assert(settingsModal.includes('Notification Tone'), 'SettingsModal renders Notification Tone header')
 assert(settingsModal.includes('AVAILABLE_NOTIFICATION_TONES'), 'SettingsModal renders tone preset chips')
 assert(settingsModal.includes('Telegram Cloud Tones'), 'SettingsModal renders cloud tones section')

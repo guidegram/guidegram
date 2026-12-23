@@ -3,6 +3,10 @@ import path from 'path'
 import { AppConfig, AccountInfo, ProxyConfig, CacheStats, MessageItem, MessageEntityItem, MessageEditRevision, DialogItem, ContactItem, ShieldAuditStats } from './types'
 import { SecureStorage } from './secureStorage'
 import { MediaCacheManager, QuotaEnforcementResult } from '../mediaCacheManager'
+import {
+  gzipCompress as rustGzipCompress,
+  gzipDecompress as rustGzipDecompress,
+} from '../native/rustCore.ts'
 
 export class SessionStore {
   private dataDir: string
@@ -532,6 +536,22 @@ export class SessionStore {
     return path.join(this.backupAuditLogsDir, `audit_${accountId}.json`)
   }
 
+  private readAuditJsonText(filePath: string): string {
+    const rawBuf = fs.readFileSync(filePath)
+    if (rawBuf.length >= 2 && rawBuf[0] === 0x1f && rawBuf[1] === 0x8b) {
+      return rustGzipDecompress(rawBuf).toString('utf-8')
+    }
+    return rawBuf.toString('utf-8')
+  }
+
+  private async readAuditJsonTextAsync(filePath: string): Promise<string> {
+    const rawBuf = await fs.promises.readFile(filePath)
+    if (rawBuf.length >= 2 && rawBuf[0] === 0x1f && rawBuf[1] === 0x8b) {
+      return rustGzipDecompress(rawBuf).toString('utf-8')
+    }
+    return rawBuf.toString('utf-8')
+  }
+
   public sanitizeAuditData(data: Record<string, Record<number, MessageItem>>): { data: Record<string, Record<number, MessageItem>>; wasPruned: boolean } {
     let wasPruned = false
     const cleanChats: Record<string, Record<number, MessageItem>> = {}
@@ -601,7 +621,7 @@ export class SessionStore {
           if (!file.startsWith('audit_') || !file.endsWith('.json')) continue
           const fullPath = path.join(dirPath, file)
           try {
-            const raw = fs.readFileSync(fullPath, 'utf-8')
+            const raw = this.readAuditJsonText(fullPath)
             const parsed = JSON.parse(raw)
             const chats = parsed.chats || parsed || {}
             const { data: cleanChats, wasPruned } = this.sanitizeAuditData(chats)
@@ -631,7 +651,7 @@ export class SessionStore {
           if (!file.startsWith('audit_') || !file.endsWith('.json')) continue
           const fullPath = path.join(dirPath, file)
           try {
-            const raw = await fs.promises.readFile(fullPath, 'utf-8')
+            const raw = await this.readAuditJsonTextAsync(fullPath)
             const parsed = JSON.parse(raw)
             const chats = parsed.chats || parsed || {}
             const { data: cleanChats, wasPruned } = this.sanitizeAuditData(chats)
@@ -663,7 +683,7 @@ export class SessionStore {
 
     if (fs.existsSync(filePath)) {
       try {
-        const raw = fs.readFileSync(filePath, 'utf-8')
+        const raw = this.readAuditJsonText(filePath)
         const parsed = JSON.parse(raw)
         data = parsed.chats || parsed || {}
       } catch (err) {
@@ -671,7 +691,7 @@ export class SessionStore {
       }
     } else if (fs.existsSync(backupFilePath)) {
       try {
-        const raw = fs.readFileSync(backupFilePath, 'utf-8')
+        const raw = this.readAuditJsonText(backupFilePath)
         const parsed = JSON.parse(raw)
         data = parsed.chats || parsed || {}
         if (!fs.existsSync(this.auditLogsDir)) {
@@ -680,6 +700,18 @@ export class SessionStore {
         fs.writeFileSync(filePath, JSON.stringify({ chats: data }, null, 2), 'utf-8')
       } catch (err) {
         console.error(`[SessionStore] Failed to restore backup audit log for account ${accountId}:`, err)
+      }
+    } else if (fs.existsSync(`${backupFilePath}.gz`)) {
+      try {
+        const raw = this.readAuditJsonText(`${backupFilePath}.gz`)
+        const parsed = JSON.parse(raw)
+        data = parsed.chats || parsed || {}
+        if (!fs.existsSync(this.auditLogsDir)) {
+          fs.mkdirSync(this.auditLogsDir, { recursive: true })
+        }
+        fs.writeFileSync(filePath, JSON.stringify({ chats: data }, null, 2), 'utf-8')
+      } catch (err) {
+        console.error(`[SessionStore] Failed to restore compressed backup audit log for account ${accountId}:`, err)
       }
     }
 
@@ -738,12 +770,14 @@ export class SessionStore {
       }
       await fs.promises.writeFile(filePath, payload, 'utf-8')
 
-      // Dual-layer safe backup mirroring (Guidegram Data Shield)
+      // Dual-layer safe backup mirroring (Guidegram Data Shield) + Rust gzip archive
       try {
         if (!fs.existsSync(this.backupAuditLogsDir)) {
           await fs.promises.mkdir(this.backupAuditLogsDir, { recursive: true })
         }
         await fs.promises.writeFile(backupFilePath, payload, 'utf-8')
+        const compressed = rustGzipCompress(Buffer.from(payload, 'utf-8'))
+        await fs.promises.writeFile(`${backupFilePath}.gz`, compressed)
       } catch (backupErr) {
         console.error(`[SessionStore] Failed to mirror audit log to safe backup:`, backupErr)
       }
@@ -782,6 +816,8 @@ export class SessionStore {
           fs.mkdirSync(this.backupAuditLogsDir, { recursive: true })
         }
         fs.writeFileSync(backupFilePath, payload, 'utf-8')
+        const compressed = rustGzipCompress(Buffer.from(payload, 'utf-8'))
+        fs.writeFileSync(`${backupFilePath}.gz`, compressed)
       } catch (backupErr) {
         console.error(`[SessionStore] Failed to mirror audit log to safe backup:`, backupErr)
       }

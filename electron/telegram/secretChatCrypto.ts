@@ -1,4 +1,5 @@
 import crypto from 'crypto'
+import { sha1 as rustSha1, sha256 as rustSha256 } from '../native/rustCore.ts'
 
 /**
  * Interface representing a generated Diffie-Hellman Keypair for Secret Chats or Secure Calls.
@@ -222,7 +223,7 @@ export class SecretChatCrypto {
     if (!authKey || authKey.length < 16) {
       throw new Error('authKey must be at least 16 bytes')
     }
-    const hash = crypto.createHash('sha1').update(authKey).digest()
+    const hash = rustSha1(authKey)
     // Read lower 64 bits (bytes 12 to 19 inclusive) as signed 64-bit BigInt
     return hash.readBigInt64BE(12)
   }
@@ -232,8 +233,8 @@ export class SecretChatCrypto {
    * used for in-person or out-of-band MitM verification in the UI.
    */
   public static computeVisualDetails(authKey: Buffer): SecretChatAuthKeyDetails['visualFingerprint'] {
-    const sha1 = crypto.createHash('sha1').update(authKey).digest()
-    const sha256 = crypto.createHash('sha256').update(authKey).digest()
+    const sha1 = rustSha1(authKey)
+    const sha256 = rustSha256(authKey)
 
     // 16 hex digits separated into 4 groups of 4: "a1b2 c3d4 e5f6 7890"
     const hexFull = sha256.subarray(0, 8).toString('hex')
@@ -289,7 +290,7 @@ export class SecretChatCrypto {
     if (!gA || gA.length === 0) {
       throw new Error('gA must be a non-empty Buffer')
     }
-    const gAHash = crypto.createHash('sha256').update(gA).digest()
+    const gAHash = rustSha256(gA)
     return { gA, gAHash }
   }
 

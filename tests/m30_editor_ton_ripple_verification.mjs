@@ -1,5 +1,6 @@
 import assert from 'node:assert'
 import fs from 'node:fs'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 console.log('🧪 Starting Milestone 30: Photo Editor, TON Wallet & Ripple Parity Verification...')
 
@@ -18,8 +19,11 @@ console.log('  ✅ In-App Image Editor component verified with Crop, Rotate, Dra
 
 // Test 2: ChatViewport Staged Attachment Integration with Editor
 console.log('🔹 2. Verifying ChatViewport Image Editor Integration...')
-const chatViewportCode = fs.readFileSync('src/components/ChatViewport.tsx', 'utf8')
-assert.ok(chatViewportCode.includes("import { ImageEditorModal } from './media/ImageEditorModal'"), 'ImageEditorModal must be imported in ChatViewport')
+const chatViewportCode = readSourceTree('src/components/ChatViewport.tsx')
+assert.ok(
+  /ImageEditorModal\s*=\s*React\.lazy|import\s*\{[^}]*ImageEditorModal[^}]*\}/.test(chatViewportCode),
+  'ImageEditorModal must be imported or lazy-loaded in ChatViewport'
+)
 assert.ok(chatViewportCode.includes('editingAttachment'), 'editingAttachment state must exist')
 assert.ok(chatViewportCode.includes('handleSaveEditedImage'), 'handleSaveEditedImage callback must exist')
 assert.ok(chatViewportCode.includes('<ImageEditorModal'), 'ImageEditorModal must be rendered in ChatViewport')

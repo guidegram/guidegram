@@ -2,6 +2,7 @@ import { strict as assert } from 'assert'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -11,12 +12,12 @@ console.log('🧪 Starting Telegram Chat Folders (Filters) Reordering & Custom T
 
 // 1. Physical inspection of accountManager.ts
 const accountManagerPath = path.join(rootDir, 'electron', 'telegram', 'accountManager.ts')
-const accountManagerSource = fs.readFileSync(accountManagerPath, 'utf-8')
+const accountManagerSource = readSourceTree(accountManagerPath)
 
-assert(accountManagerSource.includes('public async getCloudFolders('), 'accountManager must implement getCloudFolders')
-assert(accountManagerSource.includes('public async updateDialogFilter('), 'accountManager must implement updateDialogFilter')
-assert(accountManagerSource.includes('public async updateDialogFiltersOrder('), 'accountManager must implement updateDialogFiltersOrder')
-assert(accountManagerSource.includes('public async getSuggestedDialogFilters('), 'accountManager must implement getSuggestedDialogFilters')
+assert(/(?:public\s+)?async\s+getCloudFolders\(/.test(accountManagerSource), 'accountManager must implement getCloudFolders')
+assert(/(?:public\s+)?async\s+updateDialogFilter\(/.test(accountManagerSource), 'accountManager must implement updateDialogFilter')
+assert(/(?:public\s+)?async\s+updateDialogFiltersOrder\(/.test(accountManagerSource), 'accountManager must implement updateDialogFiltersOrder')
+assert(/(?:public\s+)?async\s+getSuggestedDialogFilters\(/.test(accountManagerSource), 'accountManager must implement getSuggestedDialogFilters')
 assert(accountManagerSource.includes("'messages.getDialogFilters'"), 'getCloudFolders must call messages.getDialogFilters')
 assert(accountManagerSource.includes("'messages.updateDialogFilter'"), 'updateDialogFilter must call messages.updateDialogFilter')
 assert(accountManagerSource.includes("'messages.updateDialogFiltersOrder'"), 'updateDialogFiltersOrder must call messages.updateDialogFiltersOrder')
@@ -25,7 +26,7 @@ console.log('  ✅ [PASS] accountManager.ts physical inspection passed')
 
 // 2. Physical inspection of main.ts
 const mainPath = path.join(rootDir, 'electron', 'main.ts')
-const mainSource = fs.readFileSync(mainPath, 'utf-8')
+const mainSource = readSourceTree(mainPath)
 
 assert(mainSource.includes("'telegram:get-cloud-folders'"), 'main.ts must register telegram:get-cloud-folders')
 assert(mainSource.includes("'telegram:update-dialog-filter'"), 'main.ts must register telegram:update-dialog-filter')
@@ -35,7 +36,7 @@ console.log('  ✅ [PASS] main.ts IPC registration passed')
 
 // 3. Physical inspection of preload.ts
 const preloadPath = path.join(rootDir, 'electron', 'preload.ts')
-const preloadSource = fs.readFileSync(preloadPath, 'utf-8')
+const preloadSource = readSourceTree(preloadPath)
 
 assert(preloadSource.includes('getCloudFolders:'), 'preload.ts must expose getCloudFolders')
 assert(preloadSource.includes('updateDialogFilter:'), 'preload.ts must expose updateDialogFilter')

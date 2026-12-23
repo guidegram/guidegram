@@ -5,6 +5,13 @@ import crypto from 'crypto'
 import { EventEmitter } from 'events'
 import { WarpStatus } from './types'
 import { Logger } from './logger'
+import {
+  blake2s as rustBlake2s,
+  x25519Keypair as rustX25519Keypair,
+  x25519SharedSecret as rustX25519SharedSecret,
+  chacha20Poly1305Seal as rustChaCha20Poly1305Seal,
+  chacha20Poly1305Open as rustChaCha20Poly1305Open,
+} from '../native/rustCore.ts'
 
 export interface WarpRegistrationResult {
   id: string
@@ -46,111 +53,25 @@ const SPKI_X25519_PREFIX = Buffer.from('302a300506032b656e032100', 'hex')
 
 export class WireGuardCrypto {
   /**
-   * RFC 7693 compliant BLAKE2s implementation supporting arbitrary key and digest lengths
+   * RFC 7693 compliant BLAKE2s implementation supporting arbitrary key and digest lengths (backed by Rust native core)
    */
   public static blake2s(input: Buffer, key: Buffer | null = null, outLen: number = 32): Buffer {
-    const IV = new Uint32Array([
-      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-      0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
-    ])
-    const SIGMA = [
-      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
-      [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3],
-      [11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4],
-      [7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8],
-      [9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13],
-      [2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9],
-      [12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11],
-      [13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10],
-      [6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5],
-      [10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0],
-    ]
-
-    const h = new Uint32Array(IV)
-    const keyLen = key ? key.length : 0
-    h[0] ^= (outLen | (keyLen << 8) | 0x01010000)
-
-    let buf = Buffer.alloc(0)
-    if (key && key.length > 0) {
-      const keyBlock = Buffer.alloc(64)
-      key.copy(keyBlock, 0, 0, Math.min(key.length, 32))
-      buf = Buffer.concat([buf, keyBlock])
-    }
-    buf = Buffer.concat([buf, input])
-
-    const v = new Uint32Array(16)
-    const m = new Uint32Array(16)
-
-    function rot(x: number, c: number): number {
-      return (x >>> c) | (x << (32 - c))
-    }
-
-    function G(a: number, b: number, c: number, d: number, x: number, y: number): void {
-      v[a] = (v[a] + v[b] + x) >>> 0
-      v[d] = rot(v[d] ^ v[a], 16)
-      v[c] = (v[c] + v[d]) >>> 0
-      v[b] = rot(v[b] ^ v[c], 12)
-      v[a] = (v[a] + v[b] + y) >>> 0
-      v[d] = rot(v[d] ^ v[a], 8)
-      v[c] = (v[c] + v[d]) >>> 0
-      v[b] = rot(v[b] ^ v[c], 7)
-    }
-
-    let pos = 0
-    let bytesRemaining = buf.length
-    let counter = 0
-
-    do {
-      const blockSize = Math.min(64, bytesRemaining)
-      bytesRemaining -= blockSize
-      counter += blockSize
-      const isLast = bytesRemaining === 0
-
-      for (let i = 0; i < 16; i++) {
-        const idx = pos + i * 4
-        m[i] = idx + 4 <= buf.length ? buf.readUInt32LE(idx) : 0
-        if (idx < buf.length && idx + 4 > buf.length) {
-          let val = 0
-          for (let b = 0; b < buf.length - idx; b++) {
-            val |= (buf[idx + b] << (b * 8))
-          }
-          m[i] = val >>> 0
-        }
-      }
-
-      for (let i = 0; i < 8; i++) v[i] = h[i]
-      for (let i = 0; i < 8; i++) v[i + 8] = IV[i]
-      v[12] ^= (counter >>> 0)
-      if (isLast) v[14] = ~v[14]
-
-      for (let r = 0; r < 10; r++) {
-        const s = SIGMA[r]
-        G(0, 4, 8, 12, m[s[0]], m[s[1]])
-        G(1, 5, 9, 13, m[s[2]], m[s[3]])
-        G(2, 6, 10, 14, m[s[4]], m[s[5]])
-        G(3, 7, 11, 15, m[s[6]], m[s[7]])
-        G(0, 5, 10, 15, m[s[8]], m[s[9]])
-        G(1, 6, 11, 12, m[s[10]], m[s[11]])
-        G(2, 7, 8, 13, m[s[12]], m[s[13]])
-        G(3, 4, 9, 14, m[s[14]], m[s[15]])
-      }
-
-      for (let i = 0; i < 8; i++) {
-        h[i] = (h[i] ^ v[i] ^ v[i + 8]) >>> 0
-      }
-
-      pos += blockSize
-    } while (bytesRemaining > 0)
-
-    const out = Buffer.alloc(outLen)
-    for (let i = 0; i < outLen; i++) {
-      out[i] = (h[Math.floor(i / 4)] >>> ((i % 4) * 8)) & 0xff
-    }
-    return out
+    return rustBlake2s(input, key, outLen)
   }
 
   public static hmacBlake2s(key: Buffer, input: Buffer): Buffer {
-    return crypto.createHmac('blake2s256', key).update(input).digest()
+    const blockSize = 64
+    const normalizedKey = key.length > blockSize ? this.blake2s(key, null, 32) : key
+    const kPad = Buffer.alloc(blockSize)
+    normalizedKey.copy(kPad)
+    const ipad = Buffer.allocUnsafe(blockSize)
+    const opad = Buffer.allocUnsafe(blockSize)
+    for (let i = 0; i < blockSize; i++) {
+      ipad[i] = kPad[i] ^ 0x36
+      opad[i] = kPad[i] ^ 0x5c
+    }
+    const inner = this.blake2s(Buffer.concat([ipad, input]), null, 32)
+    return this.blake2s(Buffer.concat([opad, inner]), null, 32)
   }
 
   public static kdf1(key: Buffer, input: Buffer): Buffer {
@@ -174,38 +95,21 @@ export class WireGuardCrypto {
   }
 
   public static diffieHellman(privRaw: Buffer, pubRaw: Buffer): Buffer {
-    const privKey = crypto.createPrivateKey({
-      key: Buffer.concat([PKCS8_X25519_PREFIX, privRaw]),
-      format: 'der',
-      type: 'pkcs8',
-    })
-    const pubKey = crypto.createPublicKey({
-      key: Buffer.concat([SPKI_X25519_PREFIX, pubRaw]),
-      format: 'der',
-      type: 'spki',
-    })
-    return crypto.diffieHellman({ privateKey: privKey, publicKey: pubKey })
+    return rustX25519SharedSecret(privRaw, pubRaw)
   }
 
   public static aeadEncrypt(key: Buffer, counter: bigint, plaintext: Buffer, aad: Buffer = Buffer.alloc(0)): Buffer {
     const iv = Buffer.alloc(12)
     iv.writeBigUInt64LE(counter, 4)
-    const cipher = crypto.createCipheriv('chacha20-poly1305', key, iv, { authTagLength: 16 })
-    if (aad.length > 0) cipher.setAAD(aad, { plaintextLength: plaintext.length })
-    return Buffer.concat([cipher.update(plaintext), cipher.final(), cipher.getAuthTag()])
+    return rustChaCha20Poly1305Seal(key, iv, plaintext, aad.length > 0 ? aad : null)
   }
 
   public static aeadDecrypt(key: Buffer, counter: bigint, ciphertextWithTag: Buffer, aad: Buffer = Buffer.alloc(0)): Buffer | null {
     if (ciphertextWithTag.length < 16) return null
-    const tag = ciphertextWithTag.subarray(-16)
-    const ct = ciphertextWithTag.subarray(0, -16)
     const iv = Buffer.alloc(12)
     iv.writeBigUInt64LE(counter, 4)
-    const decipher = crypto.createDecipheriv('chacha20-poly1305', key, iv, { authTagLength: 16 })
-    decipher.setAuthTag(tag)
-    if (aad.length > 0) decipher.setAAD(aad, { plaintextLength: ct.length })
     try {
-      return Buffer.concat([decipher.update(ct), decipher.final()])
+      return rustChaCha20Poly1305Open(key, iv, ciphertextWithTag, aad.length > 0 ? aad : null)
     } catch {
       return null
     }
@@ -241,25 +145,23 @@ export class WireGuardCrypto {
     const senderIndex = params.senderIndex !== undefined ? params.senderIndex : crypto.randomBytes(4).readUInt32LE(0)
     const clientId = params.clientId && params.clientId.length === 3 ? params.clientId : Buffer.alloc(3)
 
-    // Ephemeral Curve25519 keypair
-    const eph = crypto.generateKeyPairSync('x25519')
-    const ephPriv = eph.privateKey.export({ type: 'pkcs8', format: 'der' }).subarray(-32)
-    const ephPub = eph.publicKey.export({ type: 'spki', format: 'der' }).subarray(-32)
+    // Ephemeral Curve25519 keypair (via Rust native core)
+    const { privateKey: ephPriv, publicKey: ephPub } = rustX25519Keypair()
 
     // Noise IK initialization
-    const h0 = crypto.createHash('blake2s256').update(NOISE_CONSTRUCTION).digest()
+    const h0 = this.blake2s(NOISE_CONSTRUCTION, null, 32)
     const c0 = h0
-    const h1 = crypto.createHash('blake2s256').update(Buffer.concat([h0, NOISE_IDENTIFIER])).digest()
-    const h2 = crypto.createHash('blake2s256').update(Buffer.concat([h1, params.peerStaticPub])).digest()
+    const h1 = this.blake2s(Buffer.concat([h0, NOISE_IDENTIFIER]), null, 32)
+    const h2 = this.blake2s(Buffer.concat([h1, params.peerStaticPub]), null, 32)
 
     // Mix ephemeral
-    const h3 = crypto.createHash('blake2s256').update(Buffer.concat([h2, ephPub])).digest()
+    const h3 = this.blake2s(Buffer.concat([h2, ephPub]), null, 32)
     const ss1 = this.diffieHellman(ephPriv, params.peerStaticPub)
     const [c1, k1] = this.kdf2(c0, ss1)
 
     // Encrypt static
     const encStatic = this.aeadEncrypt(k1, 0n, params.clientStaticPub, h3)
-    const h4 = crypto.createHash('blake2s256').update(Buffer.concat([h3, encStatic])).digest()
+    const h4 = this.blake2s(Buffer.concat([h3, encStatic]), null, 32)
 
     // Mix static
     const ss2 = this.diffieHellman(params.clientStaticPriv, params.peerStaticPub)
@@ -268,7 +170,7 @@ export class WireGuardCrypto {
     // Encrypt timestamp
     const tai = this.createTai64nTimestamp()
     const encTimestamp = this.aeadEncrypt(k2, 0n, tai, h4)
-    const h5 = crypto.createHash('blake2s256').update(Buffer.concat([h4, encTimestamp])).digest()
+    const h5 = this.blake2s(Buffer.concat([h4, encTimestamp]), null, 32)
 
     // Build 116-byte unauthenticated packet
     const packet116 = Buffer.alloc(116)
@@ -280,7 +182,7 @@ export class WireGuardCrypto {
     encTimestamp.copy(packet116, 88)
 
     // Compute mac1 and mac2
-    const mac1Key = crypto.createHash('blake2s256').update(Buffer.concat([LABEL_MAC1, params.peerStaticPub])).digest()
+    const mac1Key = this.blake2s(Buffer.concat([LABEL_MAC1, params.peerStaticPub]), null, 32)
     const mac1 = this.blake2s(packet116, mac1Key, 16)
     const mac2 = Buffer.alloc(16) // Zero cookie
 
@@ -319,7 +221,7 @@ export class WireGuardCrypto {
     const serverEphPub = params.responsePacket.subarray(12, 44)
     const encNothing = params.responsePacket.subarray(44, 60)
 
-    const h6 = crypto.createHash('blake2s256').update(Buffer.concat([params.h, serverEphPub])).digest()
+    const h6 = this.blake2s(Buffer.concat([params.h, serverEphPub]), null, 32)
     const ss3 = this.diffieHellman(params.ephemeralPriv, serverEphPub)
     const [c3, k3] = this.kdf2(params.c, ss3)
 
@@ -328,7 +230,7 @@ export class WireGuardCrypto {
 
     const psk = Buffer.alloc(32)
     const [c5, tau, k5] = this.kdf3(c4, psk)
-    const h7 = crypto.createHash('blake2s256').update(Buffer.concat([h6, tau])).digest()
+    const h7 = this.blake2s(Buffer.concat([h6, tau]), null, 32)
 
     const decNothing = this.aeadDecrypt(k5, 0n, encNothing, h7)
     if (decNothing === null) {
@@ -1217,10 +1119,8 @@ export class WarpManager {
     const inst = this.getOrCreateInstance(accountId)
     return new Promise((resolve) => {
       try {
-        // Generate ephemeral Curve25519 / X25519 keypair for WireGuard
-        const { privateKey, publicKey } = crypto.generateKeyPairSync('x25519')
-        const rawPublicKey = publicKey.export({ type: 'spki', format: 'der' }).subarray(-32)
-        const rawPrivateKey = privateKey.export({ type: 'pkcs8', format: 'der' }).subarray(-32)
+        // Generate ephemeral Curve25519 / X25519 keypair for WireGuard (via Rust native core)
+        const { privateKey: rawPrivateKey, publicKey: rawPublicKey } = rustX25519Keypair()
         const keyBase64 = rawPublicKey.toString('base64')
 
         // Retain ephemeral cryptographic keys in memory for this account instance

@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -20,7 +21,7 @@ if (
 console.log('✓ Check 1 passed: Saved Messages 2.0 interfaces defined in types.ts')
 
 // 2. Check accountManager.ts
-const amContent = fs.readFileSync(path.join(root, 'electron/telegram/accountManager.ts'), 'utf-8')
+const amContent = readSourceTree(path.join(root, 'electron/telegram/accountManager.ts'))
 if (
   !amContent.includes('getSavedDialogs(') ||
   !amContent.includes('getSavedReactionTags(') ||
@@ -32,7 +33,7 @@ if (
 console.log('✓ Check 2 passed: accountManager.ts implements MTProto Saved Dialogs and Reaction Tags')
 
 // 3. Check main.ts IPC
-const mainContent = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf-8')
+const mainContent = readSourceTree(path.join(root, 'electron/main.ts'))
 if (
   !mainContent.includes("'telegram:get-saved-dialogs'") ||
   !mainContent.includes("'telegram:get-saved-reaction-tags'")
@@ -42,7 +43,7 @@ if (
 console.log('✓ Check 3 passed: main.ts registers all Saved Messages 2.0 IPC handlers')
 
 // 4. Check preload.ts
-const preloadContent = fs.readFileSync(path.join(root, 'electron/preload.ts'), 'utf-8')
+const preloadContent = readSourceTree(path.join(root, 'electron/preload.ts'))
 if (
   !preloadContent.includes('getSavedDialogs:') ||
   !preloadContent.includes('getSavedReactionTags:')
@@ -69,7 +70,7 @@ if (
 console.log('✓ Check 5 passed: SavedMessagesBar.tsx component created with full filtering capabilities')
 
 // 6. Check ChatViewport.tsx
-const cvContent = fs.readFileSync(path.join(root, 'src/components/ChatViewport.tsx'), 'utf-8')
+const cvContent = readSourceTree(path.join(root, 'src/components/ChatViewport.tsx'))
 if (
   !cvContent.includes('SavedMessagesBar') ||
   !cvContent.includes('savedSourceFilter') ||
@@ -81,7 +82,7 @@ if (
 console.log('✓ Check 6 passed: ChatViewport.tsx integrates SavedMessagesBar and reactive filtering')
 
 // 7. Check translations.ts
-const transContent = fs.readFileSync(path.join(root, 'src/i18n/translations.ts'), 'utf-8')
+const transContent = readSourceTree(path.join(root, 'src/i18n/translations.ts'))
 if (
   !transContent.includes("'saved_messages.title'") ||
   !transContent.includes("'saved_messages.sources'") ||

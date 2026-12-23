@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 console.log('====================================================')
 console.log('Running Milestone 6: MTProto Missing Features Verification')
@@ -20,7 +21,7 @@ function assert(condition, msg) {
 
 // 1. AccountManager Verification
 console.log('[SUITE 1] AccountManager MTProto Methods')
-const accountManagerCode = fs.readFileSync(path.join(process.cwd(), 'electron/telegram/accountManager.ts'), 'utf8')
+const accountManagerCode = readSourceTree(path.join(process.cwd(), 'electron/telegram/accountManager.ts'))
 assert(accountManagerCode.includes('getActiveSessions('), 'accountManager.ts implements getActiveSessions')
 assert(accountManagerCode.includes('terminateSession('), 'accountManager.ts implements terminateSession')
 assert(accountManagerCode.includes('translateMessage('), 'accountManager.ts implements translateMessage')
@@ -28,7 +29,7 @@ assert(accountManagerCode.includes('getCloudFolders('), 'accountManager.ts imple
 
 // 2. Main IPC Handlers Verification
 console.log('\n[SUITE 2] Electron Main IPC Registration')
-const mainCode = fs.readFileSync(path.join(process.cwd(), 'electron/main.ts'), 'utf8')
+const mainCode = readSourceTree(path.join(process.cwd(), 'electron/main.ts'))
 assert(mainCode.includes("'telegram:get-active-sessions'"), 'main.ts registers telegram:get-active-sessions')
 assert(mainCode.includes("'telegram:terminate-session'"), 'main.ts registers telegram:terminate-session')
 assert(mainCode.includes("'telegram:translate-message'"), 'main.ts registers telegram:translate-message')
@@ -36,7 +37,7 @@ assert(mainCode.includes("'telegram:get-cloud-folders'"), 'main.ts registers tel
 
 // 3. Preload API Verification
 console.log('\n[SUITE 3] Electron Preload API Exposure')
-const preloadCode = fs.readFileSync(path.join(process.cwd(), 'electron/preload.ts'), 'utf8')
+const preloadCode = readSourceTree(path.join(process.cwd(), 'electron/preload.ts'))
 assert(preloadCode.includes('getActiveSessions:'), 'preload.ts exposes getActiveSessions')
 assert(preloadCode.includes('terminateSession:'), 'preload.ts exposes terminateSession')
 assert(preloadCode.includes('translateMessage:'), 'preload.ts exposes translateMessage')
@@ -54,9 +55,13 @@ const mainMenuCode = fs.readFileSync(path.join(process.cwd(), 'src/components/Ma
 assert(mainMenuCode.includes('<ActiveSessionsModal'), 'MainMenuDrawer.tsx renders ActiveSessionsModal')
 assert(mainMenuCode.includes('Devices & Sessions'), 'MainMenuDrawer.tsx includes Devices & Sessions menu button')
 
-const chatViewportCode = fs.readFileSync(path.join(process.cwd(), 'src/components/ChatViewport.tsx'), 'utf8')
+const chatViewportCode = readSourceTree(path.join(process.cwd(), 'src/components/ChatViewport.tsx'))
 assert(chatViewportCode.includes('handleTranslateMessage'), 'ChatViewport.tsx implements handleTranslateMessage')
-assert(chatViewportCode.includes('MTProto Live Translation Banner'), 'ChatViewport.tsx renders live translation banner')
+assert(
+  chatViewportCode.includes('MTProto Live Translation Banner') ||
+    (chatViewportCode.includes("t('chat.live_translation')") && chatViewportCode.includes('p.translations[msg.id]')),
+  'ChatViewport.tsx renders live translation banner'
+)
 assert(chatViewportCode.includes('Translate to Persian'), 'ChatViewport.tsx provides message translation action button')
 
 const chatTabsCode = fs.readFileSync(path.join(process.cwd(), 'src/components/ChatTabs.tsx'), 'utf8')

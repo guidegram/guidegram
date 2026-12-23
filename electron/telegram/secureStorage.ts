@@ -1,6 +1,11 @@
 import crypto from 'node:crypto'
 import os from 'node:os'
 import { Logger } from './logger'
+import {
+  sha256 as rustSha256,
+  aes256GcmEncrypt as rustAes256GcmEncrypt,
+  aes256GcmDecrypt as rustAes256GcmDecrypt,
+} from '../native/rustCore.ts'
 
 // Optional dynamic import for electron safeStorage
 let electronSafeStorage: any = null
@@ -27,7 +32,7 @@ export class SecureStorage {
     if (!this.fallbackKey) {
       // Derive a deterministic 256-bit machine key from hardware/user identity
       const machineSeed = `${os.hostname()}:${os.platform()}:${os.userInfo().username}:guidegram-secure-salt`
-      this.fallbackKey = crypto.createHash('sha256').update(machineSeed).digest()
+      this.fallbackKey = rustSha256(Buffer.from(machineSeed, 'utf8'))
     }
     return this.fallbackKey
   }
@@ -68,9 +73,12 @@ export class SecureStorage {
 
     // 2. Machine-scoped AES-256-GCM fallback
     const iv = crypto.randomBytes(12)
-    const cipher = crypto.createCipheriv('aes-256-gcm', this.getFallbackKey(), iv)
-    const ciphertext = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()])
-    const authTag = cipher.getAuthTag()
+    const { ciphertext, tag: authTag } = rustAes256GcmEncrypt(
+      this.getFallbackKey(),
+      iv,
+      Buffer.from(plaintext, 'utf8'),
+      null
+    )
 
     return `ENC:GCM:${iv.toString('hex')}:${authTag.toString('hex')}:${ciphertext.toString('base64')}`
   }
@@ -107,9 +115,7 @@ export class SecureStorage {
       const tag = Buffer.from(tagHex, 'hex')
       const ciphertext = Buffer.from(dataB64, 'base64')
 
-      const decipher = crypto.createDecipheriv('aes-256-gcm', this.getFallbackKey(), iv)
-      decipher.setAuthTag(tag)
-      return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8')
+      return rustAes256GcmDecrypt(this.getFallbackKey(), iv, ciphertext, tag, null).toString('utf8')
     }
 
     // Case 3: Legacy unencrypted plaintext session (Backward compatibility)

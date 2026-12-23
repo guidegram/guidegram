@@ -1,14 +1,20 @@
 import { readFileSync } from 'fs'
 import { join } from 'path'
+import {
+  readAccountManagerTree,
+  readChatViewportTree,
+  readMainTree,
+  readPreloadTree,
+  readTranslationsTree,
+} from './helpers/readSourceTree.mjs'
 
 console.log('--- Telegram Mini Apps (TWA) Host Verification ---')
 
 const workspaceRoot = process.cwd()
 
 // 1. Check accountManager.ts
-const accountManagerPath = join(workspaceRoot, 'electron', 'telegram', 'accountManager.ts')
-const accountManagerContent = readFileSync(accountManagerPath, 'utf-8')
-if (!accountManagerContent.includes('public async requestWebView(')) {
+const accountManagerContent = readAccountManagerTree(workspaceRoot)
+if (!/(?:public\s+)?async\s+requestWebView\(/.test(accountManagerContent)) {
   throw new Error('accountManager.ts missing requestWebView method')
 }
 if (!accountManagerContent.includes('messages.requestWebView')) {
@@ -20,8 +26,7 @@ if (!accountManagerContent.includes('isMiniApp: true')) {
 console.log('✓ Check 1 passed: accountManager.ts implements requestWebView and marks MiniApp buttons')
 
 // 2. Check main.ts
-const mainPath = join(workspaceRoot, 'electron', 'main.ts')
-const mainContent = readFileSync(mainPath, 'utf-8')
+const mainContent = readMainTree(workspaceRoot)
 if (!mainContent.includes('openMiniAppWindow(')) {
   throw new Error('main.ts missing openMiniAppWindow helper')
 }
@@ -37,8 +42,7 @@ if (!mainContent.includes('window.Telegram.WebApp =')) {
 console.log('✓ Check 2 passed: main.ts implements openMiniAppWindow and registers IPC handlers')
 
 // 3. Check preload.ts
-const preloadPath = join(workspaceRoot, 'electron', 'preload.ts')
-const preloadContent = readFileSync(preloadPath, 'utf-8')
+const preloadContent = readPreloadTree(workspaceRoot)
 if (!preloadContent.includes('requestWebView:')) {
   throw new Error('preload.ts missing requestWebView API exposure')
 }
@@ -62,10 +66,9 @@ if (!miniAppModalContent.includes('onOpenInNewWindow')) {
 console.log('✓ Check 4 passed: MiniAppModal.tsx component created with full glassmorphism UI & iframe')
 
 // 5. Check ChatViewport.tsx
-const chatViewportPath = join(workspaceRoot, 'src', 'components', 'ChatViewport.tsx')
-const chatViewportContent = readFileSync(chatViewportPath, 'utf-8')
-if (!chatViewportContent.includes("import { MiniAppModal } from './MiniAppModal'")) {
-  throw new Error('ChatViewport.tsx missing MiniAppModal import')
+const chatViewportContent = readChatViewportTree(workspaceRoot)
+if (!/MiniAppModal\s*=\s*React\.lazy|import\s*\{[^}]*MiniAppModal[^}]*\}/.test(chatViewportContent)) {
+  throw new Error('ChatViewport.tsx missing MiniAppModal import or lazy loader')
 }
 if (!chatViewportContent.includes('handleLaunchMiniApp')) {
   throw new Error('ChatViewport.tsx missing handleLaunchMiniApp handler')
@@ -79,8 +82,7 @@ if (!chatViewportContent.includes('<MiniAppModal')) {
 console.log('✓ Check 5 passed: ChatViewport.tsx integrated with MiniApp header button and modal')
 
 // 6. Check translations.ts
-const translationsPath = join(workspaceRoot, 'src', 'i18n', 'translations.ts')
-const translationsContent = readFileSync(translationsPath, 'utf-8')
+const translationsContent = readTranslationsTree(workspaceRoot)
 const keys = [
   'miniapp.launch',
   'miniapp.loading',

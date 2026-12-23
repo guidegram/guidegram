@@ -1,5 +1,6 @@
 import { readFileSync, existsSync } from 'fs'
 import { join } from 'path'
+import { readAccountManagerTree, readSettingsModalTree } from './helpers/readSourceTree.mjs'
 
 console.log('--- Starting Milestone 14: Official Telegram Desktop Parity Validation ---')
 
@@ -19,8 +20,7 @@ if (!typesContent.includes('interface MyFullProfile') || !typesContent.includes(
 console.log('✓ Verified electron/telegram/types.ts has MyFullProfile and PrivacySecuritySettings')
 
 // 2. Check AccountManager MTProto methods
-const accMgrFile = join(workspaceRoot, 'electron', 'telegram', 'accountManager.ts')
-const accMgrContent = readFileSync(accMgrFile, 'utf-8')
+const accMgrContent = readAccountManagerTree(workspaceRoot)
 const expectedAccMethods = ['getMyFullProfile', 'getPrivacySettings', 'createGroup', 'createChannel']
 for (const m of expectedAccMethods) {
   if (!accMgrContent.includes(`${m}(`)) {
@@ -80,8 +80,7 @@ for (const feat of expectedProfileFeatures) {
 console.log('✓ Verified MyProfileDrawer.tsx has 100% of Screenshot 2 features')
 
 // 5. Check SettingsModal.tsx (Screenshots 3, 4, 5)
-const settingsFile = join(workspaceRoot, 'src', 'components', 'SettingsModal.tsx')
-const settingsContent = readFileSync(settingsFile, 'utf-8')
+const settingsContent = readSettingsModalTree(workspaceRoot)
 const expectedSettingsFeatures = [
   // Privacy & Security (Screenshot 3)
   'Two-Step Verification',

@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { AudioResourceManager } from '../src/utils/audioResourceManager.ts'
 import { playNotificationSound, disposeNotificationAudioContext } from '../src/utils/soundEffects.ts'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 test('Phase 27: AudioContext & Voice Waveform Resource Disposal Verification (MM-211)', async (t) => {
   await t.test('1. Verify AudioResourceManager.stopMediaStream stops active tracks', () => {
@@ -87,7 +88,7 @@ test('Phase 27: AudioContext & Voice Waveform Resource Disposal Verification (MM
   })
 
   await t.test('5. Verify ChatViewport and GroupCallModal integrate AudioResourceManager', () => {
-    const chatSource = fs.readFileSync(path.resolve('src/components/ChatViewport.tsx'), 'utf-8')
+    const chatSource = readSourceTree(path.resolve('src/components/ChatViewport.tsx'))
     assert.ok(chatSource.includes('AudioResourceManager.createVoiceVisualizer'), 'ChatViewport must use createVoiceVisualizer')
     assert.ok(chatSource.includes('AudioResourceManager.stopMediaStream'), 'ChatViewport must use stopMediaStream')
 

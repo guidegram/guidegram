@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 console.log('🧪 Starting Phase 67 Verification: Admin Rights Granular Delegation & Transfer Ownership...')
 
@@ -9,7 +10,7 @@ const repoRoot = process.cwd()
 // Test 1: Check accountManager.ts for transferChatOwnership & demoteChatMember
 console.log('▶ Test 1: Verifying accountManager.ts methods...')
 const accountManagerPath = path.join(repoRoot, 'electron/telegram/accountManager.ts')
-const accountManagerContent = fs.readFileSync(accountManagerPath, 'utf8')
+const accountManagerContent = readSourceTree(accountManagerPath)
 
 assert(accountManagerContent.includes('transferChatOwnership as mtcuteTransferChatOwnership'), 'accountManager must import mtcuteTransferChatOwnership')
 assert(accountManagerContent.includes('async transferChatOwnership('), 'accountManager must define transferChatOwnership')
@@ -20,7 +21,7 @@ console.log('✅ Test 1 Passed: accountManager provides transferChatOwnership an
 // Test 2: Check electron/main.ts IPC registration
 console.log('▶ Test 2: Verifying IPC registration in main.ts...')
 const mainPath = path.join(repoRoot, 'electron/main.ts')
-const mainContent = fs.readFileSync(mainPath, 'utf8')
+const mainContent = readSourceTree(mainPath)
 
 assert(mainContent.includes("'telegram:demote-chat-member'"), 'main.ts must register telegram:demote-chat-member')
 assert(mainContent.includes("'telegram:transfer-chat-ownership'"), 'main.ts must register telegram:transfer-chat-ownership')
@@ -29,7 +30,7 @@ console.log('✅ Test 2 Passed: main.ts handles IPC requests for admin demotion 
 // Test 3: Check electron/preload.ts exposure
 console.log('▶ Test 3: Verifying bridge exposure in preload.ts...')
 const preloadPath = path.join(repoRoot, 'electron/preload.ts')
-const preloadContent = fs.readFileSync(preloadPath, 'utf8')
+const preloadContent = readSourceTree(preloadPath)
 
 assert(preloadContent.includes('demoteChatMember:'), 'preload.ts must expose demoteChatMember')
 assert(preloadContent.includes('transferChatOwnership:'), 'preload.ts must expose transferChatOwnership')

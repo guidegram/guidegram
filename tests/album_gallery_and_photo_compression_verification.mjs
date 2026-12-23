@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import assert from 'assert'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 console.log('====================================================')
 console.log('Running Verification: Photo Compression & Native Gallery Album Parity')
@@ -15,7 +16,7 @@ const appPath = path.resolve('src/App.tsx')
 
 // Suite 1: AccountManager Photo vs Document Routing & sendMediaGroup
 console.log('\n[SUITE 1] AccountManager Media Classification & sendMediaGroup')
-const accountManagerCode = fs.readFileSync(accountManagerPath, 'utf8')
+const accountManagerCode = readSourceTree(accountManagerPath)
 
 assert.ok(
   accountManagerCode.includes("const isImage = ['jpg', 'jpeg', 'png', 'webp', 'bmp', 'heic', 'heif'].includes(ext)"),
@@ -30,7 +31,7 @@ assert.ok(
 console.log('  [PASS] Sends compressed images with type photo (mtcute inputMediaUploadedPhoto)')
 
 assert.ok(
-  accountManagerCode.includes('public async sendMediaGroup('),
+  /(?:public\s+)?async\s+sendMediaGroup\(/.test(accountManagerCode),
   'accountManager must implement sendMediaGroup for native Telegram albums'
 )
 console.log('  [PASS] Implements sendMediaGroup for MTProto messages.sendMultiMedia')
@@ -43,11 +44,11 @@ console.log('  [PASS] Delegates album sending to client.sendMediaGroup with medi
 
 // Suite 2: Electron IPC & Preload Bridge
 console.log('\n[SUITE 2] IPC & Preload Media Group Bridge')
-const mainCode = fs.readFileSync(mainPath, 'utf8')
-const preloadCode = fs.readFileSync(preloadPath, 'utf8')
+const mainCode = readSourceTree(mainPath)
+const preloadCode = readSourceTree(preloadPath)
 
 assert.ok(
-  mainCode.includes("ipcMain.handle('telegram:send-media-group'"),
+  /(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:send-media-group['"]/.test(mainCode),
   'main.ts must register telegram:send-media-group handler'
 )
 console.log('  [PASS] Main process registers telegram:send-media-group IPC handler')
@@ -94,7 +95,7 @@ console.log('  [PASS] Renders Telegram-standard Group in an album toggle (defaul
 
 // Suite 4: ChatViewport Dispatch & App Integration
 console.log('\n[SUITE 4] ChatViewport & App Media Group Dispatch')
-const viewportCode = fs.readFileSync(viewportPath, 'utf8')
+const viewportCode = readSourceTree(viewportPath)
 const appCode = fs.readFileSync(appPath, 'utf8')
 
 assert.ok(
@@ -104,7 +105,8 @@ assert.ok(
 console.log('  [PASS] ChatViewport defines onSendMediaGroup prop')
 
 assert.ok(
-  viewportCode.includes('sendMediaGroup(chat.accountId, chat.id, albumItems'),
+  /(?:p\.)?chat\?\.accountId && (?:p\.)?chat\?\.id/.test(viewportCode) &&
+    viewportCode.includes('sendMediaGroup('),
   'ChatViewport must dispatch grouped albums via sendMediaGroup'
 )
 console.log('  [PASS] ChatViewport dispatches albums as native Telegram gallery')

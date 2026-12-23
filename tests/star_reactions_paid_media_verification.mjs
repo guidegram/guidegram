@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -24,22 +25,22 @@ function assert(condition, message) {
 
 // 1. AccountManager verification
 const accountManagerPath = path.join(rootDir, 'electron', 'telegram', 'accountManager.ts')
-const accountManagerContent = fs.readFileSync(accountManagerPath, 'utf-8')
+const accountManagerContent = readSourceTree(accountManagerPath)
 
 assert(
-  accountManagerContent.includes('public async sendPaidReaction(') &&
+  /(?:public\s+)?async\s+sendPaidReaction\(/.test(accountManagerContent) &&
   accountManagerContent.includes('messages.sendPaidReaction'),
   'AccountManager implements sendPaidReaction invoking messages.sendPaidReaction'
 )
 
 assert(
-  accountManagerContent.includes('public async togglePaidReactionPrivacy(') &&
+  /(?:public\s+)?async\s+togglePaidReactionPrivacy\(/.test(accountManagerContent) &&
   accountManagerContent.includes('messages.togglePaidReactionPrivacy'),
   'AccountManager implements togglePaidReactionPrivacy invoking messages.togglePaidReactionPrivacy'
 )
 
 assert(
-  accountManagerContent.includes('public async sendPaidMedia(') &&
+  /(?:public\s+)?async\s+sendPaidMedia\(/.test(accountManagerContent) &&
   accountManagerContent.includes('inputMediaPaidMedia') &&
   accountManagerContent.includes('messages.sendMedia'),
   'AccountManager implements sendPaidMedia constructing inputMediaPaidMedia'
@@ -47,29 +48,29 @@ assert(
 
 // 2. main.ts IPC registration verification
 const mainPath = path.join(rootDir, 'electron', 'main.ts')
-const mainContent = fs.readFileSync(mainPath, 'utf-8')
+const mainContent = readSourceTree(mainPath)
 
 assert(
-  mainContent.includes("ipcMain.handle('telegram:send-paid-reaction'") &&
+  /(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:send-paid-reaction['"]/.test(mainContent) &&
   mainContent.includes('accountManager.sendPaidReaction'),
   'main.ts registers telegram:send-paid-reaction IPC handler'
 )
 
 assert(
-  mainContent.includes("ipcMain.handle('telegram:toggle-paid-reaction-privacy'") &&
+  /(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:toggle-paid-reaction-privacy['"]/.test(mainContent) &&
   mainContent.includes('accountManager.togglePaidReactionPrivacy'),
   'main.ts registers telegram:toggle-paid-reaction-privacy IPC handler'
 )
 
 assert(
-  mainContent.includes("ipcMain.handle('telegram:send-paid-media'") &&
+  /(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:send-paid-media['"]/.test(mainContent) &&
   mainContent.includes('accountManager.sendPaidMedia'),
   'main.ts registers telegram:send-paid-media IPC handler'
 )
 
 // 3. preload.ts API exposure verification
 const preloadPath = path.join(rootDir, 'electron', 'preload.ts')
-const preloadContent = fs.readFileSync(preloadPath, 'utf-8')
+const preloadContent = readSourceTree(preloadPath)
 
 assert(
   preloadContent.includes('sendPaidReaction:') &&
@@ -113,7 +114,7 @@ assert(
 
 // 6. ChatViewport integration verification
 const chatViewportPath = path.join(rootDir, 'src', 'components', 'ChatViewport.tsx')
-const chatViewportContent = fs.readFileSync(chatViewportPath, 'utf-8')
+const chatViewportContent = readSourceTree(chatViewportPath)
 
 assert(
   chatViewportContent.includes('PaidMediaComposerModal') &&

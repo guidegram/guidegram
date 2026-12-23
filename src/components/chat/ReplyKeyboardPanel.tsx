@@ -13,7 +13,7 @@ import {
   ShieldAlert,
 } from 'lucide-react'
 import { isRTL } from '../../utils/textUtils'
-import { CustomEmojiView } from '../ChatViewport'
+import { CustomEmojiView } from './CustomEmojiView'
 import { FlagText } from '../common/FlagText'
 import { getBotButtonStyleClass } from '../../utils/botButtonStyles'
 

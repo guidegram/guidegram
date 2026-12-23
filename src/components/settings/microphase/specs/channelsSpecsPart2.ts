@@ -1,0 +1,242 @@
+import { MicrophaseSuiteSpec } from '../types'
+
+export const CHANNELS_SPECS_PART_2: MicrophaseSuiteSpec[] = [
+  {
+    id: "m080",
+    phase: "Phase 080 • Layer 232",
+    title: "میکروفاز ۰۸۰: مدیریت پیام‌ها، اعضا، ادمین‌ها و موقعیت کانال (Channels Domain Part 2)",
+    subtitle: "حذف پیام‌های گروهی، پاکسازی تاریخچه کاربر، ویرایش ادمین و مسدودی، تغییر لوکیشن، عکس و عنوان:",
+    accent: "amber",
+    sharedFields: [
+      { key: "m080ChannelId", label: "شناسه کانال هدف:", placeholder: "شناسه یا یوزرنیم کانال (مثلاً 123456789 یا @mychannel)..." },
+      { key: "m080ParticipantId", placeholder: "شناسه کاربر یا پیر..." },
+    ],
+    operations: [
+      {
+        id: "channelsDeleteMessagesRaw_0",
+        title: "۱. حذف پیام‌ها (deleteMessages)",
+        rpcName: "channels.deleteMessages",
+        fields: [
+          { key: "m080MsgIds", placeholder: "شناسه‌ها با کاما (مثلاً 101, 102)..." },
+        ],
+        buttonLabel: "اجرا",
+        variant: "primary",
+        ipcMethod: "channelsDeleteMessagesRaw",
+        buildArgs: (v, s) => {
+      const ids = String(v['m080MsgIds'] ?? '').split(',').map((id) => parseInt(id.trim(), 10)).filter((n) => !isNaN(n))
+      return [{
+        channelId: String(s['m080ChannelId'] ?? '').trim(),
+        id: ids,
+      }]
+    },
+      },
+      {
+        id: "channelsDeleteParticipantHistoryRaw_1",
+        title: "۲. پاکسازی سابقه کاربر (deleteParticipantHistory)",
+        rpcName: "channels.deleteParticipantHistory",
+        fields: [],
+        buttonLabel: "اجرا",
+        variant: "primary",
+        ipcMethod: "channelsDeleteParticipantHistoryRaw",
+        buildArgs: (v, s) => [{
+        channelId: String(s['m080ChannelId'] ?? '').trim(),
+        participantId: String(s['m080ParticipantId'] ?? '').trim(),
+      }],
+      },
+      {
+        id: "channelsEditAdminRaw_2",
+        title: "۳. تعیین ادمین (editAdmin)",
+        rpcName: "channels.editAdmin",
+        fields: [
+          { key: "m080AdminUserId", placeholder: "شناسه یا یوزرنیم کاربر..." },
+          { key: "m080AdminRank", placeholder: "عنوان سفارشی ادمین (مثلاً Boss)..." },
+        ],
+        buttonLabel: "اجرا",
+        variant: "primary",
+        ipcMethod: "channelsEditAdminRaw",
+        buildArgs: (v, s) => [{
+        channelId: String(s['m080ChannelId'] ?? '').trim(),
+        userId: String(v['m080AdminUserId'] ?? '').trim(),
+        adminRights: {
+          _: 'chatAdminRights',
+          changeInfo: true,
+          postMessages: true,
+          editMessages: true,
+          deleteMessages: true,
+          banUsers: true,
+          inviteUsers: true,
+          pinMessages: true,
+          addAdmins: false,
+          manageCall: true,
+          manageTopics: true,
+        },
+        rank: String(v['m080AdminRank'] ?? '').trim() || undefined,
+      }],
+      },
+      {
+        id: "channelsEditBannedRaw_3",
+        title: "۴. محدودسازی کاربر (editBanned)",
+        rpcName: "channels.editBanned",
+        fields: [],
+        buttonLabel: "اجرا",
+        variant: "primary",
+        ipcMethod: "channelsEditBannedRaw",
+        buildArgs: (v, s) => [{
+        channelId: String(s['m080ChannelId'] ?? '').trim(),
+        participantId: String(s['m080ParticipantId'] ?? '').trim(),
+        bannedRights: {
+          _: 'chatBannedRights',
+          viewMessages: false,
+          sendMessages: true,
+          sendMedia: true,
+          sendStickers: true,
+          sendGifs: true,
+          sendGames: true,
+          sendInline: true,
+          embedLinks: true,
+          sendPolls: true,
+          changeInfo: true,
+          inviteUsers: true,
+          pinMessages: true,
+          manageTopics: true,
+          untilDate: 0,
+        },
+      }],
+      },
+      {
+        id: "channelsEditLocationRaw_4",
+        title: "۵. موقعیت مکانی گروه (editLocation)",
+        rpcName: "channels.editLocation",
+        fields: [
+          { key: "m080GeoLat", placeholder: "Lat", defaultValue: "35.6892" },
+          { key: "m080GeoLong", placeholder: "Long", defaultValue: "51.3890" },
+          { key: "m080GeoAddress", placeholder: "آدرس متنی...", defaultValue: "Tehran, Iran" },
+        ],
+        buttonLabel: "اجرا",
+        variant: "primary",
+        ipcMethod: "channelsEditLocationRaw",
+        buildArgs: (v, s) => [{
+        channelId: String(s['m080ChannelId'] ?? '').trim(),
+        lat: parseFloat(String(v['m080GeoLat'] ?? '')) || 0,
+        long: parseFloat(String(v['m080GeoLong'] ?? '')) || 0,
+        address: String(v['m080GeoAddress'] ?? '').trim(),
+      }],
+      },
+      {
+        id: "channelsEditPhotoRaw_5",
+        title: "۶. تصویر کانال (editPhoto)",
+        rpcName: "channels.editPhoto",
+        fields: [],
+        buttonLabel: "اجرا",
+        variant: "primary",
+        ipcMethod: "channelsEditPhotoRaw",
+        buildArgs: (v, s) => [{
+        channelId: String(s['m080ChannelId'] ?? '').trim(),
+        photo: { _: 'inputChatPhotoEmpty' },
+      }],
+      },
+      {
+        id: "channelsEditTitleRaw_6",
+        title: "۷. تغییر عنوان (editTitle)",
+        rpcName: "channels.editTitle",
+        fields: [
+          { key: "m080NewTitle", placeholder: "نام جدید کانال..." },
+        ],
+        buttonLabel: "اجرا",
+        variant: "primary",
+        ipcMethod: "channelsEditTitleRaw",
+        buildArgs: (v, s) => [{
+        channelId: String(s['m080ChannelId'] ?? '').trim(),
+        title: String(v['m080NewTitle'] ?? '').trim(),
+      }],
+      },
+    ],
+  },
+  {
+    id: "m081",
+    phase: "Phase 081 • Layer 232",
+    title: "میکروفاز ۰۸۱: استخراج لینک، لاگ ادمین، کانال‌های عمومی و پیشنهادی (Channels Domain Part 3)",
+    subtitle: "استخراج لینک عمومی پیام، بازرسی لاگ فعالیت‌های ادمین، دریافت کانال‌های عمومی من، کانال‌های پیشنهادی و گروه‌های مباحثه:",
+    accent: "cyan",
+    sharedFields: [
+      { key: "m081ChannelId", label: "شناسه کانال هدف:", placeholder: "شناسه یا یوزرنیم کانال (مثلاً 123456789 یا @mychannel)..." },
+    ],
+    operations: [
+      {
+        id: "channelsExportMessageLinkRaw_0",
+        title: "۱. دریافت لینک عمومی پیام (exportMessageLink)",
+        rpcName: "channels.exportMessageLink",
+        fields: [
+          { key: "m081MsgId", type: "number", placeholder: "شماره پیام (Message ID)..." },
+        ],
+        buttonLabel: "اجرا",
+        variant: "primary",
+        ipcMethod: "channelsExportMessageLinkRaw",
+        buildArgs: (v, s) => {
+      const msgIdNum = parseInt(String(v['m081MsgId'] ?? '').trim(), 10)
+      return [{
+        channelId: String(s['m081ChannelId'] ?? '').trim(),
+        messageId: msgIdNum,
+      }]
+    },
+      },
+      {
+        id: "channelsGetAdminLogRaw_1",
+        title: "۲. گزارش فعالیت ادمین‌ها (getAdminLog)",
+        rpcName: "channels.getAdminLog",
+        fields: [],
+        buttonLabel: "اجرا",
+        variant: "primary",
+        ipcMethod: "channelsGetAdminLogRaw",
+        buildArgs: (v, s) => [{
+        channelId: String(s['m081ChannelId'] ?? '').trim(),
+        options: { limit: 20 },
+      }],
+      },
+      {
+        id: "channelsGetAdminedPublicChannelsRaw_2",
+        title: "۳. کانال‌های عمومی من (getAdminedPublicChannels)",
+        rpcName: "channels.getAdminedPublicChannels",
+        fields: [],
+        buttonLabel: "اجرا",
+        variant: "primary",
+        ipcMethod: "channelsGetAdminedPublicChannelsRaw",
+        buildArgs: (v, s) => [{ checkLimit: true }],
+      },
+      {
+        id: "channelsGetChannelRecommendationsRaw_3",
+        title: "۴. کانال‌های پیشنهادی (getChannelRecommendations)",
+        rpcName: "channels.getChannelRecommendations",
+        fields: [],
+        buttonLabel: "اجرا",
+        variant: "primary",
+        ipcMethod: "channelsGetChannelRecommendationsRaw",
+        buildArgs: (v, s) => [{
+        channelId: String(s['m081ChannelId'] ?? '').trim() || undefined,
+      }],
+      },
+      {
+        id: "channelsGetFullChannelRaw_4",
+        title: "۵. پروفایل کامل کانال (getFullChannel)",
+        rpcName: "channels.getFullChannel",
+        fields: [],
+        buttonLabel: "اجرا",
+        variant: "primary",
+        ipcMethod: "channelsGetFullChannelRaw",
+        buildArgs: (v, s) => [{
+        channelId: String(s['m081ChannelId'] ?? '').trim(),
+      }],
+      },
+      {
+        id: "channelsGetGroupsForDiscussionRaw_5",
+        title: "۶. گروه‌های مباحثه (getGroupsForDiscussion)",
+        rpcName: "channels.getGroupsForDiscussion",
+        fields: [],
+        buttonLabel: "اجرا",
+        variant: "primary",
+        ipcMethod: "channelsGetGroupsForDiscussionRaw",
+        buildArgs: (v, s) => [],
+      },
+    ],
+  },
+]

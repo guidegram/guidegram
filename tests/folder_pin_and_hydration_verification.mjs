@@ -2,6 +2,7 @@ import { strict as assert } from 'assert'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -11,17 +12,17 @@ console.log('🧪 Starting Telegram Folder Pin Parity & Peer Hydration Verificat
 
 // 1. Physical inspection of accountManager.ts
 const accountManagerPath = path.join(rootDir, 'electron', 'telegram', 'accountManager.ts')
-const accountManagerSource = fs.readFileSync(accountManagerPath, 'utf-8')
+const accountManagerSource = readSourceTree(accountManagerPath)
 
-assert(accountManagerSource.includes('public async toggleFolderPin('), 'accountManager must implement toggleFolderPin')
-assert(accountManagerSource.includes('public async getFolderPeerDialogs('), 'accountManager must implement getFolderPeerDialogs')
+assert(/(?:public\s+)?async\s+toggleFolderPin\(/.test(accountManagerSource), 'accountManager must implement toggleFolderPin')
+assert(/(?:public\s+)?async\s+getFolderPeerDialogs\(/.test(accountManagerSource), 'accountManager must implement getFolderPeerDialogs')
 assert(accountManagerSource.includes("'messages.getPeerDialogs'"), 'getFolderPeerDialogs must call messages.getPeerDialogs')
 assert(accountManagerSource.includes('const rawPinned = filterData.pinnedPeerIds || (filterData as any).pinnedPeers'), 'updateDialogFilter must handle pinnedPeerIds and pinnedPeers')
 console.log('  ✅ [PASS] accountManager.ts toggleFolderPin and getFolderPeerDialogs physical inspection passed')
 
 // 2. Physical inspection of main.ts
 const mainPath = path.join(rootDir, 'electron', 'main.ts')
-const mainSource = fs.readFileSync(mainPath, 'utf-8')
+const mainSource = readSourceTree(mainPath)
 
 assert(mainSource.includes("'telegram:toggle-folder-pin'"), 'main.ts must register telegram:toggle-folder-pin')
 assert(mainSource.includes("'telegram:get-folder-peer-dialogs'"), 'main.ts must register telegram:get-folder-peer-dialogs')
@@ -29,7 +30,7 @@ console.log('  ✅ [PASS] main.ts IPC registration for folder pinning and peer h
 
 // 3. Physical inspection of preload.ts
 const preloadPath = path.join(rootDir, 'electron', 'preload.ts')
-const preloadSource = fs.readFileSync(preloadPath, 'utf-8')
+const preloadSource = readSourceTree(preloadPath)
 
 assert(preloadSource.includes('toggleFolderPin:'), 'preload.ts must expose toggleFolderPin')
 assert(preloadSource.includes('getFolderPeerDialogs:'), 'preload.ts must expose getFolderPeerDialogs')

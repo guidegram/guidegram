@@ -1,3 +1,5 @@
+import { redactTextSecrets as rustRedactTextSecrets } from './native/rustCore.ts'
+
 // Resilient logger fallback
 let Logger: any = {
   info: (...args: any[]) => console.log('[INFO]', ...args),
@@ -261,76 +263,19 @@ export class IpcPayloadRedactor {
   }
 
   /**
-   * Scans and redacts sensitive patterns from a string value.
+   * Scans and redacts sensitive patterns from a string value (backed by Rust Aho-Corasick scanner).
    */
   public static redactString(str: string, options: IpcRedactionOptions = {}): string {
     if (!str || typeof str !== 'string') return str
 
-    let sanitized = str
-    let modified = false
-
-    // 1. Bot Tokens
-    if (this.PATTERNS.botToken.test(sanitized)) {
-      sanitized = sanitized.replace(this.PATTERNS.botToken, () => {
-        this.recordPatternRedact(options.channel)
-        return '[REDACTED_BOT_TOKEN]'
-      })
-      modified = true
+    const { text, redactions } = rustRedactTextSecrets(str, Boolean(options.maskPhoneNumbers))
+    if (redactions > 0) {
+      this.secretPatternsRedacted += redactions
+      const ch = options.channel || 'unspecified'
+      this.redactionsByChannel[ch] = (this.redactionsByChannel[ch] || 0) + redactions
     }
 
-    // 2. MTProto Session Strings
-    if (this.PATTERNS.sessionString.test(sanitized)) {
-      sanitized = sanitized.replace(this.PATTERNS.sessionString, () => {
-        this.recordPatternRedact(options.channel)
-        return '[REDACTED_SESSION_STRING]'
-      })
-      modified = true
-    }
-
-    // 3. Hex Keys (64+ hex characters)
-    if (this.PATTERNS.hexKey.test(sanitized)) {
-      sanitized = sanitized.replace(this.PATTERNS.hexKey, () => {
-        this.recordPatternRedact(options.channel)
-        return '[REDACTED_HEX_KEY]'
-      })
-      modified = true
-    }
-
-    // 4. JWT Tokens
-    if (this.PATTERNS.jwt.test(sanitized)) {
-      sanitized = sanitized.replace(this.PATTERNS.jwt, () => {
-        this.recordPatternRedact(options.channel)
-        return '[REDACTED_JWT]'
-      })
-      modified = true
-    }
-
-    // 5. Auth Headers
-    if (this.PATTERNS.authHeader.test(sanitized)) {
-      sanitized = sanitized.replace(this.PATTERNS.authHeader, (match) => {
-        this.recordPatternRedact(options.channel)
-        const prefix = match.split(' ')[0]
-        return `${prefix} [REDACTED_AUTH_TOKEN]`
-      })
-      modified = true
-    }
-
-    // 6. Optional phone number masking
-    if (options.maskPhoneNumbers && this.PATTERNS.phone.test(sanitized)) {
-      sanitized = sanitized.replace(this.PATTERNS.phone, () => {
-        this.recordPatternRedact(options.channel)
-        return '[REDACTED_PHONE]'
-      })
-      modified = true
-    }
-
-    // 7. Strip internal OS user paths from messages
-    if (this.PATTERNS.userPath.test(sanitized)) {
-      sanitized = sanitized.replace(this.PATTERNS.userPath, '[LOCAL_USER_PATH]')
-      modified = true
-    }
-
-    return modified ? sanitized : str
+    return text
   }
 
   /**

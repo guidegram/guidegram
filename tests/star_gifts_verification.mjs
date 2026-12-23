@@ -2,6 +2,7 @@ import { strict as assert } from 'assert'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -11,19 +12,19 @@ console.log('🧪 Starting Telegram Star Gifts & Digital Collectibles Verificati
 
 // 1. Physical inspection of accountManager.ts
 const accountManagerPath = path.join(rootDir, 'electron', 'telegram', 'accountManager.ts')
-const accountManagerSource = fs.readFileSync(accountManagerPath, 'utf-8')
+const accountManagerSource = readSourceTree(accountManagerPath)
 
-assert(accountManagerSource.includes('public async getStarGifts('), 'accountManager must implement getStarGifts')
-assert(accountManagerSource.includes('public async getSavedStarGifts('), 'accountManager must implement getSavedStarGifts')
-assert(accountManagerSource.includes('public async convertStarGift('), 'accountManager must implement convertStarGift')
-assert(accountManagerSource.includes('public async toggleSaveStarGift('), 'accountManager must implement toggleSaveStarGift')
+assert(/(?:public\s+)?async\s+getStarGifts\(/.test(accountManagerSource), 'accountManager must implement getStarGifts')
+assert(/(?:public\s+)?async\s+getSavedStarGifts\(/.test(accountManagerSource), 'accountManager must implement getSavedStarGifts')
+assert(/(?:public\s+)?async\s+convertStarGift\(/.test(accountManagerSource), 'accountManager must implement convertStarGift')
+assert(/(?:public\s+)?async\s+toggleSaveStarGift\(/.test(accountManagerSource), 'accountManager must implement toggleSaveStarGift')
 assert(accountManagerSource.includes("'payments.convertStarGift'"), 'convertStarGift must call MTProto payments.convertStarGift')
 assert(accountManagerSource.includes("'payments.saveStarGift'"), 'toggleSaveStarGift must call MTProto payments.saveStarGift')
 console.log('  ✅ [PASS] accountManager.ts physical inspection passed')
 
 // 2. Physical inspection of main.ts
 const mainPath = path.join(rootDir, 'electron', 'main.ts')
-const mainSource = fs.readFileSync(mainPath, 'utf-8')
+const mainSource = readSourceTree(mainPath)
 
 assert(mainSource.includes("'telegram:get-star-gift-catalog'"), 'main.ts must register telegram:get-star-gift-catalog')
 assert(mainSource.includes("'telegram:get-star-gifts'"), 'main.ts must register telegram:get-star-gifts')
@@ -33,7 +34,7 @@ console.log('  ✅ [PASS] main.ts IPC registration passed')
 
 // 3. Physical inspection of preload.ts
 const preloadPath = path.join(rootDir, 'electron', 'preload.ts')
-const preloadSource = fs.readFileSync(preloadPath, 'utf-8')
+const preloadSource = readSourceTree(preloadPath)
 
 assert(preloadSource.includes('getStarGifts:'), 'preload.ts must expose getStarGifts')
 assert(preloadSource.includes('getSavedStarGifts:'), 'preload.ts must expose getSavedStarGifts')
@@ -146,7 +147,7 @@ assert.equal(connSave.success, true)
 console.log('  ✅ [PASS] convertStarGift & toggleSaveStarGift RPC state validation passed')
 
 // 6. Inspection of new Star Gift Media & Visual features
-assert(accountManagerSource.includes('public async getStarGiftMedia('), 'accountManager must implement getStarGiftMedia')
+assert(/(?:public\s+)?async\s+getStarGiftMedia\(/.test(accountManagerSource), 'accountManager must implement getStarGiftMedia')
 assert(mainSource.includes("'telegram:get-star-gift-media'"), 'main.ts must register telegram:get-star-gift-media')
 assert(preloadSource.includes('getStarGiftMedia:'), 'preload.ts must expose getStarGiftMedia')
 console.log('  ✅ [PASS] getStarGiftMedia IPC & bridge validation passed')

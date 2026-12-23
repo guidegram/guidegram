@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -17,22 +18,22 @@ console.log('  ✅ 1. CloudFolderItem color tag type verified.')
 
 // 2. Verify AccountManager MTProto methods
 const accountManagerPath = path.join(root, 'electron/telegram/accountManager.ts')
-const accountManagerContent = fs.readFileSync(accountManagerPath, 'utf8')
-assert(accountManagerContent.includes('public async updateDialogFiltersOrder('), 'AccountManager must implement updateDialogFiltersOrder')
+const accountManagerContent = readSourceTree(accountManagerPath)
+assert(/(?:public\s+)?async\s+updateDialogFiltersOrder\(/.test(accountManagerContent), 'AccountManager must implement updateDialogFiltersOrder')
 assert(accountManagerContent.includes("messages.updateDialogFiltersOrder"), 'updateDialogFiltersOrder must invoke messages.updateDialogFiltersOrder')
-assert(accountManagerContent.includes('public async updateDialogFilter('), 'AccountManager must implement updateDialogFilter')
+assert(/(?:public\s+)?async\s+updateDialogFilter\(/.test(accountManagerContent), 'AccountManager must implement updateDialogFilter')
 assert(accountManagerContent.includes("messages.updateDialogFilter"), 'updateDialogFilter must invoke messages.updateDialogFilter')
 assert(accountManagerContent.includes('color: f.color'), 'getCloudFolders must map folder color')
 console.log('  ✅ 2. AccountManager updateDialogFiltersOrder & updateDialogFilter MTProto methods verified.')
 
 // 3. Verify Electron Main IPC and Preload
 const mainPath = path.join(root, 'electron/main.ts')
-const mainContent = fs.readFileSync(mainPath, 'utf8')
+const mainContent = readSourceTree(mainPath)
 assert(mainContent.includes("'telegram:update-dialog-filters-order'"), 'main.ts must register telegram:update-dialog-filters-order')
 assert(mainContent.includes("'telegram:update-dialog-filter'"), 'main.ts must register telegram:update-dialog-filter')
 
 const preloadPath = path.join(root, 'electron/preload.ts')
-const preloadContent = fs.readFileSync(preloadPath, 'utf8')
+const preloadContent = readSourceTree(preloadPath)
 assert(preloadContent.includes('updateDialogFiltersOrder:'), 'preload.ts must expose updateDialogFiltersOrder')
 assert(preloadContent.includes('updateDialogFilter:'), 'preload.ts must expose updateDialogFilter')
 console.log('  ✅ 3. IPC & Preload bridge verified.')

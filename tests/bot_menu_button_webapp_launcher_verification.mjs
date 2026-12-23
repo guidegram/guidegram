@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -24,39 +25,39 @@ function assert(condition, message) {
 
 // 1. AccountManager verification
 const accountManagerPath = path.join(rootDir, 'electron', 'telegram', 'accountManager.ts')
-const accountManagerContent = fs.readFileSync(accountManagerPath, 'utf-8')
+const accountManagerContent = readSourceTree(accountManagerPath)
 
 assert(
-  accountManagerContent.includes('public async getBotMenuButton(') &&
+  /(?:public\s+)?async\s+getBotMenuButton\(/.test(accountManagerContent) &&
   accountManagerContent.includes('bots.getBotMenuButton'),
   'AccountManager implements getBotMenuButton invoking bots.getBotMenuButton'
 )
 
 assert(
-  accountManagerContent.includes('public async botSetMenuButton(') &&
+  /(?:public\s+)?async\s+botSetMenuButton\(/.test(accountManagerContent) &&
   accountManagerContent.includes('setBotMenuButton'),
   'AccountManager implements botSetMenuButton invoking botsService.setBotMenuButton'
 )
 
 // 2. main.ts IPC registration verification
 const mainPath = path.join(rootDir, 'electron', 'main.ts')
-const mainContent = fs.readFileSync(mainPath, 'utf-8')
+const mainContent = readSourceTree(mainPath)
 
 assert(
-  mainContent.includes("ipcMain.handle('telegram:get-bot-menu-button'") &&
+  /(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:get-bot-menu-button['"]/.test(mainContent) &&
   mainContent.includes('accountManager.getBotMenuButton'),
   'main.ts registers telegram:get-bot-menu-button IPC handler'
 )
 
 assert(
-  mainContent.includes("ipcMain.handle('telegram:bot-set-menu-button'") &&
+  /(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:bot-set-menu-button['"]/.test(mainContent) &&
   mainContent.includes('accountManager.botSetMenuButton'),
   'main.ts registers telegram:bot-set-menu-button IPC handler'
 )
 
 // 3. preload.ts API exposure verification
 const preloadPath = path.join(rootDir, 'electron', 'preload.ts')
-const preloadContent = fs.readFileSync(preloadPath, 'utf-8')
+const preloadContent = readSourceTree(preloadPath)
 
 assert(
   preloadContent.includes('getBotMenuButton:') &&
@@ -106,7 +107,7 @@ assert(
 
 // 6. ChatViewport integration verification
 const chatViewportPath = path.join(rootDir, 'src', 'components', 'ChatViewport.tsx')
-const chatViewportContent = fs.readFileSync(chatViewportPath, 'utf-8')
+const chatViewportContent = readSourceTree(chatViewportPath)
 
 assert(
   chatViewportContent.includes('BotMenuButtonConfigModal') &&

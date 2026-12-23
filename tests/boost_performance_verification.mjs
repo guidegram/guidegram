@@ -1,6 +1,7 @@
 import assert from 'assert'
 import fs from 'fs'
 import path from 'path'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 console.log('====================================================')
 console.log('🧪 Running /boost Performance & Resource Surgery Verification')
@@ -22,9 +23,9 @@ assert.ok(trackerCode.includes("startsWith('data:image')"), 'Must strip base64 i
 console.log('  [PASS] Base64 images successfully stripped in activityTrackerService')
 
 // 3. Verify AccountManager interval staggering & flood handling
-const accMgrCode = fs.readFileSync(path.resolve('electron/telegram/accountManager.ts'), 'utf-8')
-assert.ok(accMgrCode.includes('failedMediaKeys.has(baseKey)'), 'Must check baseKey in failedMediaKeys')
-assert.ok(accMgrCode.includes('failedMediaKeys.add(baseKey)'), 'Must register baseKey in failedMediaKeys')
+const accMgrCode = readSourceTree(path.resolve('electron/telegram/accountManager.ts'))
+assert.ok(accMgrCode.includes('failedMediaKeys.has(baseKey)') || accMgrCode.includes('failedMediaKeys.has(cacheKey)'), 'Must check baseKey/cacheKey in failedMediaKeys')
+assert.ok(accMgrCode.includes('failedMediaKeys.add(baseKey)') || accMgrCode.includes('failedMediaKeys.add(cacheKey)'), 'Must register baseKey/cacheKey in failedMediaKeys')
 assert.ok(accMgrCode.includes('contactAuditInterval'), 'Must have contactAuditInterval')
 assert.ok(accMgrCode.includes('profileSyncInterval'), 'Must have profileSyncInterval')
 assert.ok(accMgrCode.includes('10 * 60 * 1000'), 'profileSyncInterval must be increased to 10 minutes (10 * 60 * 1000 ms)')
@@ -54,7 +55,7 @@ assert.ok(chatListCode.includes('chatsAndContacts.slice(0, 40)'), 'ChatList must
 assert.ok(chatListCode.includes('globalPeers.slice(0, 30)'), 'ChatList must slice global peers search')
 assert.ok(chatListCode.includes('globalMessages.slice(0, 40)'), 'ChatList must slice global messages search')
 
-const viewportCode = fs.readFileSync(path.resolve('src/components/ChatViewport.tsx'), 'utf-8')
+const viewportCode = readSourceTree(path.resolve('src/components/ChatViewport.tsx'))
 assert.ok(viewportCode.includes('!document.hidden'), 'ChatViewport must check document.hidden before polling')
 
 const appCode = fs.readFileSync(path.resolve('src/App.tsx'), 'utf-8')

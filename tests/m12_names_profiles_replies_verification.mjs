@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import assert from 'assert'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 console.log('====================================================')
 console.log('Running Milestone 12: Names, Profiles, Peer Colors & Replies Verification')
@@ -18,7 +19,7 @@ console.log('  [PASS] electron/telegram/types.ts defines senderEmojiStatusId, se
 
 // Suite 2: formatEntityName and AccountManager implementation
 console.log('\n[SUITE 2] AccountManager Name Formatting & Reply Pre-fetching')
-const accountMgrSrc = fs.readFileSync('electron/telegram/accountManager.ts', 'utf-8')
+const accountMgrSrc = readSourceTree('electron/telegram/accountManager.ts')
 assert(accountMgrSrc.includes('export function formatEntityName'), 'accountManager.ts exports formatEntityName helper')
 assert(accountMgrSrc.includes('missingReplyIds'), 'accountManager.ts batch-fetches missing reply IDs in getMessages')
 assert(
@@ -56,7 +57,7 @@ console.log('  [PASS] Avatar.tsx supports onClick and interactive pointer stylin
 
 // Suite 4: ChatViewport Peer Colors, Custom Emoji, and Profile Drawer
 console.log('\n[SUITE 4] ChatViewport Telegram Peer Colors, Profile Drawer & Reply Context')
-const viewportSrc = fs.readFileSync('src/components/ChatViewport.tsx', 'utf-8')
+const viewportSrc = readSourceTree('src/components/ChatViewport.tsx')
 assert(viewportSrc.includes('getTelegramPeerColorClass'), 'ChatViewport defines getTelegramPeerColorClass')
 assert(viewportSrc.includes('TELEGRAM_PEER_COLORS'), 'ChatViewport defines Telegram 7 peer colors palette')
 assert(viewportSrc.includes('handleOpenUserProfile'), 'ChatViewport defines handleOpenUserProfile')
@@ -68,8 +69,8 @@ console.log('  [PASS] ChatViewport.tsx async reply context retrieval and highlig
 
 // Suite 5: Preload & Main IPC Wiring
 console.log('\n[SUITE 5] Preload & Main IPC Wiring')
-const preloadSrc = fs.readFileSync('electron/preload.ts', 'utf-8')
-const mainSrc = fs.readFileSync('electron/main.ts', 'utf-8')
+const preloadSrc = readSourceTree('electron/preload.ts')
+const mainSrc = readSourceTree('electron/main.ts')
 assert(preloadSrc.includes('offsetId?: number') && preloadSrc.includes('addOffset?: number'), 'preload.ts getMessages passes offsetId and addOffset')
 assert(mainSrc.includes('offsetId, addOffset'), 'main.ts telegram:get-messages forwards offsetId and addOffset')
 console.log('  [PASS] preload.ts and main.ts forward historical message offsets')

@@ -2,6 +2,7 @@ import { strict as assert } from 'assert'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -11,11 +12,11 @@ console.log('🧪 Starting Telegram Scheduled Messages & Send When Online Verifi
 
 // 1. Physical inspection of accountManager.ts
 const accountManagerPath = path.join(rootDir, 'electron', 'telegram', 'accountManager.ts')
-const accountManagerSource = fs.readFileSync(accountManagerPath, 'utf-8')
+const accountManagerSource = readSourceTree(accountManagerPath)
 
-assert(accountManagerSource.includes('public async getScheduledMessages('), 'accountManager must implement getScheduledMessages')
-assert(accountManagerSource.includes('public async sendScheduledMessageNow('), 'accountManager must implement sendScheduledMessageNow')
-assert(accountManagerSource.includes('public async deleteScheduledMessages('), 'accountManager must implement deleteScheduledMessages')
+assert(/(?:public\s+)?async\s+getScheduledMessages\(/.test(accountManagerSource), 'accountManager must implement getScheduledMessages')
+assert(/(?:public\s+)?async\s+sendScheduledMessageNow\(/.test(accountManagerSource), 'accountManager must implement sendScheduledMessageNow')
+assert(/(?:public\s+)?async\s+deleteScheduledMessages\(/.test(accountManagerSource), 'accountManager must implement deleteScheduledMessages')
 assert(accountManagerSource.includes('0x7ffffffe'), 'accountManager must use Telegram MTProto constant 0x7ffffffe for Send When Online')
 assert(accountManagerSource.includes('isWhenOnline'), 'getScheduledMessages must flag isWhenOnline')
 assert(accountManagerSource.includes("'messages.getScheduledHistory'"), 'getScheduledMessages must call messages.getScheduledHistory')
@@ -25,7 +26,7 @@ console.log('  ✅ [PASS] accountManager.ts physical inspection passed')
 
 // 2. Physical inspection of main.ts
 const mainPath = path.join(rootDir, 'electron', 'main.ts')
-const mainSource = fs.readFileSync(mainPath, 'utf-8')
+const mainSource = readSourceTree(mainPath)
 
 assert(mainSource.includes("'telegram:get-scheduled-messages'"), 'main.ts must register telegram:get-scheduled-messages')
 assert(mainSource.includes("'telegram:send-scheduled-message-now'"), 'main.ts must register telegram:send-scheduled-message-now')
@@ -34,7 +35,7 @@ console.log('  ✅ [PASS] main.ts IPC registration passed')
 
 // 3. Physical inspection of preload.ts
 const preloadPath = path.join(rootDir, 'electron', 'preload.ts')
-const preloadSource = fs.readFileSync(preloadPath, 'utf-8')
+const preloadSource = readSourceTree(preloadPath)
 
 assert(preloadSource.includes('getScheduledMessages:'), 'preload.ts must expose getScheduledMessages')
 assert(preloadSource.includes('sendScheduledMessageNow:'), 'preload.ts must expose sendScheduledMessageNow')

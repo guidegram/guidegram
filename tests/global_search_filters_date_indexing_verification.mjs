@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -24,10 +25,10 @@ function assert(condition, message) {
 
 // 1. accountManager.ts verification
 const accountManagerPath = path.join(rootDir, 'electron', 'telegram', 'accountManager.ts')
-const accountManagerContent = fs.readFileSync(accountManagerPath, 'utf-8')
+const accountManagerContent = readSourceTree(accountManagerPath)
 
 assert(
-  accountManagerContent.includes('public async searchGlobal(') &&
+  /(?:public\s+)?async\s+searchGlobal\(/.test(accountManagerContent) &&
   accountManagerContent.includes('minDate = 0') &&
   accountManagerContent.includes('maxDate = 0'),
   'AccountManager implements searchGlobal with minDate and maxDate support'
@@ -43,17 +44,17 @@ assert(
 
 // 2. main.ts IPC registration verification
 const mainPath = path.join(rootDir, 'electron', 'main.ts')
-const mainContent = fs.readFileSync(mainPath, 'utf-8')
+const mainContent = readSourceTree(mainPath)
 
 assert(
-  mainContent.includes("ipcMain.handle('telegram:search-global'") &&
+  /(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:search-global['"]/.test(mainContent) &&
   mainContent.includes('minDate, maxDate'),
   'main.ts registers telegram:search-global IPC handler forwarding minDate and maxDate'
 )
 
 // 3. preload.ts API exposure verification
 const preloadPath = path.join(rootDir, 'electron', 'preload.ts')
-const preloadContent = fs.readFileSync(preloadPath, 'utf-8')
+const preloadContent = readSourceTree(preloadPath)
 
 assert(
   preloadContent.includes('searchGlobal:') &&

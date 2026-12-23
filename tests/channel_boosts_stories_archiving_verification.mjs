@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -24,87 +25,87 @@ function assert(condition, message) {
 
 // 1. AccountManager verification
 const accountManagerPath = path.join(rootDir, 'electron', 'telegram', 'accountManager.ts')
-const accountManagerContent = fs.readFileSync(accountManagerPath, 'utf-8')
+const accountManagerContent = readSourceTree(accountManagerPath)
 
 assert(
-  accountManagerContent.includes('public async getChannelBoostStatus(') &&
+  /(?:public\s+)?async\s+getChannelBoostStatus\(/.test(accountManagerContent) &&
   accountManagerContent.includes("premium.getBoostsStatus"),
   'AccountManager implements getChannelBoostStatus invoking premium.getBoostsStatus'
 )
 
 assert(
-  accountManagerContent.includes('public async applyChannelBoost(') &&
+  /(?:public\s+)?async\s+applyChannelBoost\(/.test(accountManagerContent) &&
   accountManagerContent.includes("premium.applyBoost"),
   'AccountManager implements applyChannelBoost invoking premium.applyBoost'
 )
 
 assert(
-  accountManagerContent.includes('public async getMyBoosts(') &&
+  /(?:public\s+)?async\s+getMyBoosts\(/.test(accountManagerContent) &&
   accountManagerContent.includes("premium.getMyBoosts"),
   'AccountManager implements getMyBoosts invoking premium.getMyBoosts'
 )
 
 assert(
-  accountManagerContent.includes('public async getStoriesArchive(') &&
+  /(?:public\s+)?async\s+getStoriesArchive\(/.test(accountManagerContent) &&
   accountManagerContent.includes("stories.getStoriesArchive"),
   'AccountManager implements getStoriesArchive invoking stories.getStoriesArchive'
 )
 
 assert(
-  accountManagerContent.includes('public async getPinnedStories(') &&
+  /(?:public\s+)?async\s+getPinnedStories\(/.test(accountManagerContent) &&
   accountManagerContent.includes("stories.getPinnedStories"),
   'AccountManager implements getPinnedStories invoking stories.getPinnedStories'
 )
 
 assert(
-  accountManagerContent.includes('public async toggleStoryPinned(') &&
+  /(?:public\s+)?async\s+toggleStoryPinned\(/.test(accountManagerContent) &&
   accountManagerContent.includes("stories.togglePinned"),
   'AccountManager implements toggleStoryPinned invoking stories.togglePinned'
 )
 
 // 2. main.ts IPC verification
 const mainPath = path.join(rootDir, 'electron', 'main.ts')
-const mainContent = fs.readFileSync(mainPath, 'utf-8')
+const mainContent = readSourceTree(mainPath)
 
 assert(
-  mainContent.includes("ipcMain.handle('telegram:get-channel-boost-status'") &&
+  /(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:get-channel-boost-status['"]/.test(mainContent) &&
   mainContent.includes('accountManager.getChannelBoostStatus'),
   'main.ts registers telegram:get-channel-boost-status IPC handler'
 )
 
 assert(
-  mainContent.includes("ipcMain.handle('telegram:apply-channel-boost'") &&
+  /(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:apply-channel-boost['"]/.test(mainContent) &&
   mainContent.includes('accountManager.applyChannelBoost'),
   'main.ts registers telegram:apply-channel-boost IPC handler'
 )
 
 assert(
-  mainContent.includes("ipcMain.handle('telegram:get-my-boosts'") &&
+  /(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:get-my-boosts['"]/.test(mainContent) &&
   mainContent.includes('accountManager.getMyBoosts'),
   'main.ts registers telegram:get-my-boosts IPC handler'
 )
 
 assert(
-  mainContent.includes("ipcMain.handle('telegram:get-stories-archive'") &&
+  /(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:get-stories-archive['"]/.test(mainContent) &&
   mainContent.includes('accountManager.getStoriesArchive'),
   'main.ts registers telegram:get-stories-archive IPC handler'
 )
 
 assert(
-  mainContent.includes("ipcMain.handle('telegram:get-pinned-stories'") &&
+  /(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:get-pinned-stories['"]/.test(mainContent) &&
   mainContent.includes('accountManager.getPinnedStories'),
   'main.ts registers telegram:get-pinned-stories IPC handler'
 )
 
 assert(
-  mainContent.includes("ipcMain.handle('telegram:toggle-story-pinned'") &&
+  /(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:toggle-story-pinned['"]/.test(mainContent) &&
   mainContent.includes('accountManager.toggleStoryPinned'),
   'main.ts registers telegram:toggle-story-pinned IPC handler'
 )
 
 // 3. preload.ts verification
 const preloadPath = path.join(rootDir, 'electron', 'preload.ts')
-const preloadContent = fs.readFileSync(preloadPath, 'utf-8')
+const preloadContent = readSourceTree(preloadPath)
 
 assert(
   preloadContent.includes('getChannelBoostStatus:') &&
@@ -166,7 +167,7 @@ assert(
 
 // 5. ChatViewport integration verification
 const chatViewportPath = path.join(rootDir, 'src', 'components', 'ChatViewport.tsx')
-const chatViewportContent = fs.readFileSync(chatViewportPath, 'utf-8')
+const chatViewportContent = readSourceTree(chatViewportPath)
 
 assert(
   chatViewportContent.includes('ChannelBoostModal') &&

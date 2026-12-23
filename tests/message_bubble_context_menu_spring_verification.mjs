@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -47,20 +48,23 @@ assert(
   'index.css defines @keyframes contextMenuPop animation'
 )
 
-// 2. Inspect src/components/ChatViewport.tsx
+// 2. Inspect src/components/ChatViewport.tsx + src/components/SmartContextMenu.tsx
 const chatViewportPath = path.join(rootDir, 'src', 'components', 'ChatViewport.tsx')
-const chatViewport = fs.readFileSync(chatViewportPath, 'utf8')
+const chatViewport =
+  readSourceTree(chatViewportPath) +
+  '\n' +
+  fs.readFileSync(path.join(rootDir, 'src', 'components', 'SmartContextMenu.tsx'), 'utf8')
 
 assert(
   chatViewport.includes("import { motion, AnimatePresence } from 'motion/react'"),
   'ChatViewport imports AnimatePresence from motion/react'
 )
 assert(
-  chatViewport.includes('className={`transition-all bubble-haptic-spring'),
+  chatViewport.includes('bubble-haptic-spring'),
   'ChatViewport applies bubble-haptic-spring to message bubble container'
 )
 assert(
-  chatViewport.includes('<AnimatePresence>\n        {contextMenu && ('),
+  /<AnimatePresence>\s*\{contextMenu && \(/.test(chatViewport),
   'ChatViewport wraps contextMenu in AnimatePresence container'
 )
 assert(

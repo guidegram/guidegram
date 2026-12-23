@@ -2,6 +2,7 @@ import { strict as assert } from 'assert'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -11,12 +12,12 @@ console.log('🧪 Starting Telegram Premium Gifts & Star Subscriptions Verificat
 
 // 1. Physical inspection of accountManager.ts
 const accountManagerPath = path.join(rootDir, 'electron', 'telegram', 'accountManager.ts')
-const accountManagerSource = fs.readFileSync(accountManagerPath, 'utf-8')
+const accountManagerSource = readSourceTree(accountManagerPath)
 
-assert(accountManagerSource.includes('public async getStarsSubscriptions('), 'accountManager must implement getStarsSubscriptions')
-assert(accountManagerSource.includes('public async changeStarsSubscription('), 'accountManager must implement changeStarsSubscription')
-assert(accountManagerSource.includes('public async getGiveawayInfo('), 'accountManager must implement getGiveawayInfo')
-assert(accountManagerSource.includes('public async checkCanSendGift('), 'accountManager must implement checkCanSendGift')
+assert(/(?:public\s+)?async\s+getStarsSubscriptions\(/.test(accountManagerSource), 'accountManager must implement getStarsSubscriptions')
+assert(/(?:public\s+)?async\s+changeStarsSubscription\(/.test(accountManagerSource), 'accountManager must implement changeStarsSubscription')
+assert(/(?:public\s+)?async\s+getGiveawayInfo\(/.test(accountManagerSource), 'accountManager must implement getGiveawayInfo')
+assert(/(?:public\s+)?async\s+checkCanSendGift\(/.test(accountManagerSource), 'accountManager must implement checkCanSendGift')
 assert(accountManagerSource.includes("'payments.getStarsSubscriptions'"), 'must invoke payments.getStarsSubscriptions')
 assert(accountManagerSource.includes("'payments.changeStarsSubscription'"), 'must invoke payments.changeStarsSubscription')
 assert(accountManagerSource.includes("'payments.getGiveawayInfo'"), 'must invoke payments.getGiveawayInfo')
@@ -25,7 +26,7 @@ console.log('  ✅ [PASS] accountManager.ts physical inspection passed')
 
 // 2. Physical inspection of main.ts
 const mainPath = path.join(rootDir, 'electron', 'main.ts')
-const mainSource = fs.readFileSync(mainPath, 'utf-8')
+const mainSource = readSourceTree(mainPath)
 
 assert(mainSource.includes("'telegram:get-stars-subscriptions'"), 'main.ts must register telegram:get-stars-subscriptions')
 assert(mainSource.includes("'telegram:change-stars-subscription'"), 'main.ts must register telegram:change-stars-subscription')
@@ -35,7 +36,7 @@ console.log('  ✅ [PASS] main.ts IPC registration passed')
 
 // 3. Physical inspection of preload.ts
 const preloadPath = path.join(rootDir, 'electron', 'preload.ts')
-const preloadSource = fs.readFileSync(preloadPath, 'utf-8')
+const preloadSource = readSourceTree(preloadPath)
 
 assert(preloadSource.includes('getStarsSubscriptions:'), 'preload.ts must expose getStarsSubscriptions')
 assert(preloadSource.includes('changeStarsSubscription:'), 'preload.ts must expose changeStarsSubscription')

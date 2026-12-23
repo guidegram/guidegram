@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -19,23 +20,23 @@ console.log('  ✅ 1. BusinessWorkHours, BusinessGreetingConfig & BusinessAwayCo
 
 // 2. Verify AccountManager MTProto methods
 const accountManagerPath = path.join(root, 'electron/telegram/accountManager.ts')
-const accountManagerContent = fs.readFileSync(accountManagerPath, 'utf8')
-assert(accountManagerContent.includes('public async updateBusinessWorkHours('), 'AccountManager must implement updateBusinessWorkHours')
-assert(accountManagerContent.includes('public async updateBusinessGreetingMessage('), 'AccountManager must implement updateBusinessGreetingMessage')
+const accountManagerContent = readSourceTree(accountManagerPath)
+assert(/(?:public\s+)?async\s+updateBusinessWorkHours\(/.test(accountManagerContent), 'AccountManager must implement updateBusinessWorkHours')
+assert(/(?:public\s+)?async\s+updateBusinessGreetingMessage\(/.test(accountManagerContent), 'AccountManager must implement updateBusinessGreetingMessage')
 assert(accountManagerContent.includes("account.updateBusinessGreetingMessage"), 'updateBusinessGreetingMessage must invoke account.updateBusinessGreetingMessage')
-assert(accountManagerContent.includes('public async updateBusinessAwayMessage('), 'AccountManager must implement updateBusinessAwayMessage')
+assert(/(?:public\s+)?async\s+updateBusinessAwayMessage\(/.test(accountManagerContent), 'AccountManager must implement updateBusinessAwayMessage')
 assert(accountManagerContent.includes("account.updateBusinessAwayMessage"), 'updateBusinessAwayMessage must invoke account.updateBusinessAwayMessage')
 console.log('  ✅ 2. AccountManager Business MTProto methods verified.')
 
 // 3. Verify Electron Main IPC and Preload
 const mainPath = path.join(root, 'electron/main.ts')
-const mainContent = fs.readFileSync(mainPath, 'utf8')
+const mainContent = readSourceTree(mainPath)
 assert(mainContent.includes("'telegram:update-business-work-hours'"), 'main.ts must register telegram:update-business-work-hours')
 assert(mainContent.includes("'telegram:update-business-greeting-message'"), 'main.ts must register telegram:update-business-greeting-message')
 assert(mainContent.includes("'telegram:update-business-away-message'"), 'main.ts must register telegram:update-business-away-message')
 
 const preloadPath = path.join(root, 'electron/preload.ts')
-const preloadContent = fs.readFileSync(preloadPath, 'utf8')
+const preloadContent = readSourceTree(preloadPath)
 assert(preloadContent.includes('updateBusinessWorkHours:'), 'preload.ts must expose updateBusinessWorkHours')
 assert(preloadContent.includes('updateBusinessGreetingMessage:'), 'preload.ts must expose updateBusinessGreetingMessage')
 assert(preloadContent.includes('updateBusinessAwayMessage:'), 'preload.ts must expose updateBusinessAwayMessage')
@@ -45,9 +46,9 @@ console.log('  ✅ 3. IPC & Preload bridge verified.')
 const modalPath = path.join(root, 'src/components/chat/BusinessSettingsModal.tsx')
 const modalContent = fs.readFileSync(modalPath, 'utf8')
 assert(modalContent.includes('BusinessSettingsModal'), 'BusinessSettingsModal must exist')
-assert(modalContent.includes('Business Hours'), 'BusinessSettingsModal must have Business Hours tab')
-assert(modalContent.includes('Greeting'), 'BusinessSettingsModal must have Greeting tab')
-assert(modalContent.includes('Away Message'), 'BusinessSettingsModal must have Away Message tab')
+assert(modalContent.includes('Business Hours') || modalContent.includes("t('business_modal.hours_tab')"), 'BusinessSettingsModal must have Business Hours tab')
+assert(modalContent.includes('Greeting') || modalContent.includes("t('business_modal.greeting_tab')"), 'BusinessSettingsModal must have Greeting tab')
+assert(modalContent.includes('Away Message') || modalContent.includes("t('business_modal.away_tab')"), 'BusinessSettingsModal must have Away Message tab')
 assert(modalContent.includes('updateBusinessWorkHours'), 'BusinessSettingsModal must invoke updateBusinessWorkHours')
 assert(modalContent.includes('updateBusinessGreetingMessage'), 'BusinessSettingsModal must invoke updateBusinessGreetingMessage')
 assert(modalContent.includes('updateBusinessAwayMessage'), 'BusinessSettingsModal must invoke updateBusinessAwayMessage')
@@ -55,7 +56,7 @@ console.log('  ✅ 4. BusinessSettingsModal and 3-tab layout verified.')
 
 // 5. Verify ChatViewport UI integration
 const viewportPath = path.join(root, 'src/components/ChatViewport.tsx')
-const viewportContent = fs.readFileSync(viewportPath, 'utf8')
+const viewportContent = readSourceTree(viewportPath)
 assert(viewportContent.includes('BusinessSettingsModal'), 'ChatViewport must import and render BusinessSettingsModal')
 assert(viewportContent.includes('isBusinessModalOpen'), 'ChatViewport must hold isBusinessModalOpen state')
 assert(viewportContent.includes('Briefcase'), 'ChatViewport must render Briefcase button in header')

@@ -1,15 +1,13 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 console.log('🧪 Starting Global Search & Filter Tabs (Media, Links, Files, Audio, Voice) Verification...')
 
 // 1. Verify MTProto Filter Type Mapping in AccountManager
 console.log('Test 1: Verifying MTProto InputMessagesFilter mapping in AccountManager...')
-const accountManagerCode = fs.readFileSync(
-  path.join(process.cwd(), 'electron/telegram/accountManager.ts'),
-  'utf-8'
-)
+const accountManagerCode = readSourceTree(path.join(process.cwd(), 'electron/telegram/accountManager.ts'))
 
 assert(accountManagerCode.includes("inputMessagesFilterPhotoVideo"), 'Missing inputMessagesFilterPhotoVideo for media')
 assert(accountManagerCode.includes("inputMessagesFilterUrl"), 'Missing inputMessagesFilterUrl for links')
@@ -20,10 +18,10 @@ console.log('✅ Test 1 Passed: All 5 MTProto filter types mapped accurately.')
 
 // 2. Verify Search Filter Categories in ChatList UI
 console.log('Test 2: Verifying SearchFilterCategory in ChatList.tsx...')
-const chatListCode = fs.readFileSync(
-  path.join(process.cwd(), 'src/components/ChatList.tsx'),
-  'utf-8'
-)
+const chatListCode =
+  fs.readFileSync(path.join(process.cwd(), 'src/components/ChatList.tsx'), 'utf-8') +
+  '\n' +
+  fs.readFileSync(path.join(process.cwd(), 'src/components/GlobalMessageSearchRow.tsx'), 'utf-8')
 
 assert(chatListCode.includes("'media'"), 'Missing media in SearchFilterCategory')
 assert(chatListCode.includes("'links'"), 'Missing links in SearchFilterCategory')
@@ -52,16 +50,10 @@ console.log('✅ Test 4 Passed: MessageItem type definition has full parity.')
 
 // 5. Verify IPC Surface and Preload Bindings
 console.log('Test 5: Verifying IPC and Preload bindings for searchGlobal...')
-const mainCode = fs.readFileSync(
-  path.join(process.cwd(), 'electron/main.ts'),
-  'utf-8'
-)
-assert(mainCode.includes("ipcMain.handle('telegram:search-global'"), 'Missing telegram:search-global in main.ts')
+const mainCode = readSourceTree(path.join(process.cwd(), 'electron/main.ts'))
+assert(/(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:search-global['"]/.test(mainCode), 'Missing telegram:search-global in main.ts')
 
-const preloadCode = fs.readFileSync(
-  path.join(process.cwd(), 'electron/preload.ts'),
-  'utf-8'
-)
+const preloadCode = readSourceTree(path.join(process.cwd(), 'electron/preload.ts'))
 assert(preloadCode.includes('searchGlobal: (accountId: string, query: string, filterType?: string'), 'Missing searchGlobal in preload.ts')
 console.log('✅ Test 5 Passed: IPC and Preload interface bindings verified.')
 

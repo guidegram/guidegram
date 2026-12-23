@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -19,24 +20,24 @@ console.log('  ✅ 1. ScheduledMessageItem types verified.')
 
 // 2. Verify accountManager.ts methods
 const accountManagerPath = path.join(root, 'electron/telegram/accountManager.ts')
-const accountManagerContent = fs.readFileSync(accountManagerPath, 'utf8')
-assert(accountManagerContent.includes('public async getScheduledMessages('), 'AccountManager must implement getScheduledMessages')
+const accountManagerContent = readSourceTree(accountManagerPath)
+assert(/(?:public\s+)?async\s+getScheduledMessages\(/.test(accountManagerContent), 'AccountManager must implement getScheduledMessages')
 assert(accountManagerContent.includes('messages.getScheduledHistory'), 'getScheduledMessages must call messages.getScheduledHistory')
-assert(accountManagerContent.includes('public async sendScheduledMessageNow('), 'AccountManager must implement sendScheduledMessageNow')
+assert(/(?:public\s+)?async\s+sendScheduledMessageNow\(/.test(accountManagerContent), 'AccountManager must implement sendScheduledMessageNow')
 assert(accountManagerContent.includes('messages.sendScheduledMessages'), 'sendScheduledMessageNow must call messages.sendScheduledMessages')
-assert(accountManagerContent.includes('public async deleteScheduledMessages('), 'AccountManager must implement deleteScheduledMessages')
+assert(/(?:public\s+)?async\s+deleteScheduledMessages\(/.test(accountManagerContent), 'AccountManager must implement deleteScheduledMessages')
 assert(accountManagerContent.includes('messages.deleteScheduledMessages'), 'deleteScheduledMessages must call messages.deleteScheduledMessages')
 console.log('  ✅ 2. AccountManager scheduled messages methods verified.')
 
 // 3. Verify Electron Main IPC and Preload
 const mainPath = path.join(root, 'electron/main.ts')
-const mainContent = fs.readFileSync(mainPath, 'utf8')
+const mainContent = readSourceTree(mainPath)
 assert(mainContent.includes("'telegram:get-scheduled-messages'"), 'main.ts must register telegram:get-scheduled-messages')
 assert(mainContent.includes("'telegram:send-scheduled-message-now'"), 'main.ts must register telegram:send-scheduled-message-now')
 assert(mainContent.includes("'telegram:delete-scheduled-messages'"), 'main.ts must register telegram:delete-scheduled-messages')
 
 const preloadPath = path.join(root, 'electron/preload.ts')
-const preloadContent = fs.readFileSync(preloadPath, 'utf8')
+const preloadContent = readSourceTree(preloadPath)
 assert(preloadContent.includes('getScheduledMessages:'), 'preload.ts must expose getScheduledMessages')
 assert(preloadContent.includes('sendScheduledMessageNow:'), 'preload.ts must expose sendScheduledMessageNow')
 assert(preloadContent.includes('deleteScheduledMessages:'), 'preload.ts must expose deleteScheduledMessages')
@@ -53,11 +54,11 @@ console.log('  ✅ 4. ScheduledMessagesModal UI component verified.')
 
 // 5. Verify ChatViewport integration
 const viewportPath = path.join(root, 'src/components/ChatViewport.tsx')
-const viewportContent = fs.readFileSync(viewportPath, 'utf8')
+const viewportContent = readSourceTree(viewportPath)
 assert(viewportContent.includes('ScheduledMessagesModal'), 'ChatViewport must import and render ScheduledMessagesModal')
 assert(viewportContent.includes('isScheduleModalOpen'), 'ChatViewport must hold isScheduleModalOpen state')
-assert(viewportContent.includes('Send Without Sound'), 'ChatViewport must feature Send Without Sound option')
-assert(viewportContent.includes('Schedule Message'), 'ChatViewport must feature Schedule Message option')
+assert(viewportContent.includes('Send Without Sound') || viewportContent.includes("t('chat.send_without_sound')"), 'ChatViewport must feature Send Without Sound option')
+assert(viewportContent.includes('Schedule Message') || viewportContent.includes("t('chat.schedule_message')"), 'ChatViewport must feature Schedule Message option')
 assert(viewportContent.includes('scheduleDate:'), 'ChatViewport must pass scheduleDate in send options')
 console.log('  ✅ 5. ChatViewport silent send, schedule modal, and scheduled queue verified.')
 

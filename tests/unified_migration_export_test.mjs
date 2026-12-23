@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 console.log('--- Testing Guidegram Architectural Upgrades ---')
 
@@ -24,7 +25,7 @@ if (!storeContent.includes('composerSendAnimation: true')) {
 console.log('✓ Check 2 passed: sessionStore.ts configures composerSendAnimation: true by default')
 
 // 3. Verify accountManager.ts
-const accMgrContent = fs.readFileSync('electron/telegram/accountManager.ts', 'utf8')
+const accMgrContent = readSourceTree('electron/telegram/accountManager.ts')
 if (!accMgrContent.includes('Stage 2: Unified Legacy Export Bridge')) {
   throw new Error('accountManager.ts missing Stage 2 Unified Legacy Export Bridge')
 }
@@ -34,7 +35,7 @@ if (!accMgrContent.includes('migratedFromChatId: res.fullChat?.migratedFromChatI
 console.log('✓ Check 3 passed: accountManager.ts implements Two-Stage Unified Export with pre-migration bridging')
 
 // 4. Verify SettingsModal.tsx
-const settingsContent = fs.readFileSync('src/components/SettingsModal.tsx', 'utf8')
+const settingsContent = readSourceTree('src/components/SettingsModal.tsx')
 if (!settingsContent.includes('composerSendAnimation') || !settingsContent.includes('Composer Send Animation')) {
   throw new Error('SettingsModal.tsx missing Composer Send Animation toggle')
 }

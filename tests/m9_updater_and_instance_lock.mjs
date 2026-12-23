@@ -2,6 +2,7 @@ import assert from 'assert'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -12,7 +13,7 @@ console.log('🧪 Starting Milestone 9 Verification: Updater JobObject Breakaway
 // 1. Verify electron/main.ts
 const mainTsPath = path.join(rootDir, 'electron', 'main.ts')
 assert(fs.existsSync(mainTsPath), 'electron/main.ts must exist')
-const mainContent = fs.readFileSync(mainTsPath, 'utf-8')
+const mainContent = readSourceTree(mainTsPath)
 
 assert(
   mainContent.includes("app.setAppUserModelId('com.guidegram.desktop')"),

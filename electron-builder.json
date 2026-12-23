@@ -39,6 +39,13 @@
     {
       "from": "scripts/mcp-bridge.mjs",
       "to": "scripts/mcp-bridge.mjs"
+    },
+    {
+      "from": "native",
+      "to": "native",
+      "filter": [
+        "*.node"
+      ]
     }
   ],
   "win": {

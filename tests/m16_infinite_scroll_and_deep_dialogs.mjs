@@ -2,6 +2,7 @@ import assert from 'assert'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -12,7 +13,7 @@ console.log('🧪 Starting Milestone 16 Verification: Full Chat History & Deep D
 // 1. Verify accountManager.ts
 const accountMgrPath = path.join(rootDir, 'electron', 'telegram', 'accountManager.ts')
 assert(fs.existsSync(accountMgrPath), 'accountManager.ts must exist')
-const accountMgrSrc = fs.readFileSync(accountMgrPath, 'utf-8')
+const accountMgrSrc = readSourceTree(accountMgrPath)
 
 assert(
   accountMgrSrc.includes('limit = 350') &&
@@ -26,7 +27,7 @@ assert(
   'accountManager.ts getDialogs must pass offsetDate and offsetId pagination'
 )
 assert(
-  accountMgrSrc.includes('public async getMessages') &&
+  /(?:public\s+)?async\s+getMessages/.test(accountMgrSrc) &&
   (accountMgrSrc.includes('offsetId') || accountMgrSrc.includes('options.offsetId = offsetId')),
   'accountManager.ts getMessages must support offsetId and return in chronological order'
 )
@@ -35,8 +36,8 @@ console.log('  ✅ Backend AccountManager deep dialogs and history pagination ve
 // 2. Verify main.ts & preload.ts IPC wiring
 const mainPath = path.join(rootDir, 'electron', 'main.ts')
 const preloadPath = path.join(rootDir, 'electron', 'preload.ts')
-const mainSrc = fs.readFileSync(mainPath, 'utf-8')
-const preloadSrc = fs.readFileSync(preloadPath, 'utf-8')
+const mainSrc = readSourceTree(mainPath)
+const preloadSrc = readSourceTree(preloadPath)
 
 assert(
   mainSrc.includes('{ accountId, limit, offsetDate, offsetId }') &&
@@ -54,7 +55,7 @@ console.log('  ✅ IPC Handlers and Preload bridge verified.')
 // 3. Verify ChatViewport.tsx Infinite History Scroll
 const chatViewportPath = path.join(rootDir, 'src', 'components', 'ChatViewport.tsx')
 assert(fs.existsSync(chatViewportPath), 'ChatViewport.tsx must exist')
-const chatViewportSrc = fs.readFileSync(chatViewportPath, 'utf-8')
+const chatViewportSrc = readSourceTree(chatViewportPath)
 
 assert(
   chatViewportSrc.includes('isLoadingOlder') &&
@@ -63,16 +64,18 @@ assert(
 )
 assert(
   chatViewportSrc.includes('el.scrollTop < 120') &&
-  chatViewportSrc.includes('.getMessages(chat.accountId, chat.id, 50, oldestMsg.id)'),
+  (chatViewportSrc.includes('.getMessages(chat.accountId, chat.id, 50, oldestMsg.id)') ||
+    chatViewportSrc.includes('.getMessages(chat.accountId, chat.id, 50, oldest.id)')),
   'ChatViewport.tsx handleScroll must trigger getMessages with oldestMsg.id when near top'
 )
 assert(
-  chatViewportSrc.includes('newScrollHeight - prevScrollHeight + prevScrollTop'),
+  chatViewportSrc.includes('newScrollHeight - prevScrollHeight + prevScrollTop') ||
+    chatViewportSrc.includes('messagesContainerRef.current.scrollHeight - prevH + prevTop'),
   'ChatViewport.tsx must compensate scroll position upon prepending historical messages'
 )
 assert(
   chatViewportSrc.includes('hasMoreOlderRef.current = true') &&
-  chatViewportSrc.includes('chat?.id !== previousChatIdRef.current'),
+  /(?:p\.)?chat\?\.id\s*!==\s*previousChatIdRef\.current/.test(chatViewportSrc),
   'ChatViewport.tsx must reset pagination state upon switching chats'
 )
 assert(

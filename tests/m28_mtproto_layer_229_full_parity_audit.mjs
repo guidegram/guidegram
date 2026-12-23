@@ -2,6 +2,7 @@ import assert from 'assert'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readAccountManagerTree, readPreloadTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -46,8 +47,7 @@ console.log(`\n📊 Total MTProto Domain Methods across all 7 services: ${totalM
 assert(totalMethodsFound >= 859, `Total methods must be at least 859, got ${totalMethodsFound}`)
 
 // Verify AccountManager integration
-const accountManagerPath = path.join(rootDir, 'electron', 'telegram', 'accountManager.ts')
-const amContent = fs.readFileSync(accountManagerPath, 'utf-8')
+const amContent = readAccountManagerTree(rootDir)
 assert(amContent.includes('contactsService'), 'AccountManager must aggregate contactsService')
 assert(amContent.includes('channelsService'), 'AccountManager must aggregate channelsService')
 assert(amContent.includes('botsService'), 'AccountManager must aggregate botsService')
@@ -57,16 +57,43 @@ assert(amContent.includes('messagingService'), 'AccountManager must aggregate me
 assert(amContent.includes('systemService'), 'AccountManager must aggregate systemService')
 console.log('  ✅ AccountManager cleanly aggregates all 7 modular domain services.')
 
-// Verify preload.ts exposure
-const preloadPath = path.join(rootDir, 'electron', 'preload.ts')
-const preloadContent = fs.readFileSync(preloadPath, 'utf-8')
-assert(preloadContent.includes('Contacts & Users Domain API'), 'preload.ts must expose Contacts Domain API')
-assert(preloadContent.includes('Channels & Supergroups Administration Domain API'), 'preload.ts must expose Channels Domain API')
-assert(preloadContent.includes('Bots, Games & WebApps Domain API'), 'preload.ts must expose Bots Domain API')
-assert(preloadContent.includes('Payments, Invoices & Telegram Stars Domain API'), 'preload.ts must expose Payments Domain API')
-assert(preloadContent.includes('Security, Authentication & Account Suite Domain API'), 'preload.ts must expose Security Domain API')
-assert(preloadContent.includes('Core Messaging Engine, Stories & Media Domain API'), 'preload.ts must expose Messaging Domain API')
-assert(preloadContent.includes('System & Specialized Namespaces Domain API'), 'preload.ts must expose System Domain API')
+// Verify preload.ts exposure across all 7 domain APIs
+const preloadContent = readPreloadTree(rootDir)
+assert(
+  preloadContent.includes('Contacts & Users Domain API') ||
+    (preloadContent.includes('contactsApi') && preloadContent.includes('deleteContacts:')),
+  'preload.ts must expose Contacts Domain API'
+)
+assert(
+  preloadContent.includes('Channels & Supergroups Administration Domain API') ||
+    (preloadContent.includes('channelsApi') && preloadContent.includes('getChatStats:')),
+  'preload.ts must expose Channels Domain API'
+)
+assert(
+  preloadContent.includes('Bots, Games & WebApps Domain API') ||
+    (preloadContent.includes('botsApi') && preloadContent.includes('sendBotCallbackQuery:')),
+  'preload.ts must expose Bots Domain API'
+)
+assert(
+  preloadContent.includes('Payments, Invoices & Telegram Stars Domain API') ||
+    (preloadContent.includes('paymentsApiPart1') && preloadContent.includes('getStarsStatus:')),
+  'preload.ts must expose Payments Domain API'
+)
+assert(
+  preloadContent.includes('Security, Authentication & Account Suite Domain API') ||
+    (preloadContent.includes('securityApi') && preloadContent.includes('getTwoFactorStatus:')),
+  'preload.ts must expose Security Domain API'
+)
+assert(
+  preloadContent.includes('Core Messaging Engine, Stories & Media Domain API') ||
+    (preloadContent.includes('messagingApiPart1') && preloadContent.includes('getMessages:')),
+  'preload.ts must expose Messaging Domain API'
+)
+assert(
+  preloadContent.includes('System & Specialized Namespaces Domain API') ||
+    (preloadContent.includes('systemApi') && preloadContent.includes('helpGetConfigRaw:')),
+  'preload.ts must expose System Domain API'
+)
 console.log('  ✅ preload.ts exposes full 3-layer domain APIs to React UI.')
 
 console.log('🎉 100% Full MTProto Layer 229+ Native Parity Audit PASSED PERFECTLY!')

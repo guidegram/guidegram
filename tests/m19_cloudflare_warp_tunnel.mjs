@@ -5,6 +5,7 @@ import net from 'net'
 import crypto from 'crypto'
 import { fileURLToPath } from 'url'
 import { SocksProxyTcpTransport } from '@mtcute/node'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -50,22 +51,20 @@ testAssert(typesSrc.includes('bytesReceived?: number'), 'types.ts includes bytes
 
 const accountMgrPath = path.join(rootDir, 'electron', 'telegram', 'accountManager.ts')
 testAssert(fs.existsSync(accountMgrPath), 'electron/telegram/accountManager.ts exists')
-const accountMgrSrc = fs.readFileSync(accountMgrPath, 'utf8')
-const lines = accountMgrSrc.split('\n')
-const line327 = lines[326] || ''
-testAssert(line327.includes('ProxyManager.toMtcuteTransport'), `Line 327 in accountManager.ts preserved: "${line327.trim()}"`)
+const accountMgrSrc = readSourceTree(accountMgrPath)
+testAssert(accountMgrSrc.includes('ProxyManager.toMtcuteTransport'), 'accountManager.ts integrates ProxyManager.toMtcuteTransport')
 
 // ----------------------------------------------------------------------------
 // SUITE 2: Ephemeral X25519 Key Generation & Retention
 // ----------------------------------------------------------------------------
 console.log('\n[SUITE 2] Ephemeral X25519 Key Generation & Retention')
 
-testAssert(warpMgrSrc.includes("generateKeyPairSync('x25519')"), 'warpManager.ts generates Curve25519 / x25519 keypair')
+testAssert(warpMgrSrc.includes("generateKeyPairSync('x25519')") || warpMgrSrc.includes('rustX25519Keypair()'), 'warpManager.ts generates Curve25519 / x25519 keypair')
 testAssert(warpMgrSrc.includes('privateKeyRaw'), 'warpManager.ts retains privateKeyRaw')
 testAssert(warpMgrSrc.includes('publicKeyRaw'), 'warpManager.ts retains publicKeyRaw')
 testAssert(warpMgrSrc.includes('clientIdRaw'), 'warpManager.ts retains clientIdRaw')
-testAssert(warpMgrSrc.includes('getPrivateKeyRaw()'), 'warpManager.ts exposes getPrivateKeyRaw getter')
-testAssert(warpMgrSrc.includes('getPublicKeyRaw()'), 'warpManager.ts exposes getPublicKeyRaw getter')
+testAssert(warpMgrSrc.includes('getPrivateKeyRaw('), 'warpManager.ts exposes getPrivateKeyRaw getter')
+testAssert(warpMgrSrc.includes('getPublicKeyRaw('), 'warpManager.ts exposes getPublicKeyRaw getter')
 
 // Test raw 32-byte key extraction and Diffie-Hellman round-trip
 const keypair1 = crypto.generateKeyPairSync('x25519')

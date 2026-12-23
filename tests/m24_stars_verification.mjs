@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -23,7 +24,7 @@ if (
 console.log('✓ Check 1 passed: Stars and Paid Media types defined in types.ts')
 
 // 2. Check accountManager.ts
-const amContent = fs.readFileSync(path.join(root, 'electron/telegram/accountManager.ts'), 'utf-8')
+const amContent = readSourceTree(path.join(root, 'electron/telegram/accountManager.ts'))
 if (
   !amContent.includes('sendPaidReaction(') ||
   !amContent.includes('getStarsStatus(') ||
@@ -38,7 +39,7 @@ if (
 console.log('✓ Check 2 passed: accountManager.ts implements MTProto Stars and Paid Reactions')
 
 // 3. Check main.ts IPC
-const mainContent = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf-8')
+const mainContent = readSourceTree(path.join(root, 'electron/main.ts'))
 if (
   !mainContent.includes("'telegram:send-paid-reaction'") ||
   !mainContent.includes("'telegram:get-stars-status'") ||
@@ -49,7 +50,7 @@ if (
 console.log('✓ Check 3 passed: main.ts registers all Stars IPC handlers')
 
 // 4. Check preload.ts
-const preloadContent = fs.readFileSync(path.join(root, 'electron/preload.ts'), 'utf-8')
+const preloadContent = readSourceTree(path.join(root, 'electron/preload.ts'))
 if (
   !preloadContent.includes('sendPaidReaction:') ||
   !preloadContent.includes('getStarsStatus:') ||
@@ -76,7 +77,7 @@ if (
 console.log('✓ Check 5 passed: PaidReactionModal.tsx component created and properly structured')
 
 // 6. Check ChatViewport.tsx
-const cvContent = fs.readFileSync(path.join(root, 'src/components/ChatViewport.tsx'), 'utf-8')
+const cvContent = readSourceTree(path.join(root, 'src/components/ChatViewport.tsx'))
 if (
   !cvContent.includes('paidReactionModalState') ||
   !cvContent.includes('<PaidReactionModal') ||
@@ -88,7 +89,7 @@ if (
 console.log('✓ Check 6 passed: ChatViewport.tsx integrates Paid Media card & Star reaction picker')
 
 // 7. Check translations.ts
-const transContent = fs.readFileSync(path.join(root, 'src/i18n/translations.ts'), 'utf-8')
+const transContent = readSourceTree(path.join(root, 'src/i18n/translations.ts'))
 if (
   !transContent.includes("'stars.send_star_reaction'") ||
   !transContent.includes("'paid_media.title'") ||

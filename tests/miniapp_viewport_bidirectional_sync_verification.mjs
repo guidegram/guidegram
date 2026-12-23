@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -24,39 +25,39 @@ function assert(condition, message) {
 
 // 1. AccountManager verification
 const accountManagerPath = path.join(rootDir, 'electron', 'telegram', 'accountManager.ts')
-const accountManagerContent = fs.readFileSync(accountManagerPath, 'utf-8')
+const accountManagerContent = readSourceTree(accountManagerPath)
 
 assert(
-  accountManagerContent.includes('public async prolongWebView(') &&
+  /(?:public\s+)?async\s+prolongWebView\(/.test(accountManagerContent) &&
   accountManagerContent.includes("messages.prolongWebView"),
   'AccountManager implements prolongWebView invoking messages.prolongWebView'
 )
 
 assert(
-  accountManagerContent.includes('public async sendWebViewData(') &&
+  /(?:public\s+)?async\s+sendWebViewData\(/.test(accountManagerContent) &&
   accountManagerContent.includes("messages.sendWebViewData"),
   'AccountManager implements sendWebViewData invoking messages.sendWebViewData'
 )
 
 // 2. main.ts IPC registration verification
 const mainPath = path.join(rootDir, 'electron', 'main.ts')
-const mainContent = fs.readFileSync(mainPath, 'utf-8')
+const mainContent = readSourceTree(mainPath)
 
 assert(
-  mainContent.includes("ipcMain.handle('telegram:prolong-web-view'") &&
+  /(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:prolong-web-view['"]/.test(mainContent) &&
   mainContent.includes('accountManager.prolongWebView'),
   'main.ts registers telegram:prolong-web-view IPC handler'
 )
 
 assert(
-  mainContent.includes("ipcMain.handle('telegram:send-web-view-data'") &&
+  /(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:send-web-view-data['"]/.test(mainContent) &&
   mainContent.includes('accountManager.sendWebViewData'),
   'main.ts registers telegram:send-web-view-data IPC handler'
 )
 
 // 3. preload.ts API exposure verification
 const preloadPath = path.join(rootDir, 'electron', 'preload.ts')
-const preloadContent = fs.readFileSync(preloadPath, 'utf-8')
+const preloadContent = readSourceTree(preloadPath)
 
 assert(
   preloadContent.includes('prolongWebView:') &&
@@ -147,11 +148,11 @@ assert(
 
 // 5. ChatViewport integration verification
 const chatViewportPath = path.join(rootDir, 'src', 'components', 'ChatViewport.tsx')
-const chatViewportContent = fs.readFileSync(chatViewportPath, 'utf-8')
+const chatViewportContent = readSourceTree(chatViewportPath)
 
 assert(
-  chatViewportContent.includes('accountId={chat?.accountId}') &&
-  chatViewportContent.includes('botPeerId={chat?.id}'),
+  (chatViewportContent.includes('accountId={chat?.accountId}') || chatViewportContent.includes('accountId={chat.accountId}')) &&
+    (chatViewportContent.includes('botPeerId={chat?.id}') || chatViewportContent.includes('botPeerId={chat.id}')),
   'ChatViewport passes accountId and botPeerId to MiniAppModal'
 )
 

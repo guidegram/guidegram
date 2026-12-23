@@ -2,6 +2,7 @@ import assert from 'assert'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -35,7 +36,7 @@ console.log('  ✅ GroupStatsModal default timeframe and auto-sync logic verifie
 // 2. Verify accountManager.ts getHistoricalMessages timestamp safety
 const accountMgrPath = path.join(rootDir, 'electron', 'telegram', 'accountManager.ts')
 assert(fs.existsSync(accountMgrPath), 'accountManager.ts must exist')
-const accountMgrSrc = fs.readFileSync(accountMgrPath, 'utf-8')
+const accountMgrSrc = readSourceTree(accountMgrPath)
 
 assert(
   accountMgrSrc.includes('offsetDate > 1e11 ? Math.floor(offsetDate / 1000) : Math.floor(offsetDate)'),

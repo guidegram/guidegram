@@ -5,6 +5,7 @@
 
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 console.log('🧪 Starting Phase 110 Verification: 60fps Micro-Interactions, Tooltip Springs & Visual Polish Capstone Protocol...\n');
 
@@ -26,7 +27,7 @@ const indexCssPath = resolve(rootDir, 'src/index.css');
 const chatViewportPath = resolve(rootDir, 'src/components/ChatViewport.tsx');
 
 const indexCss = readFileSync(indexCssPath, 'utf8');
-const chatViewport = readFileSync(chatViewportPath, 'utf8');
+const chatViewport = readSourceTree(chatViewportPath);
 
 // 1. CSS Online Badge Pulse & Keyframes
 assert(

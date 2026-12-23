@@ -3,6 +3,7 @@ import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
 import crypto from 'crypto'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -23,25 +24,25 @@ assert(cryptoSource.includes('visualFingerprint'), 'visualFingerprint must be co
 console.log('  ✅ 1. SecretChatCrypto DH Group 14 & Fingerprint derivation verified.')
 
 // 2. Verify AccountManager MTProto methods
-const accountMgrSource = fs.readFileSync(path.join(root, 'electron', 'telegram', 'accountManager.ts'), 'utf-8')
-assert(accountMgrSource.includes('public async requestEncryption'), 'requestEncryption must exist')
-assert(accountMgrSource.includes('public async acceptEncryption'), 'acceptEncryption must exist')
-assert(accountMgrSource.includes('public async discardEncryption'), 'discardEncryption must exist')
-assert(accountMgrSource.includes('public async setEncryptedTyping'), 'setEncryptedTyping must exist')
-assert(accountMgrSource.includes('public async readEncryptedHistory'), 'readEncryptedHistory must exist')
-assert(accountMgrSource.includes('public async sendEncrypted('), 'sendEncrypted must exist')
-assert(accountMgrSource.includes('public async sendEncryptedService('), 'sendEncryptedService must exist')
-assert(accountMgrSource.includes('public async sendEncryptedFile('), 'sendEncryptedFile must exist')
+const accountMgrSource = readSourceTree(path.join(root, 'electron', 'telegram', 'accountManager.ts'))
+assert(/(?:public\s+)?async\s+requestEncryption/.test(accountMgrSource), 'requestEncryption must exist')
+assert(/(?:public\s+)?async\s+acceptEncryption/.test(accountMgrSource), 'acceptEncryption must exist')
+assert(/(?:public\s+)?async\s+discardEncryption/.test(accountMgrSource), 'discardEncryption must exist')
+assert(/(?:public\s+)?async\s+setEncryptedTyping/.test(accountMgrSource), 'setEncryptedTyping must exist')
+assert(/(?:public\s+)?async\s+readEncryptedHistory/.test(accountMgrSource), 'readEncryptedHistory must exist')
+assert(/(?:public\s+)?async\s+sendEncrypted\(/.test(accountMgrSource), 'sendEncrypted must exist')
+assert(/(?:public\s+)?async\s+sendEncryptedService\(/.test(accountMgrSource), 'sendEncryptedService must exist')
+assert(/(?:public\s+)?async\s+sendEncryptedFile\(/.test(accountMgrSource), 'sendEncryptedFile must exist')
 console.log('  ✅ 2. AccountManager encrypted messaging methods (text, file, service) verified.')
 
 // 3. Verify Electron Main & Preload IPC wiring
-const mainSource = fs.readFileSync(path.join(root, 'electron', 'main.ts'), 'utf-8')
+const mainSource = readSourceTree(path.join(root, 'electron', 'main.ts'))
 assert(mainSource.includes("'telegram:read-encrypted-history'"), 'IPC telegram:read-encrypted-history must exist')
 assert(mainSource.includes("'telegram:send-encrypted'"), 'IPC telegram:send-encrypted must exist')
 assert(mainSource.includes("'telegram:send-encrypted-service'"), 'IPC telegram:send-encrypted-service must exist')
 assert(mainSource.includes("'telegram:send-encrypted-file'"), 'IPC telegram:send-encrypted-file must exist')
 
-const preloadSource = fs.readFileSync(path.join(root, 'electron', 'preload.ts'), 'utf-8')
+const preloadSource = readSourceTree(path.join(root, 'electron', 'preload.ts'))
 assert(preloadSource.includes('readEncryptedHistory:'), 'Preload readEncryptedHistory must exist')
 assert(preloadSource.includes('sendEncrypted:'), 'Preload sendEncrypted must exist')
 assert(preloadSource.includes('sendEncryptedService:'), 'Preload sendEncryptedService must exist')
@@ -65,7 +66,7 @@ assert(modalSource.includes('TTL_OPTIONS'), 'TTL_OPTIONS self-destruct selector 
 console.log('  ✅ 5. SecretChatFingerprintModal UI component verified.')
 
 // 6. Verify ChatViewport & ChatList integration
-const viewportSource = fs.readFileSync(path.join(root, 'src', 'components', 'ChatViewport.tsx'), 'utf-8')
+const viewportSource = readSourceTree(path.join(root, 'src', 'components', 'ChatViewport.tsx'))
 assert(viewportSource.includes('SecretChatFingerprintModal'), 'SecretChatFingerprintModal must be imported in ChatViewport')
 assert(viewportSource.includes('isSecretFingerprintOpen'), 'isSecretFingerprintOpen state must exist in ChatViewport')
 assert(viewportSource.includes('handleSetSecretChatTtl'), 'handleSetSecretChatTtl must exist in ChatViewport')

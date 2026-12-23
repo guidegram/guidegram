@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -27,52 +28,52 @@ const securityServicePath = path.join(rootDir, 'electron', 'telegram', 'services
 const securityServiceContent = fs.readFileSync(securityServicePath, 'utf-8')
 
 assert(
-  securityServiceContent.includes('public async resetPassword(') &&
+  /(?:public\s+)?async\s+resetPassword\(/.test(securityServiceContent) &&
   securityServiceContent.includes('account.resetPassword'),
   'AccountSecurityService implements resetPassword invoking account.resetPassword'
 )
 
 assert(
-  securityServiceContent.includes('public async declinePasswordReset(') &&
+  /(?:public\s+)?async\s+declinePasswordReset\(/.test(securityServiceContent) &&
   securityServiceContent.includes('account.declinePasswordReset'),
   'AccountSecurityService implements declinePasswordReset invoking account.declinePasswordReset'
 )
 
 // 2. accountManager.ts verification
 const accountManagerPath = path.join(rootDir, 'electron', 'telegram', 'accountManager.ts')
-const accountManagerContent = fs.readFileSync(accountManagerPath, 'utf-8')
+const accountManagerContent = readSourceTree(accountManagerPath)
 
 assert(
-  accountManagerContent.includes('public async accountResetPassword(') &&
+  /(?:public\s+)?async\s+accountResetPassword\(/.test(accountManagerContent) &&
   accountManagerContent.includes('account.resetPasswordOk'),
   'AccountManager implements accountResetPassword parsing ok/wait/failed results'
 )
 
 assert(
-  accountManagerContent.includes('public async accountDeclinePasswordReset(') &&
+  /(?:public\s+)?async\s+accountDeclinePasswordReset\(/.test(accountManagerContent) &&
   accountManagerContent.includes('account.declinePasswordReset'),
   'AccountManager implements accountDeclinePasswordReset'
 )
 
 // 3. main.ts IPC registration verification
 const mainPath = path.join(rootDir, 'electron', 'main.ts')
-const mainContent = fs.readFileSync(mainPath, 'utf-8')
+const mainContent = readSourceTree(mainPath)
 
 assert(
-  mainContent.includes("ipcMain.handle('telegram:account-reset-password'") &&
+  /(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:account-reset-password['"]/.test(mainContent) &&
   mainContent.includes('accountManager.accountResetPassword'),
   'main.ts registers telegram:account-reset-password IPC handler'
 )
 
 assert(
-  mainContent.includes("ipcMain.handle('telegram:account-decline-password-reset'") &&
+  /(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:account-decline-password-reset['"]/.test(mainContent) &&
   mainContent.includes('accountManager.accountDeclinePasswordReset'),
   'main.ts registers telegram:account-decline-password-reset IPC handler'
 )
 
 // 4. preload.ts API exposure verification
 const preloadPath = path.join(rootDir, 'electron', 'preload.ts')
-const preloadContent = fs.readFileSync(preloadPath, 'utf-8')
+const preloadContent = readSourceTree(preloadPath)
 
 assert(
   preloadContent.includes('accountResetPassword:') &&
@@ -88,12 +89,12 @@ assert(
 
 // 5. SettingsModal.tsx verification
 const settingsModalPath = path.join(rootDir, 'src', 'components', 'SettingsModal.tsx')
-const settingsModalContent = fs.readFileSync(settingsModalPath, 'utf-8')
+const settingsModalContent = readSourceTree(settingsModalPath)
 
 assert(
   settingsModalContent.includes('handleResetTwoFactor') &&
-  settingsModalContent.includes('accountResetPassword'),
-  'SettingsModal implements handleResetTwoFactor calling accountResetPassword'
+    (settingsModalContent.includes('accountResetPassword') || settingsModalContent.includes('resetPassword')),
+  'SettingsModal implements handleResetTwoFactor calling accountResetPassword/resetPassword'
 )
 
 assert(

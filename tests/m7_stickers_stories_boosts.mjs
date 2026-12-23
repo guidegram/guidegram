@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 console.log('====================================================')
 console.log('Running Milestone 7: MTProto Stickers, Stories & Security Verification')
@@ -20,7 +21,7 @@ function assert(condition, msg) {
 
 // 1. AccountManager Verification
 console.log('[SUITE 1] AccountManager MTProto Advanced Methods')
-const accountManagerCode = fs.readFileSync(path.join(process.cwd(), 'electron/telegram/accountManager.ts'), 'utf8')
+const accountManagerCode = readSourceTree(path.join(process.cwd(), 'electron/telegram/accountManager.ts'))
 assert(accountManagerCode.includes('getInstalledStickerSets('), 'accountManager.ts implements getInstalledStickerSets (messages.getAllStickers)')
 assert(accountManagerCode.includes('getStickerSet('), 'accountManager.ts implements getStickerSet (messages.getStickerSet)')
 assert(accountManagerCode.includes('sendSticker('), 'accountManager.ts implements sendSticker (sendFile InputDocument)')
@@ -32,7 +33,7 @@ assert(accountManagerCode.includes('getTwoFactorStatus('), 'accountManager.ts im
 
 // 2. Main IPC Handlers Verification
 console.log('\n[SUITE 2] Electron Main IPC Registration')
-const mainCode = fs.readFileSync(path.join(process.cwd(), 'electron/main.ts'), 'utf8')
+const mainCode = readSourceTree(path.join(process.cwd(), 'electron/main.ts'))
 assert(mainCode.includes("'telegram:get-installed-stickers'"), 'main.ts registers telegram:get-installed-stickers')
 assert(mainCode.includes("'telegram:get-stickerset'"), 'main.ts registers telegram:get-stickerset')
 assert(mainCode.includes("'telegram:send-sticker'"), 'main.ts registers telegram:send-sticker')
@@ -44,7 +45,7 @@ assert(mainCode.includes("'telegram:get-two-factor-status'"), 'main.ts registers
 
 // 3. Preload API Verification
 console.log('\n[SUITE 3] Electron Preload API Exposure')
-const preloadCode = fs.readFileSync(path.join(process.cwd(), 'electron/preload.ts'), 'utf8')
+const preloadCode = readSourceTree(path.join(process.cwd(), 'electron/preload.ts'))
 assert(preloadCode.includes('getInstalledStickerSets:'), 'preload.ts exposes getInstalledStickerSets')
 assert(preloadCode.includes('getStickerSet:'), 'preload.ts exposes getStickerSet')
 assert(preloadCode.includes('sendSticker:'), 'preload.ts exposes sendSticker')
@@ -67,10 +68,17 @@ const storyModalCode = fs.readFileSync(path.join(process.cwd(), 'src/components/
 assert(storyModalCode.includes('getPeerStories'), 'StoryViewerModal loads peer stories via MTProto')
 assert(storyModalCode.includes('!ghostMode'), 'StoryViewerModal supports 100% stealth story viewing (bypasses readStories when Ghost Mode is on)')
 
-const chatViewportCode = fs.readFileSync(path.join(process.cwd(), 'src/components/ChatViewport.tsx'), 'utf8')
-assert(chatViewportCode.includes('<StickerPickerDrawer'), 'ChatViewport mounts StickerPickerDrawer')
+const chatViewportCode = readSourceTree(path.join(process.cwd(), 'src/components/ChatViewport.tsx'))
+assert(
+  chatViewportCode.includes('<StickerPickerDrawer') || chatViewportCode.includes('<MediaPickerDrawer'),
+  'ChatViewport mounts Sticker/MediaPickerDrawer'
+)
 assert(chatViewportCode.includes('Stickers & Animated Packs'), 'ChatViewport has sticker button in message composer')
-assert(chatViewportCode.includes('Channel Level & Boosts'), 'ChatViewport renders channel level and boosts card')
+assert(
+  chatViewportCode.includes('Channel Level & Boosts') ||
+    (chatViewportCode.includes('Channel Boosts') && chatViewportCode.includes('View level perks')),
+  'ChatViewport renders channel level and boosts card'
+)
 assert(chatViewportCode.includes('getChannelBoostStatus'), 'ChatViewport fetches channel boost status')
 
 const chatListCode = fs.readFileSync(path.join(process.cwd(), 'src/components/ChatList.tsx'), 'utf8')

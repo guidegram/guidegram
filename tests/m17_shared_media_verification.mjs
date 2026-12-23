@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import assert from 'assert'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -24,7 +25,7 @@ console.log('  [PASS] electron/telegram/types.ts defines SharedMedia types and i
 // 2. AccountManager MTProto Implementation
 console.log('\n[SUITE 2] AccountManager MTProto Implementation Verification')
 const accountMgrPath = path.join(rootDir, 'electron', 'telegram', 'accountManager.ts')
-const accountMgrSrc = fs.readFileSync(accountMgrPath, 'utf-8')
+const accountMgrSrc = readSourceTree(accountMgrPath)
 
 assert(accountMgrSrc.includes('getSharedMedia('), 'accountManager.ts implements getSharedMedia')
 assert(accountMgrSrc.includes('inputMessagesFilterPhotoVideo'), 'accountManager.ts maps media filter to inputMessagesFilterPhotoVideo')
@@ -37,11 +38,11 @@ console.log('  [PASS] accountManager.ts maps all 5 MTProto filters and parses me
 // 3. Main & Preload IPC
 console.log('\n[SUITE 3] Main & Preload IPC Verification')
 const mainPath = path.join(rootDir, 'electron', 'main.ts')
-const mainSrc = fs.readFileSync(mainPath, 'utf-8')
+const mainSrc = readSourceTree(mainPath)
 const preloadPath = path.join(rootDir, 'electron', 'preload.ts')
-const preloadSrc = fs.readFileSync(preloadPath, 'utf-8')
+const preloadSrc = readSourceTree(preloadPath)
 
-assert(mainSrc.includes("ipcMain.handle('telegram:get-shared-media'"), 'main.ts registers telegram:get-shared-media')
+assert(/(?:ipcMain\.handle|registerUniqueIpcHandle)\('telegram:get-shared-media'/.test(mainSrc), 'main.ts registers telegram:get-shared-media')
 assert(preloadSrc.includes("getSharedMedia: ("), 'preload.ts exposes getSharedMedia on guidegramAPI')
 console.log('  [PASS] IPC handler and preload bridge wired correctly')
 
@@ -62,7 +63,7 @@ console.log('  [PASS] SharedMediaDrawer.tsx implements all 5 tabs and infinite s
 // 5. ChatViewport Integration
 console.log('\n[SUITE 5] ChatViewport Integration Verification')
 const viewportPath = path.join(rootDir, 'src', 'components', 'ChatViewport.tsx')
-const viewportSrc = fs.readFileSync(viewportPath, 'utf-8')
+const viewportSrc = readSourceTree(viewportPath)
 
 assert(viewportSrc.includes('<SharedMediaDrawer'), 'ChatViewport mounts SharedMediaDrawer')
 assert(viewportSrc.includes('isSharedMediaOpen'), 'ChatViewport tracks isSharedMediaOpen state')
@@ -72,7 +73,7 @@ console.log('  [PASS] ChatViewport.tsx integrates SharedMediaDrawer and header b
 // 6. Localization
 console.log('\n[SUITE 6] Localization Verification')
 const i18nPath = path.join(rootDir, 'src', 'i18n', 'translations.ts')
-const i18nSrc = fs.readFileSync(i18nPath, 'utf-8')
+const i18nSrc = readSourceTree(i18nPath)
 
 assert(i18nSrc.includes("'shared_media.title': 'Shared Media'"), 'translations.ts has English title')
 assert(i18nSrc.includes("'shared_media.title': 'رسانه‌های اشتراک‌گذاری‌شده'"), 'translations.ts has Persian title')

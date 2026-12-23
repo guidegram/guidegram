@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -45,7 +46,7 @@ assert(
 
 // 2. Inspect src/components/ChatViewport.tsx
 const chatViewportPath = path.join(rootDir, 'src', 'components', 'ChatViewport.tsx')
-const chatViewport = fs.readFileSync(chatViewportPath, 'utf8')
+const chatViewport = readSourceTree(chatViewportPath)
 
 assert(
   chatViewport.includes('waveform-track-elastic'),

@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -24,63 +25,63 @@ function assert(condition, message) {
 
 // 1. AccountManager verification
 const accountManagerPath = path.join(rootDir, 'electron', 'telegram', 'accountManager.ts')
-const accountManagerContent = fs.readFileSync(accountManagerPath, 'utf-8')
+const accountManagerContent = readSourceTree(accountManagerPath)
 
 assert(
-  accountManagerContent.includes('public async sendLocation(') &&
+  /(?:public\s+)?async\s+sendLocation\(/.test(accountManagerContent) &&
   accountManagerContent.includes('inputMediaGeoLive'),
   'AccountManager implements sendLocation supporting livePeriod and inputMediaGeoLive'
 )
 
 assert(
-  accountManagerContent.includes('public async editLiveLocation(') &&
+  /(?:public\s+)?async\s+editLiveLocation\(/.test(accountManagerContent) &&
   accountManagerContent.includes('messages.editMessage'),
   'AccountManager implements editLiveLocation invoking messages.editMessage'
 )
 
 assert(
-  accountManagerContent.includes('public async stopLiveLocation(') &&
+  /(?:public\s+)?async\s+stopLiveLocation\(/.test(accountManagerContent) &&
   accountManagerContent.includes('stopped: true'),
   'AccountManager implements stopLiveLocation invoking editLiveLocation with stopped: true'
 )
 
 assert(
-  accountManagerContent.includes('public async getRecentLocations(') &&
+  /(?:public\s+)?async\s+getRecentLocations\(/.test(accountManagerContent) &&
   accountManagerContent.includes('messages.getRecentLocations'),
   'AccountManager implements getRecentLocations invoking messages.getRecentLocations'
 )
 
 // 2. main.ts IPC registration verification
 const mainPath = path.join(rootDir, 'electron', 'main.ts')
-const mainContent = fs.readFileSync(mainPath, 'utf-8')
+const mainContent = readSourceTree(mainPath)
 
 assert(
-  mainContent.includes("ipcMain.handle('telegram:send-location'") &&
+  /(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:send-location['"]/.test(mainContent) &&
   mainContent.includes('accountManager.sendLocation'),
   'main.ts registers telegram:send-location IPC handler'
 )
 
 assert(
-  mainContent.includes("ipcMain.handle('telegram:edit-live-location'") &&
+  /(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:edit-live-location['"]/.test(mainContent) &&
   mainContent.includes('accountManager.editLiveLocation'),
   'main.ts registers telegram:edit-live-location IPC handler'
 )
 
 assert(
-  mainContent.includes("ipcMain.handle('telegram:stop-live-location'") &&
+  /(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:stop-live-location['"]/.test(mainContent) &&
   mainContent.includes('accountManager.stopLiveLocation'),
   'main.ts registers telegram:stop-live-location IPC handler'
 )
 
 assert(
-  mainContent.includes("ipcMain.handle('telegram:get-recent-locations'") &&
+  /(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:get-recent-locations['"]/.test(mainContent) &&
   mainContent.includes('accountManager.getRecentLocations'),
   'main.ts registers telegram:get-recent-locations IPC handler'
 )
 
 // 3. preload.ts API exposure verification
 const preloadPath = path.join(rootDir, 'electron', 'preload.ts')
-const preloadContent = fs.readFileSync(preloadPath, 'utf-8')
+const preloadContent = readSourceTree(preloadPath)
 
 assert(
   preloadContent.includes('sendLocation:') &&
@@ -137,7 +138,7 @@ assert(
 
 // 5. ChatViewport integration verification
 const chatViewportPath = path.join(rootDir, 'src', 'components', 'ChatViewport.tsx')
-const chatViewportContent = fs.readFileSync(chatViewportPath, 'utf-8')
+const chatViewportContent = readSourceTree(chatViewportPath)
 
 assert(
   chatViewportContent.includes('LiveLocationModal') &&

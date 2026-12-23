@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -11,21 +12,21 @@ console.log('🧪 Starting Telegram Active Stories Full Viewer & Reactions Proto
 
 // 1. Verify AccountManager MTProto methods
 const accountManagerPath = path.join(root, 'electron/telegram/accountManager.ts')
-const accountManagerContent = fs.readFileSync(accountManagerPath, 'utf8')
-assert(accountManagerContent.includes('public async sendStoryReaction('), 'AccountManager must implement sendStoryReaction')
+const accountManagerContent = readSourceTree(accountManagerPath)
+assert(/(?:public\s+)?async\s+sendStoryReaction\(/.test(accountManagerContent), 'AccountManager must implement sendStoryReaction')
 assert(accountManagerContent.includes("stories.sendReaction"), 'sendStoryReaction must invoke stories.sendReaction')
-assert(accountManagerContent.includes('public async readStories('), 'AccountManager must implement readStories')
+assert(/(?:public\s+)?async\s+readStories\(/.test(accountManagerContent), 'AccountManager must implement readStories')
 assert(accountManagerContent.includes("stories.readStories"), 'readStories must invoke stories.readStories')
 console.log('  ✅ 1. AccountManager sendStoryReaction & readStories MTProto methods verified.')
 
 // 2. Verify Electron Main IPC and Preload
 const mainPath = path.join(root, 'electron/main.ts')
-const mainContent = fs.readFileSync(mainPath, 'utf8')
+const mainContent = readSourceTree(mainPath)
 assert(mainContent.includes('sendStoryReaction'), 'main.ts must register sendStoryReaction')
 assert(mainContent.includes('readStories'), 'main.ts must register readStories')
 
 const preloadPath = path.join(root, 'electron/preload.ts')
-const preloadContent = fs.readFileSync(preloadPath, 'utf8')
+const preloadContent = readSourceTree(preloadPath)
 assert(preloadContent.includes('sendStoryReaction:'), 'preload.ts must expose sendStoryReaction')
 assert(preloadContent.includes('readStories:'), 'preload.ts must expose readStories')
 console.log('  ✅ 2. IPC & Preload bridge verified.')

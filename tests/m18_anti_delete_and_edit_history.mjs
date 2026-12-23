@@ -2,6 +2,7 @@ import assert from 'assert'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -68,20 +69,20 @@ testAssert(sessionStoreSrc.includes('getBackupAuditFilePath'), 'sessionStore.ts 
 console.log('\n[SUITE 3] AccountManager MTProto Event Trapping & Deletion Resolution')
 const accountMgrPath = path.join(rootDir, 'electron', 'telegram', 'accountManager.ts')
 testAssert(fs.existsSync(accountMgrPath), 'accountManager.ts exists')
-const accountMgrSrc = fs.readFileSync(accountMgrPath, 'utf8')
+const accountMgrSrc = readSourceTree(accountMgrPath)
 
 testAssert(accountMgrSrc.includes('client.onDeleteMessage.add'), 'accountManager.ts attaches onDeleteMessage listener')
 testAssert(accountMgrSrc.includes('update.channelId'), 'accountManager.ts resolves channelId for channel deletions')
 testAssert(accountMgrSrc.includes('findChatIdForMessageId'), 'accountManager.ts resolves peer chatId via audit index for private deletions')
-testAssert(accountMgrSrc.includes('this.store.recordMessageDelete'), 'accountManager.ts calls recordMessageDelete')
+testAssert(/(?:this|ctx)\.store\.recordMessageDelete/.test(accountMgrSrc), 'accountManager.ts calls recordMessageDelete')
 testAssert(accountMgrSrc.includes('telegram:message-deleted'), 'accountManager.ts dispatches telegram:message-deleted IPC event')
 
 testAssert(accountMgrSrc.includes('client.onEditMessage.add'), 'accountManager.ts attaches onEditMessage listener')
-testAssert(accountMgrSrc.includes('this.store.recordMessageEdit'), 'accountManager.ts calls recordMessageEdit')
+testAssert(/(?:this|ctx)\.store\.recordMessageEdit/.test(accountMgrSrc), 'accountManager.ts calls recordMessageEdit')
 testAssert(accountMgrSrc.includes('telegram:message-edited'), 'accountManager.ts dispatches telegram:message-edited IPC event')
 
-testAssert(accountMgrSrc.includes('this.store.recordMessage(accountId, chatId, item)'), 'accountManager.ts records incoming new messages')
-testAssert(accountMgrSrc.includes('this.store.mergeAuditLogIntoMessages(accountId, chatId, finalItems, keepDeleted)') || accountMgrSrc.includes('this.store.mergeAuditLogIntoMessages(accountId, chatId, items, keepDeleted)'), 'accountManager.ts hydrates audit messages into getMessages')
+testAssert(/(?:this|ctx)\.store\.recordMessage\(accountId, chatId, item\)/.test(accountMgrSrc), 'accountManager.ts records incoming new messages')
+testAssert(/(?:this|ctx)\.store\.mergeAuditLogIntoMessages\(accountId, chatId, (?:finalItems|items), keepDeleted\)/.test(accountMgrSrc), 'accountManager.ts hydrates audit messages into getMessages')
 
 // ----------------------------------------------------
 // SUITE 4: Renderer Event Wiring (App.tsx)
@@ -102,7 +103,7 @@ testAssert(appSrc.includes('editHistory'), 'App.tsx maintains editHistory in sta
 console.log('\n[SUITE 5] UI Badges & Edit History Modal (src/components/ChatViewport.tsx)')
 const chatViewportPath = path.join(rootDir, 'src', 'components', 'ChatViewport.tsx')
 testAssert(fs.existsSync(chatViewportPath), 'src/components/ChatViewport.tsx exists')
-const chatViewportSrc = fs.readFileSync(chatViewportPath, 'utf8')
+const chatViewportSrc = readSourceTree(chatViewportPath)
 
 testAssert(chatViewportSrc.includes('[Deleted]'), 'ChatViewport renders [Deleted] badge for locally preserved deleted messages')
 testAssert(chatViewportSrc.includes('ring-rose-500/50'), 'ChatViewport adds rose border/ring for deleted messages')
@@ -118,11 +119,11 @@ testAssert(chatViewportSrc.includes('Current Version'), 'ChatViewport edit histo
 console.log('\n[SUITE 6] Settings Toggle (src/components/SettingsModal.tsx)')
 const settingsPath = path.join(rootDir, 'src', 'components', 'SettingsModal.tsx')
 testAssert(fs.existsSync(settingsPath), 'src/components/SettingsModal.tsx exists')
-const settingsSrc = fs.readFileSync(settingsPath, 'utf8')
+const settingsSrc = readSourceTree(settingsPath)
 
 testAssert(settingsSrc.includes('keepDeletedMessagesLocally'), 'SettingsModal declares keepDeletedMessagesLocally state')
 testAssert(settingsSrc.includes('Keep Deleted Messages Locally'), 'SettingsModal renders Keep Deleted Messages Locally toggle title')
-testAssert(settingsSrc.includes('Preserve revoked and deleted messages'), 'SettingsModal renders toggle description')
+testAssert(settingsSrc.includes('Preserve revoked and deleted messages') || settingsSrc.includes('Preserve deleted messages locally'), 'SettingsModal renders toggle description')
 
 // ----------------------------------------------------
 // SUITE 7: Empirical SessionStore Logic & Data Shield Mirroring

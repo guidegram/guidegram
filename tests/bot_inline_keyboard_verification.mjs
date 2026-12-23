@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 console.log('🧪 Starting Phase 68 Verification: Bot Menu Buttons & Inline Keyboard Callback Engine...')
 
@@ -20,7 +21,7 @@ console.log('✅ Test 1 Passed: InlineButton type matches MTProto TL schema spec
 // Test 2: Check accountManager.ts for replyMarkup mapping
 console.log('▶ Test 2: Verifying replyMarkup mapping in accountManager.ts...')
 const accountManagerPath = path.join(repoRoot, 'electron/telegram/accountManager.ts')
-const accountManagerContent = fs.readFileSync(accountManagerPath, 'utf8')
+const accountManagerContent = readSourceTree(accountManagerPath)
 
 assert(accountManagerContent.includes("b._ === 'keyboardButtonSwitchInline'"), 'accountManager must parse keyboardButtonSwitchInline')
 assert(accountManagerContent.includes("b._ === 'keyboardButtonBuy'"), 'accountManager must parse keyboardButtonBuy')
@@ -31,7 +32,7 @@ console.log('✅ Test 2 Passed: accountManager safely transforms MTProto keyboar
 // Test 3: Check ChatViewport.tsx for switch_inline and buy click handling
 console.log('▶ Test 3: Verifying ChatViewport.tsx inline button interaction...')
 const chatViewportPath = path.join(repoRoot, 'src/components/ChatViewport.tsx')
-const chatViewportContent = fs.readFileSync(chatViewportPath, 'utf8')
+const chatViewportContent = readSourceTree(chatViewportPath)
 
 assert(chatViewportContent.includes("btn.type === 'switch_inline' || btn.switchInlineQuery !== undefined"), 'ChatViewport must handle switch_inline buttons')
 assert(chatViewportContent.includes("btn.type === 'buy'"), 'ChatViewport must handle buy / invoice buttons')

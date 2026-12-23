@@ -1,30 +1,14 @@
 /**
  * Utilities for BiDi / RTL text detection, file size and duration formatting
  */
+import { wasmIsRtl, wasmDetectDirection, wasmNormalizePersian } from '../wasm'
 
 /**
  * Checks if a string contains Persian, Arabic or RTL scripts
+ * Uses Rust/WASM fast path for >= 64-byte inputs with zero-copy JS fast path for short strings.
  */
 export function isRTL(text?: string | null): boolean {
-  if (!text) return false
-  // Trim leading non-letter symbols, punctuation, emojis, numbers
-  const cleaned = text.trim().replace(/^[\s\d\p{P}\p{S}]+/u, '')
-  if (!cleaned) {
-    // Check raw text for Arabic/Persian/Hebrew range
-    return /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(text)
-  }
-  const firstCode = cleaned.codePointAt(0) || 0
-  // Arabic / Persian Unicode blocks: 0x0600 - 0x08FF, Hebrew: 0x0590 - 0x05FF, Presentation Forms: 0xFB50 - 0xFDFF, 0xFE70 - 0xFEFF
-  if (
-    (firstCode >= 0x0600 && firstCode <= 0x08ff) ||
-    (firstCode >= 0x0590 && firstCode <= 0x05ff) ||
-    (firstCode >= 0xfb50 && firstCode <= 0xfdff) ||
-    (firstCode >= 0xfe70 && firstCode <= 0xfeff)
-  ) {
-    return true
-  }
-
-  return /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(cleaned)
+  return wasmIsRtl(text)
 }
 
 /**
@@ -34,32 +18,14 @@ export function isRTL(text?: string | null): boolean {
  * scramble a Persian/Arabic sentence.
  */
 export function detectTextDirection(text?: string | null): 'rtl' | 'ltr' | 'auto' {
-  if (!text) return 'auto'
-  // Strip URLs, @mentions, and non-letter characters so they don't skew direction
-  const stripped = text
-    .replace(/https?:\/\/\S+/gi, ' ')
-    .replace(/@[A-Za-z0-9_]+/g, ' ')
-    .trim()
-  if (!stripped) return 'auto'
+  return wasmDetectDirection(text)
+}
 
-  const rtlMatches = stripped.match(/[\u0590-\u05FF\u0600-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/g)
-  const ltrMatches = stripped.match(/[A-Za-z\u00C0-\u024F\u0400-\u04FF]/g)
-  const rtlCount = rtlMatches ? rtlMatches.length : 0
-  const ltrCount = ltrMatches ? ltrMatches.length : 0
-
-  if (rtlCount === 0 && ltrCount === 0) return 'auto'
-  if (rtlCount === 0) return 'ltr'
-  if (ltrCount === 0) return 'rtl'
-
-  // Check first strong directional character
-  const firstStrong = stripped.match(/[\u0590-\u05FF\u0600-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]|[A-Za-z\u00C0-\u024F\u0400-\u04FF]/)
-  const startsRtl = firstStrong ? /[\u0590-\u05FF\u0600-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(firstStrong[0]) : false
-
-  const rtlRatio = rtlCount / (rtlCount + ltrCount)
-  if (startsRtl) {
-    return rtlRatio >= 0.15 ? 'rtl' : 'ltr'
-  }
-  return rtlRatio >= 0.25 ? 'rtl' : 'ltr'
+/**
+ * Normalizes Persian/Arabic characters and digits via Rust/WASM (>= 64B threshold).
+ */
+export function normalizePersianText(text?: string | null): string {
+  return wasmNormalizePersian(text)
 }
 
 /**

@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -48,23 +49,23 @@ assert(
 
 // 2. main.ts IPC registration verification
 const mainPath = path.join(rootDir, 'electron', 'main.ts')
-const mainContent = fs.readFileSync(mainPath, 'utf-8')
+const mainContent = readSourceTree(mainPath)
 
 assert(
-  mainContent.includes("ipcMain.handle('proxy:benchmark-proxies'") &&
+  /(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]proxy:benchmark-proxies['"]/.test(mainContent) &&
   mainContent.includes('ProxyManager.benchmarkProxies'),
   'main.ts registers proxy:benchmark-proxies IPC handler'
 )
 
 assert(
-  mainContent.includes("ipcMain.handle('proxy:rotate-account-proxy'") &&
+  /(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]proxy:rotate-account-proxy['"]/.test(mainContent) &&
   mainContent.includes('ProxyManager.rotateProxyForAccount'),
   'main.ts registers proxy:rotate-account-proxy IPC handler'
 )
 
 // 3. preload.ts API exposure verification
 const preloadPath = path.join(rootDir, 'electron', 'preload.ts')
-const preloadContent = fs.readFileSync(preloadPath, 'utf-8')
+const preloadContent = readSourceTree(preloadPath)
 
 assert(
   preloadContent.includes('benchmarkProxies:') &&

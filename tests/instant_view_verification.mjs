@@ -8,6 +8,7 @@ import {
   parseMtprotoPageToArticle,
   buildReaderFallbackArticle,
 } from '../electron/telegram/instantViewService.ts'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 console.log('🧪 Starting Telegram Instant View (IV) & DOM Sanitizer Verification...')
 
@@ -143,23 +144,14 @@ console.log('✅ Test 4 Passed: Reader mode fallback successfully synthesizes cl
 
 // 5. Test IPC & Preload Interface Surface
 console.log('Test 5: Checking AccountManager and Preload API surface...')
-const accountManagerCode = fs.readFileSync(
-  path.join(process.cwd(), 'electron/telegram/accountManager.ts'),
-  'utf-8'
-)
-assert(accountManagerCode.includes('public async getInstantView('), 'Missing getInstantView in AccountManager')
+const accountManagerCode = readSourceTree(path.join(process.cwd(), 'electron/telegram/accountManager.ts'))
+assert(/(?:public\s+)?async\s+getInstantView\(/.test(accountManagerCode), 'Missing getInstantView in AccountManager')
 
-const preloadCode = fs.readFileSync(
-  path.join(process.cwd(), 'electron/preload.ts'),
-  'utf-8'
-)
+const preloadCode = readSourceTree(path.join(process.cwd(), 'electron/preload.ts'))
 assert(preloadCode.includes('getInstantView:'), 'Missing getInstantView in electron/preload.ts')
 
-const mainCode = fs.readFileSync(
-  path.join(process.cwd(), 'electron/main.ts'),
-  'utf-8'
-)
-assert(mainCode.includes("ipcMain.handle('telegram:get-instant-view'"), 'Missing telegram:get-instant-view in main.ts')
+const mainCode = readSourceTree(path.join(process.cwd(), 'electron/main.ts'))
+assert(/(?:ipcMain\.handle|registerUniqueIpcHandle)\(\s*['"]telegram:get-instant-view['"]/.test(mainCode), 'Missing telegram:get-instant-view in main.ts')
 
 const modalCode = fs.readFileSync(
   path.join(process.cwd(), 'src/components/InstantViewModal.tsx'),

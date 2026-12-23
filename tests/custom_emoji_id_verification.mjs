@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import assert from 'assert'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 console.log('🧪 Starting Premium Custom Emoji ID Context Menu Verification...')
 
@@ -8,7 +9,7 @@ const chatViewportPath = path.join(process.cwd(), 'src', 'components', 'ChatView
 const accountManagerPath = path.join(process.cwd(), 'electron', 'telegram', 'accountManager.ts')
 
 // 1. Verify ChatViewport.tsx
-const chatViewportSrc = fs.readFileSync(chatViewportPath, 'utf8')
+const chatViewportSrc = readSourceTree(chatViewportPath)
 
 assert(
   chatViewportSrc.includes('data-custom-emoji-id={documentId}'),
@@ -59,7 +60,7 @@ assert(
 console.log('  ✅ [PASS] SmartContextMenu Batch Copy Emoji IDs action verified')
 
 // 2. Verify accountManager.ts
-const accountManagerSrc = fs.readFileSync(accountManagerPath, 'utf8')
+const accountManagerSrc = readSourceTree(accountManagerPath)
 assert(
   accountManagerSrc.includes('(ent.documentId ?? (ent as any).document_id)?.toString()'),
   'accountManager.ts must safely resolve documentId from camelCase or snake_case'

@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -22,7 +23,7 @@ if (
 console.log('✓ Check 1 passed: Business interfaces defined in types.ts')
 
 // 2. Check accountManager.ts
-const amContent = fs.readFileSync(path.join(root, 'electron/telegram/accountManager.ts'), 'utf-8')
+const amContent = readSourceTree(path.join(root, 'electron/telegram/accountManager.ts'))
 if (
   !amContent.includes('getBusinessProfile(') ||
   !amContent.includes('updateBusinessIntro(') ||
@@ -38,7 +39,7 @@ if (
 console.log('✓ Check 2 passed: accountManager.ts implements MTProto Business APIs')
 
 // 3. Check main.ts IPC
-const mainContent = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf-8')
+const mainContent = readSourceTree(path.join(root, 'electron/main.ts'))
 if (
   !mainContent.includes("'telegram:get-business-profile'") ||
   !mainContent.includes("'telegram:update-business-intro'") ||
@@ -52,7 +53,7 @@ if (
 console.log('✓ Check 3 passed: main.ts registers all Telegram Business IPC handlers')
 
 // 4. Check preload.ts
-const preloadContent = fs.readFileSync(path.join(root, 'electron/preload.ts'), 'utf-8')
+const preloadContent = readSourceTree(path.join(root, 'electron/preload.ts'))
 if (
   !preloadContent.includes('getBusinessProfile:') ||
   !preloadContent.includes('updateBusinessIntro:') ||
@@ -66,9 +67,10 @@ if (
 console.log('✓ Check 4 passed: preload.ts exposes Business methods on window.guidegram')
 
 // 5. Check SettingsModal.tsx
-const settingsContent = fs.readFileSync(path.join(root, 'src/components/SettingsModal.tsx'), 'utf-8')
+const settingsContent = readSourceTree(path.join(root, 'src/components/SettingsModal.tsx'))
 if (
-  !settingsContent.includes("activeTab === 'business'") ||
+  (!settingsContent.includes("activeTab === 'business'") &&
+    !(settingsContent.includes('business: BusinessTab') && settingsContent.includes("id: 'business'"))) ||
   !settingsContent.includes('business.intro_title') ||
   !settingsContent.includes('business.hours_title') ||
   !settingsContent.includes('business.location_title') ||
@@ -81,7 +83,7 @@ if (
 console.log('✓ Check 5 passed: SettingsModal.tsx features full Telegram Business Hub')
 
 // 6. Check translations.ts
-const transContent = fs.readFileSync(path.join(root, 'src/i18n/translations.ts'), 'utf-8')
+const transContent = readSourceTree(path.join(root, 'src/i18n/translations.ts'))
 if (
   !transContent.includes("'settings.telegram_business'") ||
   !transContent.includes("'business.title'") ||

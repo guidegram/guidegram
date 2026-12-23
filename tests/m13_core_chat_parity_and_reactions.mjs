@@ -1,5 +1,6 @@
 import fs from 'fs'
 import assert from 'assert'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 console.log('====================================================')
 console.log('Running Milestone 13: Core Chat Parity, Native Clipboard & Reactions Verification')
@@ -20,10 +21,14 @@ console.log('  [PASS] electron/telegram/types.ts defines all parity properties a
 
 // Suite 2: AccountManager Enhancements
 console.log('\n[SUITE 2] AccountManager Implementation Verification')
-const accountMgrSrc = fs.readFileSync('electron/telegram/accountManager.ts', 'utf-8')
-assert(accountMgrSrc.includes('public async getDialogs('), 'accountManager implements getDialogs')
-assert(accountMgrSrc.includes('isBroadcast = isChannel && !isGroup'), 'getDialogs disambiguates isBroadcast')
-assert(accountMgrSrc.includes('public async getContacts(accountId: string): Promise<ContactItem[]>'), 'accountManager implements getContacts')
+const accountMgrSrc = readSourceTree('electron/telegram/accountManager.ts')
+assert(/(?:public\s+)?async\s+getDialogs\(/.test(accountMgrSrc), 'accountManager implements getDialogs')
+assert(
+  accountMgrSrc.includes('isBroadcast = isChannel && !isGroup') ||
+    accountMgrSrc.includes('isBroadcast = isChannel && !isGroup && !isMonoforum'),
+  'getDialogs disambiguates isBroadcast'
+)
+assert(/(?:public\s+)?async\s+getContacts\(accountId:\s*string\):\s*Promise<ContactItem\[\]>/.test(accountMgrSrc), 'accountManager implements getContacts')
 assert(accountMgrSrc.includes('Api.contacts.GetContacts') || accountMgrSrc.includes('holder.client.getContacts()'), 'getContacts invokes MTProto contact retrieval')
 assert(accountMgrSrc.includes('availableReactions'), 'getChatDetails extracts availableReactions')
 assert(accountMgrSrc.includes('canReactWithStars'), 'getChatDetails extracts canReactWithStars')
@@ -36,13 +41,13 @@ console.log('  [PASS] accountManager.ts registers NewMessage event builder for i
 
 // Suite 3: IPC Bridge & Native Clipboard
 console.log('\n[SUITE 3] Main & Preload IPC Verification')
-const mainSrc = fs.readFileSync('electron/main.ts', 'utf-8')
-const preloadSrc = fs.readFileSync('electron/preload.ts', 'utf-8')
+const mainSrc = readSourceTree('electron/main.ts')
+const preloadSrc = readSourceTree('electron/preload.ts')
 const clipboardSrc = fs.readFileSync('src/utils/clipboard.ts', 'utf-8')
 
-assert(mainSrc.includes("ipcMain.handle('system:copy-to-clipboard'"), 'main.ts registers system:copy-to-clipboard')
+assert(/(?:ipcMain\.handle|registerUniqueIpcHandle)\('system:copy-to-clipboard'/.test(mainSrc), 'main.ts registers system:copy-to-clipboard')
 assert(mainSrc.includes('clipboard.writeText(text)'), 'main.ts uses native electron clipboard.writeText')
-assert(mainSrc.includes("ipcMain.handle('telegram:get-contacts'"), 'main.ts registers telegram:get-contacts')
+assert(/(?:ipcMain\.handle|registerUniqueIpcHandle)\('telegram:get-contacts'/.test(mainSrc), 'main.ts registers telegram:get-contacts')
 assert(preloadSrc.includes('copyToClipboard:'), 'preload.ts exposes copyToClipboard')
 assert(preloadSrc.includes('getContacts:'), 'preload.ts exposes getContacts')
 assert(clipboardSrc.includes('export async function copyTextToClipboard'), 'clipboard.ts exports copyTextToClipboard')
@@ -61,7 +66,7 @@ console.log('  [PASS] ChatList.tsx matches cloud folder filter rules correctly')
 
 // Suite 5: Reactions Flyout & Group Stats Localization
 console.log('\n[SUITE 5] Reactions Flyout, Clipboard Migration & Localization')
-const viewportSrc = fs.readFileSync('src/components/ChatViewport.tsx', 'utf-8')
+const viewportSrc = readSourceTree('src/components/ChatViewport.tsx')
 const statsModalSrc = fs.readFileSync('src/components/GroupStatsModal.tsx', 'utf-8')
 
 assert(viewportSrc.includes('allowedReactions'), 'ChatViewport computes allowedReactions')

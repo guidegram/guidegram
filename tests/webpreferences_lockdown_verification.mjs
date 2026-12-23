@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { SecurityGuardrails } from '../electron/securityGuardrails.ts'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 test('Phase 25: Electron WebPreferences Lockdown, Sandbox & Permission Guard Verification', async (t) => {
   await t.test('1. Verify getHardenedWebPreferences default security posture', () => {
@@ -99,7 +100,7 @@ test('Phase 25: Electron WebPreferences Lockdown, Sandbox & Permission Guard Ver
   })
 
   await t.test('5. Verify electron/main.ts incorporates hardened WebPreferences', () => {
-    const mainSource = fs.readFileSync(path.resolve('electron/main.ts'), 'utf-8')
+    const mainSource = readSourceTree(path.resolve('electron/main.ts'))
     assert.ok(mainSource.includes('SecurityGuardrails.getHardenedWebPreferences'), 'main.ts must use getHardenedWebPreferences')
     assert.ok(mainSource.includes('SecurityGuardrails.configurePermissionLockdown()'), 'main.ts must call configurePermissionLockdown')
     assert.ok(!mainSource.includes('sandbox: false'), 'main.ts must not have sandbox: false')

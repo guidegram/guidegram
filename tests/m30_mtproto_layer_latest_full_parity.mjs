@@ -2,6 +2,7 @@ import assert from 'assert'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -61,8 +62,8 @@ for (const rpc of requiredNewRpcs) {
   assert(registry.includes(`"${rpc}"`), `mtprotoRegistry.ts missing ${rpc}`)
 }
 
-const preload = fs.readFileSync(path.join(rootDir, 'electron', 'preload.ts'), 'utf-8')
-const mainTs = fs.readFileSync(path.join(rootDir, 'electron', 'main.ts'), 'utf-8')
+const preload = readSourceTree(path.join(rootDir, 'electron', 'preload.ts'))
+const mainTs = readSourceTree(path.join(rootDir, 'electron', 'main.ts'))
 for (const apiName of [
   'channelsEditChannelNewsRaw',
   'botsSetBotSettingsRaw',

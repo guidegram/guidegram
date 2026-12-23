@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import assert from 'assert'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -11,7 +12,7 @@ console.log('--- Starting Dynamic Profile Real-Time Sync Verification ---')
 
 // 1. AccountManager verification
 const accManagerPath = path.join(root, 'electron', 'telegram', 'accountManager.ts')
-const accManagerContent = fs.readFileSync(accManagerPath, 'utf8')
+const accManagerContent = readSourceTree(accManagerPath)
 
 assert(
   accManagerContent.includes('syncAccountProfile(accountId: string'),
@@ -41,7 +42,7 @@ console.log('✓ Verified accountManager.ts real-time updates and synchronizatio
 
 // 2. Main process verification
 const mainPath = path.join(root, 'electron', 'main.ts')
-const mainContent = fs.readFileSync(mainPath, 'utf8')
+const mainContent = readSourceTree(mainPath)
 
 assert(
   mainContent.includes('accountManager?.syncAllActiveAccountsProfile?.()'),
@@ -55,7 +56,7 @@ console.log('✓ Verified electron/main.ts window focus sync and IPC handler')
 
 // 3. Preload verification
 const preloadPath = path.join(root, 'electron', 'preload.ts')
-const preloadContent = fs.readFileSync(preloadPath, 'utf8')
+const preloadContent = readSourceTree(preloadPath)
 
 assert(
   preloadContent.includes('refreshAccountProfile:'),

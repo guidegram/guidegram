@@ -2,6 +2,7 @@ import { strict as assert } from 'assert'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -11,11 +12,11 @@ console.log('🧪 Starting Live Location & Geolocation Sharing Protocol Verifica
 
 // 1. Physical inspection of accountManager.ts
 const accountManagerPath = path.join(rootDir, 'electron', 'telegram', 'accountManager.ts')
-const accountManagerSource = fs.readFileSync(accountManagerPath, 'utf-8')
+const accountManagerSource = readSourceTree(accountManagerPath)
 
-assert(accountManagerSource.includes('public async sendLocation('), 'accountManager must implement sendLocation')
-assert(accountManagerSource.includes('public async editLiveLocation('), 'accountManager must implement editLiveLocation')
-assert(accountManagerSource.includes('public async getRecentLocations('), 'accountManager must implement getRecentLocations')
+assert(/(?:public\s+)?async\s+sendLocation\(/.test(accountManagerSource), 'accountManager must implement sendLocation')
+assert(/(?:public\s+)?async\s+editLiveLocation\(/.test(accountManagerSource), 'accountManager must implement editLiveLocation')
+assert(/(?:public\s+)?async\s+getRecentLocations\(/.test(accountManagerSource), 'accountManager must implement getRecentLocations')
 assert(accountManagerSource.includes("'inputMediaGeoLive'"), 'sendLocation must construct inputMediaGeoLive for live tracking')
 assert(accountManagerSource.includes("'inputMediaGeoPoint'"), 'sendLocation must construct inputMediaGeoPoint for static pins')
 assert(accountManagerSource.includes("'messages.getRecentLocations'"), 'getRecentLocations must call messages.getRecentLocations')
@@ -23,7 +24,7 @@ console.log('  ✅ [PASS] accountManager.ts physical inspection passed')
 
 // 2. Physical inspection of main.ts
 const mainPath = path.join(rootDir, 'electron', 'main.ts')
-const mainSource = fs.readFileSync(mainPath, 'utf-8')
+const mainSource = readSourceTree(mainPath)
 
 assert(mainSource.includes("'telegram:send-location'"), 'main.ts must register telegram:send-location')
 assert(mainSource.includes("'telegram:edit-live-location'"), 'main.ts must register telegram:edit-live-location')
@@ -32,7 +33,7 @@ console.log('  ✅ [PASS] main.ts IPC registration passed')
 
 // 3. Physical inspection of preload.ts
 const preloadPath = path.join(rootDir, 'electron', 'preload.ts')
-const preloadSource = fs.readFileSync(preloadPath, 'utf-8')
+const preloadSource = readSourceTree(preloadPath)
 
 assert(preloadSource.includes('sendLocation:'), 'preload.ts must expose sendLocation')
 assert(preloadSource.includes('editLiveLocation:'), 'preload.ts must expose editLiveLocation')

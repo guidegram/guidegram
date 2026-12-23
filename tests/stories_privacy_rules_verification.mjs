@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'url'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -19,8 +20,8 @@ console.log('  ✅ 1. StoryPrivacy and SendStoryOptions types verified.')
 
 // 2. Verify AccountManager MTProto methods
 const accountManagerPath = path.join(root, 'electron/telegram/accountManager.ts')
-const accountManagerContent = fs.readFileSync(accountManagerPath, 'utf8')
-assert(accountManagerContent.includes('public async setStoriesPrivacy('), 'AccountManager must implement setStoriesPrivacy')
+const accountManagerContent = readSourceTree(accountManagerPath)
+assert(/(?:public\s+)?async\s+setStoriesPrivacy\(/.test(accountManagerContent), 'AccountManager must implement setStoriesPrivacy')
 assert(accountManagerContent.includes("account.setPrivacy"), 'setStoriesPrivacy must invoke account.setPrivacy')
 assert(accountManagerContent.includes("inputPrivacyKeyStories"), 'setStoriesPrivacy must target inputPrivacyKeyStories')
 assert(accountManagerContent.includes("inputPrivacyValueAllowUsers"), 'sendStory & setStoriesPrivacy must support inputPrivacyValueAllowUsers')
@@ -28,11 +29,11 @@ console.log('  ✅ 2. AccountManager setStoriesPrivacy & sendStory privacy rules
 
 // 3. Verify Electron Main IPC and Preload
 const mainPath = path.join(root, 'electron/main.ts')
-const mainContent = fs.readFileSync(mainPath, 'utf8')
+const mainContent = readSourceTree(mainPath)
 assert(mainContent.includes("'telegram:set-stories-privacy'"), 'main.ts must register telegram:set-stories-privacy')
 
 const preloadPath = path.join(root, 'electron/preload.ts')
-const preloadContent = fs.readFileSync(preloadPath, 'utf8')
+const preloadContent = readSourceTree(preloadPath)
 assert(preloadContent.includes('setStoriesPrivacy:'), 'preload.ts must expose setStoriesPrivacy')
 console.log('  ✅ 3. IPC & Preload bridge verified.')
 

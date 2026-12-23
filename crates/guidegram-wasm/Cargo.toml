@@ -1,0 +1,10 @@
+[package]
+name = "guidegram-wasm"
+version = "2.7.1"
+edition = "2021"
+license = "UNLICENSED"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]

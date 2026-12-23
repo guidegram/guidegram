@@ -1,6 +1,7 @@
 import assert from 'node:assert'
 import fs from 'node:fs'
 import path from 'node:path'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 console.log('====================================================')
 console.log('Running Milestone 2 Empirical Stress & Boundary Tests')
@@ -601,28 +602,32 @@ runTest('5.4: Outgoing message by user always forces scroll to bottom and hides 
 console.log('\n[SUITE 6] Source Code Integrity & AST Pattern Checks')
 
 runTest('6.1: ChatViewport.tsx contains maxHeight 160px and adjustTextareaHeight hook', () => {
-  const code = fs.readFileSync('src/components/ChatViewport.tsx', 'utf8')
+  const code = readSourceTree('src/components/ChatViewport.tsx')
   assert.ok(code.includes("maxHeight: '160px'"), 'maxHeight style must be 160px')
-  assert.ok(code.includes("const maxHeight = 160"), 'maxHeight variable must be 160')
-  assert.ok(code.includes("el.style.overflowY = el.scrollHeight > maxHeight ? 'auto' : 'hidden'"), 'overflowY dynamic setting must exist')
+  assert.ok(code.includes('const maxHeight = 160') || code.includes(', 160)}px'), 'maxHeight 160 clamp must exist')
+  assert.ok(
+    code.includes("el.style.overflowY = el.scrollHeight > maxHeight ? 'auto' : 'hidden'") ||
+      code.includes("el.style.overflowY = el.scrollHeight > 160 ? 'auto' : 'hidden'"),
+    'overflowY dynamic setting must exist'
+  )
 })
 
 runTest('6.2: ChatViewport.tsx contains sub-second voice recording guard (recordingDuration < 1)', () => {
-  const code = fs.readFileSync('src/components/ChatViewport.tsx', 'utf8')
+  const code = readSourceTree('src/components/ChatViewport.tsx')
   assert.ok(code.includes('if (recordingDuration < 1)'), 'Must check recordingDuration < 1')
   assert.ok(code.includes("showToast('Voice message too short')"), 'Must notify user when too short')
   assert.ok(code.includes('handleCancelRecording()'), 'Must call cancel recording on sub-second audio')
 })
 
 runTest('6.3: ChatViewport.tsx clears replyMessage and stagedAttachments on chat switch', () => {
-  const code = fs.readFileSync('src/components/ChatViewport.tsx', 'utf8')
-  assert.ok(code.includes('if (chat?.id !== previousChatIdRef.current) {'), 'Must check chat change')
+  const code = readSourceTree('src/components/ChatViewport.tsx')
+  assert.ok(/if\s*\((?:p\.)?chat\?\.id\s*!==\s*previousChatIdRef\.current\)\s*\{/.test(code), 'Must check chat change')
   assert.ok(code.includes('setReplyMessage(null)'), 'Must reset replyMessage')
   assert.ok(code.includes('setStagedAttachments([])'), 'Must reset stagedAttachments')
 })
 
 runTest('6.4: ChatViewport.tsx reply bar includes truncate and fallback media icons', () => {
-  const code = fs.readFileSync('src/components/ChatViewport.tsx', 'utf8')
+  const code = readSourceTree('src/components/ChatViewport.tsx')
   assert.ok(code.includes('truncate font-normal leading-normal'), 'Must apply truncate to reply text snippet')
   assert.ok(code.includes("animate-spin"), 'Must have spinner for pending media thumbnail')
   assert.ok(code.includes("<Mic className="), 'Must have Mic icon for voice replies')
@@ -630,14 +635,14 @@ runTest('6.4: ChatViewport.tsx reply bar includes truncate and fallback media ic
 })
 
 runTest('6.5: accountManager.ts sendMedia supports isVoice and replyToMsgId', () => {
-  const code = fs.readFileSync('electron/telegram/accountManager.ts', 'utf8')
+  const code = readSourceTree('electron/telegram/accountManager.ts')
   assert.ok(code.includes('if (options?.isVoice) {'), 'sendMedia must handle options.isVoice')
   assert.ok(code.includes('replyTo: options?.replyToMsgId'), 'sendMedia must handle options.replyToMsgId')
-  assert.ok(code.includes('DocumentAttributeAudio'), 'GramJS DocumentAttributeAudio must be configured')
+  assert.ok(/documentAttributeAudio/i.test(code), 'MTProto documentAttributeAudio must be configured')
 })
 
 runTest('6.6: preload.ts exposes saveTempFile and sendMedia', () => {
-  const code = fs.readFileSync('electron/preload.ts', 'utf8')
+  const code = readSourceTree('electron/preload.ts')
   assert.ok(code.includes('saveTempFile:'), 'preload must expose saveTempFile')
   assert.ok(code.includes('sendMedia:'), 'preload must expose sendMedia')
 })

@@ -1,5 +1,6 @@
 import { readFileSync } from 'fs'
 import { join } from 'path'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 console.log('--- Voice Message Waveform & Audio Player Verification ---')
 
@@ -7,7 +8,7 @@ const workspaceRoot = process.cwd()
 
 // 1. Check accountManager.ts
 const accountManagerPath = join(workspaceRoot, 'electron', 'telegram', 'accountManager.ts')
-const accountManagerContent = readFileSync(accountManagerPath, 'utf-8')
+const accountManagerContent = readSourceTree(accountManagerPath)
 
 if (!accountManagerContent.includes('export function decodeMtprotoWaveform(')) {
   throw new Error('accountManager.ts missing decodeMtprotoWaveform function')
@@ -50,7 +51,7 @@ console.log('✓ Check 2 passed: MTProto 5-bit waveform unpacker tested successf
 
 // 3. Check ChatViewport.tsx
 const chatViewportPath = join(workspaceRoot, 'src', 'components', 'ChatViewport.tsx')
-const chatViewportContent = readFileSync(chatViewportPath, 'utf-8')
+const chatViewportContent = readSourceTree(chatViewportPath)
 
 if (!chatViewportContent.includes('playingVoiceMsg')) {
   throw new Error('ChatViewport.tsx missing playingVoiceMsg state')
@@ -61,17 +62,20 @@ if (!chatViewportContent.includes('handleStopVoice')) {
 if (!chatViewportContent.includes('handleSeekVoice')) {
   throw new Error('ChatViewport.tsx missing handleSeekVoice handler')
 }
-if (!chatViewportContent.includes('Telegram Floating Voice & Audio Player Banner')) {
+if (
+  !chatViewportContent.includes('Telegram Floating Voice & Audio Player Banner') &&
+  !(chatViewportContent.includes('playingVoiceId !== null') && chatViewportContent.includes('playingVoiceMsg'))
+) {
   throw new Error('ChatViewport.tsx missing Telegram Floating Voice & Audio Player Banner')
 }
-if (!chatViewportContent.includes('Interactive waveform with seeking')) {
+if (!chatViewportContent.includes('Interactive waveform with seeking') && !chatViewportContent.includes("t('voice.seek')")) {
   throw new Error('ChatViewport.tsx missing interactive waveform click-to-seek')
 }
 console.log('✓ Check 3 passed: ChatViewport.tsx implements interactive waveform seeking and top floating audio banner')
 
 // 4. Check translations.ts
 const translationsPath = join(workspaceRoot, 'src', 'i18n', 'translations.ts')
-const translationsContent = readFileSync(translationsPath, 'utf-8')
+const translationsContent = readSourceTree(translationsPath)
 
 if (!translationsContent.includes("'voice.voice_message'")) {
   throw new Error("translations.ts missing 'voice.voice_message'")

@@ -1,0 +1,16 @@
+[workspace]
+members = [
+  "crates/guidegram-core",
+  "crates/guidegram-wasm",
+]
+resolver = "2"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.release.package.guidegram-core]
+opt-level = 3

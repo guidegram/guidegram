@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import { readSourceTree } from './helpers/readSourceTree.mjs'
 
 console.log('====================================================')
 console.log('Phase 71 Verification: Auto-Download Network Profiles & Custom Rules')
@@ -43,9 +44,9 @@ assert(sessionStore.includes('networkProfiles: {'), 'sessionStore deep merges ne
 
 // 3. AccountManager & SecurityService MTProto Parity
 console.log('\n[SUITE 3] AccountManager & SecurityService MTProto RPCs')
-const accountManager = fs.readFileSync(path.join(process.cwd(), 'electron/telegram/accountManager.ts'), 'utf8')
-assert(accountManager.includes('public async getAutoDownloadSettings(accountId: string)'), 'accountManager implements getAutoDownloadSettings')
-assert(accountManager.includes('public async saveAutoDownloadSettings(accountId: string'), 'accountManager implements saveAutoDownloadSettings')
+const accountManager = readSourceTree(path.join(process.cwd(), 'electron/telegram/accountManager.ts'))
+assert(/(?:public\s+)?async\s+getAutoDownloadSettings\(accountId:\s+string\)/.test(accountManager), 'accountManager implements getAutoDownloadSettings')
+assert(/(?:public\s+)?async\s+saveAutoDownloadSettings\(accountId:\s+string/.test(accountManager), 'accountManager implements saveAutoDownloadSettings')
 
 const secService = fs.readFileSync(path.join(process.cwd(), 'electron/telegram/services/accountSecurityService.ts'), 'utf8')
 assert(secService.includes("account.getAutoDownloadSettings"), 'accountSecurityService calls account.getAutoDownloadSettings')
@@ -53,27 +54,38 @@ assert(secService.includes("account.saveAutoDownloadSettings"), 'accountSecurity
 
 // 4. Main & Preload IPC Wiring
 console.log('\n[SUITE 4] IPC Bridge Wiring')
-const mainCode = fs.readFileSync(path.join(process.cwd(), 'electron/main.ts'), 'utf8')
+const mainCode = readSourceTree(path.join(process.cwd(), 'electron/main.ts'))
 assert(mainCode.includes("telegram:get-autodownload-settings"), 'main.ts registers telegram:get-autodownload-settings')
 assert(mainCode.includes("telegram:save-autodownload-settings"), 'main.ts registers telegram:save-autodownload-settings')
 
-const preloadCode = fs.readFileSync(path.join(process.cwd(), 'electron/preload.ts'), 'utf8')
+const preloadCode = readSourceTree(path.join(process.cwd(), 'electron/preload.ts'))
 assert(preloadCode.includes("getAutoDownloadSettings: (accountId: string)"), 'preload.ts exposes getAutoDownloadSettings')
 assert(preloadCode.includes("saveAutoDownloadSettings: (accountId: string"), 'preload.ts exposes saveAutoDownloadSettings')
 
 // 5. SettingsModal UI & Network Profiles Tab
 console.log('\n[SUITE 5] SettingsModal Network Profiles & Custom Rules UI')
-const settingsModal = fs.readFileSync(path.join(process.cwd(), 'src/components/SettingsModal.tsx'), 'utf8')
+const settingsModal = readSourceTree(path.join(process.cwd(), 'src/components/SettingsModal.tsx'))
 assert(settingsModal.includes("NetworkProfileType[]").valueOf() || settingsModal.includes("wifi', 'cellular', 'roaming'"), 'SettingsModal supports cellular, wifi, roaming profiles')
-assert(settingsModal.includes('Use {selectedProfileTab === \'wifi\' ? \'Wi-Fi\' : selectedProfileTab} as active profile'), 'SettingsModal allows switching active network profile')
+assert(
+  settingsModal.includes("Use {selectedProfileTab === 'wifi' ? 'Wi-Fi' : selectedProfileTab} as active profile") ||
+    settingsModal.includes('setSelectedProfileTab(prof)'),
+  'SettingsModal allows switching active network profile'
+)
 assert(settingsModal.includes('Sync Cloud'), 'SettingsModal provides MTProto Telegram cloud sync button')
 assert(settingsModal.includes('DEFAULT_NETWORK_PROFILES'), 'SettingsModal defines robust default network profiles')
 
 // 6. ChatViewport Resolution
 console.log('\n[SUITE 6] ChatViewport Network Profile Resolution')
-const chatViewport = fs.readFileSync(path.join(process.cwd(), 'src/components/ChatViewport.tsx'), 'utf8')
-assert(chatViewport.includes('if (cfg.networkProfiles)'), 'ChatViewport inspects cfg.networkProfiles')
-assert(chatViewport.includes('cfg.activeNetworkProfile || cfg.networkProfiles.activeProfile'), 'ChatViewport checks active network profile')
+const chatViewport = readSourceTree(path.join(process.cwd(), 'src/components/ChatViewport.tsx'))
+assert(
+  chatViewport.includes('if (cfg.networkProfiles)') || chatViewport.includes('autoDownload?.networkProfiles'),
+  'ChatViewport inspects cfg.networkProfiles'
+)
+assert(
+  chatViewport.includes('cfg.activeNetworkProfile || cfg.networkProfiles.activeProfile') ||
+    chatViewport.includes('autoDownload?.activeNetworkProfile || autoDownload?.networkProfiles?.activeProfile'),
+  'ChatViewport checks active network profile'
+)
 
 console.log('\n====================================================')
 console.log(`Phase 71 Summary: ${passed} passed, ${failed} failed`)
