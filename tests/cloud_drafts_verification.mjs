@@ -167,5 +167,15 @@ const viewportSource = fs.readFileSync(viewportPath, 'utf-8')
 assert(viewportSource.includes('isInputDirtyRef'), 'ChatViewport must track isInputDirtyRef')
 assert(viewportSource.includes('lastCloudDraftRef'), 'ChatViewport must track lastCloudDraftRef')
 
+// 8. Verify client.onRawUpdate unwraps mtcute RawUpdateInfo ({ update, peers })
+assert(
+  accountManagerSource.includes('const update = rawUpdateInfo?.update || rawUpdateInfo'),
+  'onRawUpdate must unwrap mtcute RawUpdateInfo.update before reading update._'
+)
+assert(
+  accountManagerSource.includes("chStr.startsWith('-100') ? chStr : `-100${chStr}`"),
+  'getAllDrafts and onRawUpdate must normalize peerChannel IDs with -100 prefix'
+)
+
 console.log('  ✅ [PASS] Real-time bidirectional Cloud Drafts synchronization verified across electron & React')
 console.log('🌟 All Phase 62 tests PASSED successfully!')

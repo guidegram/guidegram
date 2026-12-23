@@ -3479,6 +3479,7 @@ export class AccountManager {
             text: rawDraft.message,
             date: rawDraft.date ? rawDraft.date * 1000 : undefined,
             replyToMsgId: rawDraft.replyTo?.replyToMsgId || rawDraft.replyToMsgId,
+            entities: rawDraft.entities ? parseMtprotoEntities(rawDraft.entities) : undefined,
           }
         }
 
@@ -13163,13 +13164,17 @@ export class AccountManager {
           let peerId = ''
           if (u.peer?._ === 'peerUser') peerId = u.peer.userId.toString()
           else if (u.peer?._ === 'peerChat') peerId = `-${u.peer.chatId}`
-          else if (u.peer?._ === 'peerChannel') peerId = `-${u.peer.channelId}`
+          else if (u.peer?._ === 'peerChannel') {
+            const chStr = u.peer.channelId.toString()
+            peerId = chStr.startsWith('-100') ? chStr : `-100${chStr}`
+          }
 
           if (peerId && u.draft.message) {
             drafts[peerId] = {
               text: u.draft.message,
               date: u.draft.date ? u.draft.date * 1000 : undefined,
               replyToMsgId: u.draft.replyTo?.replyToMsgId || u.draft.replyToMsgId,
+              entities: u.draft.entities ? parseMtprotoEntities(u.draft.entities) : undefined,
             }
           }
         }
@@ -19340,8 +19345,11 @@ export class AccountManager {
       })
     }
 
-    client.onRawUpdate.add((update: any) => {
+    client.onRawUpdate.add((rawUpdateInfo: any) => {
       try {
+        // mtcute emits RawUpdateInfo { update, peers }, not the raw TL update directly
+        const update = rawUpdateInfo?.update || rawUpdateInfo
+        if (!update || !update._) return
         const isMatch = (dId: string, pId: string) => {
           if (dId === pId) return true
           const cleanD = dId.replace(/^-100/, '').replace(/^-/, '')
