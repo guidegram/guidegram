@@ -1,21 +1,22 @@
-# 🚀 Guidegram v2.7.0 — Modern Bot RichMessage UI, Flag SVG Engine & Startup Speed
+# 🚀 Guidegram v2.7.1 — Multi-Account Isolation, Video Streaming & Tooltip Clamping
 
-> **Feature & Polish Release:** A major visual upgrade for bot RichMessages, interactive tables, and equal-width glassmorphic button grids with full-color vector country flags — paired with global search enhancements, startup event-loop unblocking, and leaner Electron packaging.
+> **Stability & Bugfix Release:** Fixes multi-account message/unread isolation, video streaming stale file references, inline callback reliability, updater stable-semver filtering, and viewport-clamped AccountDock tooltips.
 
 ---
 
-### 🌟 What's New & Improved in v2.7.0:
+### 🛠️ What's Fixed in v2.7.1:
 
-* **✨ Modern RichMessage Tables, Button Grids & Flag Rendering:**
-  - Replaced Windows missing two-letter flag fallbacks (`SE`, `RU`, `FI`) with crisp full-color **Twemoji vector SVG flags** across message bodies, headers, tables, inline keyboards, and reply keyboards (with clean ISO badge offline fallback).
-  - Upgraded RichMessage `buttons` blocks from uneven flex-wrap chips to **full-width equal-column CSS Grids** matching Telegram's layout, styled with frosted-glass depth, inner top highlights, and smooth micro-interactions.
-  - Redesigned `PageBlockTableView` with elevated dark-glass cards, emerald gradient headers, `tabular-nums` alignment, and distinct full-row action highlights.
+* **🪟 UI & Viewport Clamping:**
+  - Fixed `AccountDock` hover tooltip (e.g., Guidegram Settings) overflowing below the viewport bottom edge by rendering it in a `document.body` portal and clamping vertical placement.
 
-* **🔍 Global Search & Message UX Polish:**
-  - Enhanced global message search cards and media extraction.
-  - Enabled 1-click copy on monospace `code` and `pre` blocks.
-  - Allowed native text selection inside message bubbles without accidentally triggering reply gestures, and expanded inline keyboard rows to fit button labels cleanly.
+* **🔄 Multi-Account Isolation & Unread Sync:**
+  - Isolated `messagesByChat` and message listeners per `accountId` to prevent cross-account bleed.
+  - Reconciled background unread counts and added in-memory dialog caching.
+  - Synced global mute defaults and cross-client read notifications.
 
-* **⚡ Startup Event-Loop & Electron Bundle Optimization:**
-  - Unblocked the startup event loop and deferred background hydration for noticeably faster cold starts.
-  - Stripped redundant `node_modules` and unused Chromium locales from the packaged Electron build.
+* **🎬 Media & Bot Callback Reliability:**
+  - Resolved video stream failures caused by stale file references and thumbnail cache mismatches.
+  - Fixed inline callback `DATA_INVALID` errors and added bot-to-user callback relay support.
+
+* **📦 Updater Reliability:**
+  - Selected the highest stable SemVer release and excluded prereleases during update checks.
