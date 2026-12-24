@@ -2,6 +2,7 @@
 members = [
   "crates/guidegram-core",
   "crates/guidegram-wasm",
+  "src-tauri",
 ]
 resolver = "2"
 

@@ -3,7 +3,11 @@ import ReactDOM from 'react-dom/client'
 import { App } from './App'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import './index.css'
+import { initTauriTransport } from './platform/transport'
 import { initMobileBridge } from './services/mobileBridge'
+
+// Install Tauri v2 Rust transport bridge first (no-op on Electron / Android)
+initTauriTransport()
 
 // Ensure window.guidegram is robustly defined for Mobile/Capacitor/Web before anything else
 initMobileBridge()

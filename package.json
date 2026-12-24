@@ -1,6 +1,6 @@
 {
   "name": "guidegram",
-  "version": "2.7.1",
+  "version": "2.8.0-rc.1",
   "description": "Guidegram",
   "author": "DoctorGuidance",
   "private": true,
@@ -10,6 +10,10 @@
   "scripts": {
     "dev": "vite",
     "build:rust": "node scripts/build-rust.mjs",
+    "build:sidecar": "node scripts/build-sidecar.mjs",
+    "build:tauri-map": "node scripts/generate-tauri-channel-map.mjs",
+    "build:tauri-frontend": "node scripts/generate-tauri-channel-map.mjs && node scripts/build-sidecar.mjs && tsc --noEmit && vite build",
+    "build:tauri": "cargo build --release -p guidegram-tauri",
     "test:rust": "cargo test --workspace",
     "build": "node scripts/build-rust.mjs && tsc && vite build",
     "build:android": "tsc && vite build && pnpm exec cap sync android",

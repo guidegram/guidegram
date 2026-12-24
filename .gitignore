@@ -9,6 +9,8 @@ pnpm-debug.log*
 # Build Outputs & Crash Dumps
 dist/
 dist-electron/
+dist-sidecar/
+src-tauri/gen/
 release/
 build/
 out/
