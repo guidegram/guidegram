@@ -19,7 +19,8 @@ target/
 native/*.node
 
 # Portable User Data & Telegram Sessions (Crucial: Keep local sessions confidential)
-data/
+/data/
+!electron/mcp/data/mtprotoSchemaCompact.json
 *.session
 *.session-journal
 
