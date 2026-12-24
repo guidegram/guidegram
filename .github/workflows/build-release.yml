@@ -61,11 +61,28 @@ jobs:
         with:
           node-version: 22
 
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
       - name: Install Dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Compile and Bundle Frontend & Electron
         run: pnpm run build
+
+      - name: Build Tauri v2 Native Shell & Sidecar (Windows)
+        shell: pwsh
+        run: |
+          pnpm run build:tauri-map
+          pnpm run build:sidecar
+          cargo build --release -p guidegram-tauri
+          New-Item -ItemType Directory -Force -Path 'release/tauri-win-x64/sidecar','release/tauri-win-x64/native' | Out-Null
+          Copy-Item 'target/release/guidegram-tauri.exe' 'release/tauri-win-x64/guidegram-tauri.exe' -Force
+          Copy-Item 'dist-sidecar/*' 'release/tauri-win-x64/sidecar/' -Recurse -Force
+          Copy-Item 'native/*.node' 'release/tauri-win-x64/native/' -Force
+          Compress-Archive -Path 'release/tauri-win-x64/*' -DestinationPath 'release/Guidegram-Tauri-Windows-x64-PreRelease.zip' -Force
 
       - name: Build Windows Installer & Unpacked Binary
         run: pnpm exec electron-builder --win nsis dir --publish never
@@ -86,6 +103,7 @@ jobs:
           files: |
             release/*.exe
             release/Guidegram-Windows-x64-Portable.zip
+            release/Guidegram-Tauri-Windows-x64-PreRelease.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -107,6 +125,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
 
       - name: Install Dependencies
         run: pnpm install --frozen-lockfile
@@ -143,6 +166,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
 
       - name: Install Dependencies
         run: pnpm install --frozen-lockfile
@@ -195,7 +223,7 @@ jobs:
         run: pnpm install --no-frozen-lockfile
 
       - name: Compile and Bundle Frontend
-        run: pnpm run build
+        run: pnpm run build:android
 
       - name: Sync Capacitor Android
         run: pnpm exec cap sync android

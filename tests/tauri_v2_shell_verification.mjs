@@ -16,12 +16,12 @@ assert(cargoToml.includes('"src-tauri"'), 'Cargo.toml workspace must include src
 const tauriCargo = fs.readFileSync(path.join(rootDir, 'src-tauri', 'Cargo.toml'), 'utf-8')
 assert(tauriCargo.includes('tauri = { version = "2.'), 'src-tauri must target Tauri v2')
 assert(tauriCargo.includes('tauri-plugin-single-instance'), 'src-tauri must enforce single instance')
-assert(tauriCargo.includes('version = "2.8.0-rc.1"'), 'src-tauri version must match 2.8.0-rc.1')
+assert(tauriCargo.includes('version = "3.0.0-rc.1"'), 'src-tauri version must match 3.0.0-rc.1')
 
 const tauriConf = JSON.parse(fs.readFileSync(path.join(rootDir, 'src-tauri', 'tauri.conf.json'), 'utf-8'))
 assert.equal(tauriConf.app.withGlobalTauri, true, 'withGlobalTauri must be true for zero-dep bridge')
 assert.equal(tauriConf.build.frontendDist, '../dist', 'frontendDist must point to ../dist')
-assert.equal(tauriConf.version, '2.8.0-rc.1', 'tauri.conf.json version must match 2.8.0-rc.1')
+assert.equal(tauriConf.version, '3.0.0-rc.1', 'tauri.conf.json version must match 3.0.0-rc.1')
 
 // 2. Native Rust core & sidecar safety checks
 const libRs = fs.readFileSync(path.join(rootDir, 'src-tauri', 'src', 'lib.rs'), 'utf-8')
