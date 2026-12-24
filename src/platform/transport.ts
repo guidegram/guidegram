@@ -148,7 +148,7 @@ export function initTauriTransport(): boolean {
         return (...args: unknown[]) =>
           invokeRust('ipc_invoke', {
             channel: spec.channel,
-            args: args.length === 1 ? args[0] : args,
+            args,
           })
       }
 

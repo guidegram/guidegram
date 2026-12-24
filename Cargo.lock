@@ -1503,7 +1503,7 @@ dependencies = [
 
 [[package]]
 name = "guidegram-core"
-version = "3.0.0-rc.1"
+version = "3.0.0-rc.2"
 dependencies = [
  "aes-gcm",
  "aho-corasick",
@@ -1526,7 +1526,7 @@ dependencies = [
 
 [[package]]
 name = "guidegram-tauri"
-version = "3.0.0-rc.1"
+version = "3.0.0-rc.2"
 dependencies = [
  "serde",
  "serde_json",

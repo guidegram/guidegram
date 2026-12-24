@@ -125,10 +125,24 @@ impl SidecarBridge {
             .stdout
             .take()
             .ok_or_else(|| "Failed to capture sidecar stdout".to_string())?;
+        let stderr = child.stderr.take();
 
         guard.child = Some(child);
         guard.stdin = Some(stdin);
         self.running.store(true, Ordering::Relaxed);
+
+        // Drain stderr concurrently so the Windows pipe buffer never fills and deadlocks Node.
+        if let Some(err_stream) = stderr {
+            tauri::async_runtime::spawn(async move {
+                let mut err_lines = BufReader::new(err_stream).lines();
+                while let Ok(Some(line)) = err_lines.next_line().await {
+                    #[cfg(debug_assertions)]
+                    eprintln!("[sidecar] {line}");
+                    #[cfg(not(debug_assertions))]
+                    let _ = line;
+                }
+            });
+        }
 
         let state_ref = Arc::clone(&self.state);
         let app_clone = app.clone();

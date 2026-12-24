@@ -39,6 +39,10 @@ export function useChatScroll({
   const [targetJumpDate, setTargetJumpDate] = useState('')
   const floatingDateTimerRef = useRef<NodeJS.Timeout | null>(null)
   const isFloatingDateHoveredRef = useRef(false)
+  const lastShowScrollBottomRef = useRef(false)
+  const lastShowFloatingDateRef = useRef(false)
+  const lastFloatingDateDayRef = useRef<number>(-1)
+  const lastDateLookupTsRef = useRef<number>(0)
 
   const initialPositionDoneRef = useRef<string | null>(null)
   const userHasScrolledRef = useRef(false)
@@ -103,23 +107,48 @@ export function useChatScroll({
       const el = messagesContainerRef.current
       if (el) {
         const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-        setShowScrollBottom(distanceFromBottom > 300)
+        const nextShowBottom = distanceFromBottom > 300
+        if (nextShowBottom !== lastShowScrollBottomRef.current) {
+          lastShowScrollBottomRef.current = nextShowBottom
+          setShowScrollBottom(nextShowBottom)
+        }
 
+        const nowMs = performance.now()
         if (messages.length > 0 && el.scrollTop > 60 && distanceFromBottom > 150) {
-          const targetTop = el.scrollTop + 60
-          let low = 0, high = messages.length - 1, foundMsg: MessageItem | null = null
-          while (low <= high) {
-            const mid = (low + high) >> 1, m = messages[mid], elMsg = document.getElementById(`msg-${m.id}`)
-            if (!elMsg) { low = mid + 1; continue }
-            if (elMsg.offsetTop + elMsg.offsetHeight >= targetTop) { foundMsg = m; high = mid - 1 } else low = mid + 1
+          // Throttle forced-layout binary search so scrolling stays at 60fps without reflow storms.
+          if (nowMs - lastDateLookupTsRef.current >= 120) {
+            lastDateLookupTsRef.current = nowMs
+            const targetTop = el.scrollTop + 60
+            let low = 0, high = messages.length - 1, foundMsg: MessageItem | null = null
+            while (low <= high) {
+              const mid = (low + high) >> 1, m = messages[mid], elMsg = document.getElementById(`msg-${m.id}`)
+              if (!elMsg) { low = mid + 1; continue }
+              if (elMsg.offsetTop + elMsg.offsetHeight >= targetTop) { foundMsg = m; high = mid - 1 } else low = mid + 1
+            }
+            if (foundMsg) {
+              const ms = foundMsg.date < 1e11 ? foundMsg.date * 1000 : foundMsg.date
+              const dayKey = Math.floor(ms / 86400000)
+              if (dayKey !== lastFloatingDateDayRef.current) {
+                lastFloatingDateDayRef.current = dayKey
+                setFloatingScrollDate(ms)
+              }
+              if (!lastShowFloatingDateRef.current) {
+                lastShowFloatingDateRef.current = true
+                setShowFloatingDate(true)
+              }
+            }
           }
-          if (foundMsg) {
-            setFloatingScrollDate(foundMsg.date < 1e11 ? foundMsg.date * 1000 : foundMsg.date)
-            setShowFloatingDate(true)
-            if (floatingDateTimerRef.current) clearTimeout(floatingDateTimerRef.current)
-            floatingDateTimerRef.current = setTimeout(() => { if (!isFloatingDateHoveredRef.current) setShowFloatingDate(false) }, 2000)
-          }
-        } else if (!isFloatingDateHoveredRef.current) setShowFloatingDate(false)
+          if (floatingDateTimerRef.current) clearTimeout(floatingDateTimerRef.current)
+          floatingDateTimerRef.current = setTimeout(() => {
+            if (!isFloatingDateHoveredRef.current) {
+              lastShowFloatingDateRef.current = false
+              setShowFloatingDate(false)
+            }
+          }, 2000)
+        } else if (!isFloatingDateHoveredRef.current && lastShowFloatingDateRef.current) {
+          lastShowFloatingDateRef.current = false
+          setShowFloatingDate(false)
+        }
 
         if (distanceFromBottom <= 50 && messages.length > 0) {
           const lastMsg = messages[messages.length - 1]

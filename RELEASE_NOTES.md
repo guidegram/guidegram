@@ -1,25 +1,16 @@
-# 🚀 Guidegram v3.0.0-rc.1 — Tauri v2 + Rust Shell, WASM Engine & Modular Architecture (Pre-Release)
+# 🚀 Guidegram v3.0.0-rc.2 — Anti-Hang, Smooth 60fps Scrolling & Tauri v2 Sidecar Fixes (Pre-Release)
 
-> **Major Pre-Release (`v3.0.0-rc.1`):** Marks the transition to the **Guidegram v3** architecture — introducing the native **Tauri v2 (Rust + WebView2)** desktop shell, **Rust N-API + WASM** compute engines, **atomic Rust KV storage**, Electron-free JSON-RPC sidecar bridge (1,260 live IPC handlers), full modular decomposition of all 6 God files, and real-time draft sync + Monoforum direct messages.
+> **Stability Pre-Release (`v3.0.0-rc.2`):** Fixes the startup freeze/deadlock in the Tauri v2 sidecar and eliminates scroll jank/reflow storms across both Tauri v2 and Electron builds.
 
 ---
 
-### ✨ What's New in v3.0.0-rc.1:
+### 🛠️ What's Fixed in v3.0.0-rc.2:
 
-* **🦀 Native Tauri v2 Desktop Shell (`src-tauri/`):**
-  - Added native **Tauri v2 (`2.13.1`) + WebView2** shell (`guidegram-tauri.exe`, **3.16 MB**), single-instance enforcement, system tray, and frameless window controls.
-  - Added **atomic Rust KV storage** (`rust_kv_get` / `rust_kv_set` / `rust_kv_delete` / `rust_kv_list`) with temp-file `sync_all` + atomic rename and path-traversal protection.
-  - Added native **Rust Persian normalizer** (`rust_normalize_persian`) and `rust_health` diagnostics command.
-  - Built zero-Electron stdio JSON-RPC sidecar (`dist-sidecar/sidecar.mjs`, **3.10 MB**) registering all **1,260 IPC handlers** with automatic cleanup on exit.
+* **🦀 Tauri v2 Sidecar Deadlock Fix (`src-tauri/src/sidecar.rs`):**
+  - Drained the sidecar `stderr` pipe concurrently so Windows pipe buffers can never fill up and freeze Node/IPC at startup.
+  - Fixed single-array IPC argument passing in `src/platform/transport.ts` so array parameters are never unwrapped across the bridge.
 
-* **⚡ Rust N-API & WASM Compute Engines (`crates/`):**
-  - `crates/guidegram-core` (**825 KB**): ChaCha20-Poly1305, AES-256-GCM, BLAKE2s, PBKDF2, zeroized keys, Aho-Corasick IPC redactor, waveform codec, Persian search, and compressed 859-method MTProto schema search (**13.20x faster**).
-  - `crates/guidegram-wasm` (**44.74 KB**): Persian normalizer (**2.05x faster**), grouped media layout, waveform resampling, and inline UTF-16/emoji tokenizer.
-
-* **🏗️ Modular Architecture (Zero God Files):**
-  - `SettingsModal.tsx` (`32,478 → 245` lines), `accountManager.ts` (`26,431 → 193` lines), `ChatViewport.tsx` (`13,347 → 165` lines), `electron/main.ts` (`12,687 → 42` lines), `electron/preload.ts` (`3,989 → 60` lines), and `src/i18n/translations.ts` (`3,859 → 40` lines).
-  - Added auto-generated Tauri IPC transport adapter (`src/platform/transport.ts` + **1,252** mapped methods from `electron/preload/*.ts`).
-
-* **🛠️ Fixes Included:**
-  - Fixed real-time cloud draft sync by unwrapping `mtcute` `RawUpdateInfo { update, peers }` in `onRawUpdate`.
-  - Added channel direct messages (Monoforum) pipeline and UI.
+* **⚡ 60fps Scroll & Render Performance:**
+  - Throttled `useChatScroll` date-divider DOM lookups (`120ms`) and guarded `setState` updates with refs to eliminate forced synchronous layout thrashing on every frame.
+  - Removed GPU-heavy `backdrop-blur-md` inside the scrolling message stream and removed `will-change: transform` / `scroll-behavior: smooth` from `.smooth-scroll-physics`.
+  - Isolated scroll-only props in `MessageList` so `MessageBubble` stops re-rendering during scroll, and added `contain: layout style` to `.message-bubble-container`.

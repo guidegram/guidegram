@@ -673,9 +673,11 @@ textarea:focus-visible:not(.no-focus-outline) {
    ========================================================================== */
 .smooth-scroll-physics {
   overscroll-behavior-y: contain;
-  scroll-behavior: smooth;
   -webkit-overflow-scrolling: touch;
-  will-change: transform;
+}
+
+.message-bubble-container {
+  contain: layout style;
 }
 
 .chat-item-spring {

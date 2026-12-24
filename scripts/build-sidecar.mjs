@@ -56,7 +56,7 @@ try { fs.mkdirSync(userDataDir, { recursive: true }) } catch (_) {}
 
 export const app = {
   isPackaged: process.env.NODE_ENV === 'production',
-  getVersion: () => process.env.GUIDEGRAM_VERSION || '3.0.0-rc.1',
+  getVersion: () => process.env.GUIDEGRAM_VERSION || '3.0.0-rc.2',
   getName: () => 'Guidegram',
   getPath: (name) => {
     if (name === 'userData' || name === 'appData') return userDataDir

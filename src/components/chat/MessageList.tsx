@@ -59,8 +59,23 @@ interface MessageListProps extends Omit<MessageBubbleProps, 'msg' | 'isSelected'
 }
 
 export const MessageList: React.FC<MessageListProps> = (p) => {
-  const { t } = useI18n()
-  const { chat, chatDetails, filteredMessages, groupedAlbums, isFa } = p
+  const {
+    t,
+  } = useI18n()
+  const {
+    chat, chatDetails, filteredMessages, groupedAlbums, isFa,
+    streamingDrafts: _sd, isSavedSearching: _iss, savedSourceFilter: _ssf, savedTagFilter: _stf,
+    savedMediaFilter: _smf, onClearSavedFilters: _ocsf, botInfoState: _bis, isBotStarting: _ibs,
+    onStartBot: _osb, isLoadingOlder: _ilo, firstUnreadMessageId: _fui, lastMarkedReadIdRef: _lmr,
+    onUpdateUnreadCount: _ouu, messagesContainerRef: _mcr, messagesEndRef: _mer, userHasScrolledRef: _uhs,
+    onScroll: _os, onMouseDown: _omd, clearSelection: _cs, showScrollBottom: _ssb,
+    unreadScrollCount: _usc, onScrollToBottom: _ostb, floatingScrollDate: _fsd, showFloatingDate: _sfd,
+    setShowFloatingDate: _ssfd, isDateNavOpen: _idn, setIsDateNavOpen: _sidn, targetJumpDate: _tjd,
+    setTargetJumpDate: _stjd, floatingDateTimerRef: _fdt, isFloatingDateHoveredRef: _ifdh,
+    formatFloatingDate: _ffd, onJumpToPreset: _ojp, onJumpToTimestamp: _ojt,
+    isMessageSelected: _ims, isMessagePinned: _imp, canDeleteMessage: _cdm,
+    ...bubbleBaseProps
+  } = p
   const activeThemeObj = React.useMemo(() => {
     const em = chatDetails?.chatTheme || chat?.chatTheme
     return em ? OFFICIAL_CHAT_THEMES.find((x) => x.emoticon === em) || null : null
@@ -86,7 +101,6 @@ export const MessageList: React.FC<MessageListProps> = (p) => {
         onTouchMove={() => { p.userHasScrolledRef.current = true }}
         onKeyDown={() => { p.userHasScrolledRef.current = true }}
         className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 relative z-10 overscroll-contain select-none"
-        style={{ willChange: 'scroll-position' }}
         onClick={(e) => {
           if (p.hasMovedPastThresholdRef.current) return
           if (e.target === e.currentTarget && p.isSelectionMode) p.clearSelection()
@@ -141,7 +155,7 @@ export const MessageList: React.FC<MessageListProps> = (p) => {
               <React.Fragment key={msg.id}>
                 {isNewDay && (
                   <div className="flex items-center justify-center my-3 select-none pointer-events-none">
-                    <div className="px-3.5 py-1 rounded-full bg-dark-900/85 backdrop-blur-md border border-white/10 text-gray-300 text-[11px] font-semibold shadow-md pointer-events-auto">{formatDayDivider(msg.date, t, isFa)}</div>
+                    <div className="px-3.5 py-1 rounded-full bg-dark-900/95 border border-white/10 text-gray-300 text-[11px] font-semibold shadow-sm pointer-events-auto">{formatDayDivider(msg.date, t, isFa)}</div>
                   </div>
                 )}
                 {isFirstUnread && (
@@ -157,7 +171,7 @@ export const MessageList: React.FC<MessageListProps> = (p) => {
                         }
                       }}
                       title={p.ghostMode ? t('chat.ghost_mode_notice') || 'Ghost Mode Active (Read receipts not sent)' : t('chat.mark_all_read') || 'Click to mark as read'}
-                      className="px-4 py-1 rounded-full bg-primary-600/30 hover:bg-primary-600/50 text-primary-300 border border-primary-500/40 text-xs font-semibold shadow-md backdrop-blur-md flex items-center gap-1.5 cursor-pointer group"
+                      className="px-4 py-1 rounded-full bg-primary-600/35 hover:bg-primary-600/55 text-primary-200 border border-primary-500/40 text-xs font-semibold shadow-sm flex items-center gap-1.5 cursor-pointer group"
                     >
                       <span className="w-1.5 h-1.5 rounded-full bg-primary-400 animate-pulse" />
                       <span>{t('chat.unread_separator')}</span>
@@ -165,7 +179,7 @@ export const MessageList: React.FC<MessageListProps> = (p) => {
                     </button>
                   </div>
                 )}
-                <MessageBubble {...p} msg={msg} isSelected={p.isMessageSelected(msg.id)} isPinned={p.isMessagePinned(msg.id)} canDelete={p.canDeleteMessage(msg)} />
+                <MessageBubble {...bubbleBaseProps} chat={chat} chatDetails={chatDetails} groupedAlbums={groupedAlbums} msg={msg} isSelected={p.isMessageSelected(msg.id)} isPinned={p.isMessagePinned(msg.id)} canDelete={p.canDeleteMessage(msg)} />
               </React.Fragment>
             )
           })
@@ -175,7 +189,7 @@ export const MessageList: React.FC<MessageListProps> = (p) => {
           const draftDir: 'rtl' | 'ltr' | 'auto' = draft.text ? detectTextDirection(draft.text) : typeof draft.richMessage?.rtl === 'boolean' ? (draft.richMessage.rtl ? 'rtl' : 'ltr') : 'auto'
           return (
             <div key={`stream-${draft.draftId}`} className="flex w-full justify-start px-1 py-1 animate-in fade-in duration-150">
-              <div dir={draftDir} className={`max-w-[78%] rounded-2xl bg-dark-800/90 border border-primary-500/35 px-3.5 py-2.5 text-sm text-gray-100 shadow-lg backdrop-blur-sm ${draftDir === 'rtl' ? 'text-right font-persian' : draftDir === 'ltr' ? 'text-left font-latin' : ''}`}>
+              <div dir={draftDir} className={`max-w-[78%] rounded-2xl bg-dark-800/95 border border-primary-500/35 px-3.5 py-2.5 text-sm text-gray-100 shadow-lg ${draftDir === 'rtl' ? 'text-right font-persian' : draftDir === 'ltr' ? 'text-left font-latin' : ''}`}>
                 {draft.richMessage && draft.richMessage.blocks?.length > 0 ? (
                   <RichMessageRenderer rich={draft.richMessage} accountId={chat?.accountId} isRtl={draftDir === 'auto' ? undefined : draftDir === 'rtl'} onSafeOpenUrl={p.onSafeOpenUrl} onSelectUserOrChat={p.onSelectUserOrChat} />
                 ) : draft.text ? (
@@ -198,7 +212,7 @@ export const MessageList: React.FC<MessageListProps> = (p) => {
             type="button" initial={{ opacity: 0, scale: 0.6, y: 16 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.7, y: 12 }}
             transition={{ type: 'spring', stiffness: 420, damping: 24, mass: 0.7 }} whileHover={{ scale: 1.08 }} whileTap={{ scale: 0.92 }}
             onClick={p.onScrollToBottom}
-            className="absolute bottom-4 right-5 z-30 w-11 h-11 rounded-full bg-dark-800/95 hover:bg-dark-750 text-gray-200 hover:text-white border border-white/10 shadow-2xl backdrop-blur-md flex items-center justify-center group cursor-pointer scroll-bottom-bounce select-none"
+            className="absolute bottom-4 right-5 z-30 w-11 h-11 rounded-full bg-dark-800/95 hover:bg-dark-750 text-gray-200 hover:text-white border border-white/10 shadow-xl flex items-center justify-center group cursor-pointer scroll-bottom-bounce select-none"
             title="Scroll to bottom"
           >
             <ChevronDown className="w-5 h-5 group-hover:translate-y-0.5 transition-transform text-gray-300 group-hover:text-white" />
