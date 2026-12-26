@@ -125,6 +125,15 @@ export function initTauriTransport(): boolean {
     maximizeWindow: () => invokeRust('window_maximize'),
     closeWindow: () => invokeRust('window_close'),
     isMaximized: () => invokeRust<boolean>('window_is_maximized'),
+    copyToClipboard: (text: unknown, options?: unknown) =>
+      invokeRust('ipc_invoke', {
+        channel: 'system:copy-to-clipboard',
+        args: [{ text, ...(typeof options === 'object' && options ? options : {}) }],
+      }),
+    onHarvestedProxiesUpdated: (callback: unknown) => {
+      if (typeof callback !== 'function') return () => {}
+      return createTauriEventSubscription('proxy:harvested-updated', callback as (...a: unknown[]) => void)
+    },
     on: (channel: unknown, callback: unknown) => {
       if (typeof channel !== 'string' || typeof callback !== 'function') return () => {}
       return createTauriEventSubscription(channel, callback as (...a: unknown[]) => void)

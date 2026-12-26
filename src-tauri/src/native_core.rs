@@ -60,17 +60,33 @@ pub fn kv_get_impl(dir: &Path, key: &str) -> Result<Option<String>, String> {
 }
 
 pub fn kv_set_impl(dir: &Path, key: &str, value_json: &str) -> Result<(), String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
     let path = key_path(dir, key)?;
-    let tmp_path = path.with_extension("json.tmp");
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_name = format!(
+        ".{}.{}.{}.tmp",
+        path.file_name().and_then(|s| s.to_str()).unwrap_or("kv"),
+        std::process::id(),
+        seq
+    );
+    let tmp_path = dir.join(tmp_name);
     {
         use std::io::Write;
         let mut f = fs::File::create(&tmp_path).map_err(|e| format!("KV tmp create failed: {e}"))?;
-        f.write_all(value_json.as_bytes())
-            .map_err(|e| format!("KV tmp write failed: {e}"))?;
-        f.sync_all()
-            .map_err(|e| format!("KV tmp sync failed: {e}"))?;
+        if let Err(e) = f.write_all(value_json.as_bytes()) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(format!("KV tmp write failed: {e}"));
+        }
+        if let Err(e) = f.sync_all() {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(format!("KV tmp sync failed: {e}"));
+        }
     }
-    fs::rename(&tmp_path, &path).map_err(|e| format!("KV atomic rename failed: {e}"))?;
+    if let Err(e) = fs::rename(&tmp_path, &path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("KV atomic rename failed: {e}"));
+    }
     Ok(())
 }
 
@@ -99,21 +115,32 @@ pub fn kv_list_impl(dir: &Path) -> Result<Vec<String>, String> {
 }
 
 /// Normalizes Arabic/Persian text variants for fast search and matching.
+/// Kept aligned with `guidegram-core` and `guidegram-wasm`.
 pub fn normalize_persian_impl(input: &str) -> String {
+    if input.is_empty() {
+        return String::new();
+    }
     let mut out = String::with_capacity(input.len());
     let mut prev_space = true;
     for ch in input.chars() {
         let mapped = match ch {
-            '\u{064A}' | '\u{0649}' => '\u{06CC}', // ي / ى -> ی
-            '\u{0643}' => '\u{06A9}',              // ك -> ک
-            '\u{0622}' | '\u{0623}' | '\u{0625}' => '\u{0627}', // آ أ إ -> ا
-            '\u{0624}' => '\u{0648}',              // ؤ -> و
-            '\u{0626}' => '\u{06CC}',              // ئ -> ی
-            '\u{0629}' => '\u{0647}',              // ة -> ه
-            '\u{064B}'..='\u{065F}' | '\u{0670}' | '\u{0640}' => continue, // diacritics & tatweel
+            // Yeh variants -> Persian Yeh ی
+            '\u{064A}' | '\u{0649}' | '\u{0626}' | '\u{06D2}' => '\u{06CC}',
+            // Kaf variants -> Persian Kaf ک
+            '\u{0643}' | '\u{06AA}' => '\u{06A9}',
+            // Alef variants -> Alef ا
+            '\u{0622}' | '\u{0623}' | '\u{0625}' | '\u{0671}' => '\u{0627}',
+            // Waw with Hamza -> Waw و
+            '\u{0624}' => '\u{0648}',
+            // Teh Marbuta / Heh variants -> Heh ه
+            '\u{0629}' | '\u{06C0}' | '\u{06C1}' => '\u{0647}',
+            // Strip diacritics / harakat & tatweel
+            '\u{064B}'..='\u{065F}' | '\u{0670}' | '\u{0640}' => continue,
+            // Persian & Arabic digits -> ASCII
             '\u{06F0}'..='\u{06F9}' => char::from_u32(('0' as u32) + (ch as u32 - 0x06F0)).unwrap_or(ch),
             '\u{0660}'..='\u{0669}' => char::from_u32(('0' as u32) + (ch as u32 - 0x0660)).unwrap_or(ch),
-            '\u{200C}' => ' ', // ZWNJ -> space
+            // Zero-width & directional marks -> space
+            '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{FEFF}' => ' ',
             c if c.is_whitespace() => ' ',
             c => c,
         };

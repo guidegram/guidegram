@@ -177,11 +177,7 @@ export function startSidecarLoop(protocolWrite) {
 `
 
 const entryCode = `
-// Keep stdout strictly reserved for newline-delimited JSON-RPC frames to Tauri Rust.
-const _rawStdoutWrite = process.stdout.write.bind(process.stdout)
-console.log = (...args) => console.error(...args)
-console.info = (...args) => console.error(...args)
-console.debug = (...args) => console.error(...args)
+const _rawStdoutWrite = (globalThis as any).__ggRawStdoutWrite || process.stdout.write.bind(process.stdout)
 
 import path from 'path'
 import os from 'os'
@@ -244,7 +240,7 @@ try {
       'better-sqlite3': sqliteShimPath,
     },
     banner: {
-      js: `import { createRequire as __ggCreateRequire } from 'module'; const require = __ggCreateRequire(import.meta.url);`,
+      js: `import { createRequire as __ggCreateRequire } from 'module'; const require = __ggCreateRequire(import.meta.url); globalThis.__ggRawStdoutWrite = process.stdout.write.bind(process.stdout); console.log = (...args) => console.error(...args); console.info = (...args) => console.error(...args); console.debug = (...args) => console.error(...args);`,
     },
   })
   const stat = fs.statSync(outFile)

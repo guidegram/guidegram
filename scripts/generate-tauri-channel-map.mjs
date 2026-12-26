@@ -20,15 +20,26 @@ const files = fs
 /** @type {Record<string, { channel: string; mode: 'invoke' | 'send' }>} */
 const map = {}
 
-// Match: methodName: (...) => ipcRenderer.invoke('channel:name', ...)
-// Handles multiline signatures safely using a sliding regex over each file.
-const entryRe = /^\s{2}([a-zA-Z0-9_]+)\s*:\s*[\s\S]*?ipcRenderer\.(invoke|send)\(\s*['"]([^'"]+)['"]/gm
+// Split each preload file into top-level method blocks (`  methodName: ...`)
+// so a non-IPC method (e.g. getPathForFile, onHarvestedProxiesUpdated) never
+// steals the ipcRenderer call from the next method.
+const methodStartRe = /^\s{2}([a-zA-Z0-9_]+)\s*:/gm
+const ipcCallRe = /ipcRenderer\.(invoke|send)\(\s*['"]([^'"]+)['"]/
 
 for (const file of files) {
   const src = fs.readFileSync(path.join(preloadDir, file), 'utf-8')
-  let match
-  while ((match = entryRe.exec(src)) !== null) {
-    const [, method, mode, channel] = match
+  const starts = []
+  let m
+  while ((m = methodStartRe.exec(src)) !== null) {
+    starts.push({ method: m[1], index: m.index })
+  }
+  for (let i = 0; i < starts.length; i++) {
+    const { method, index } = starts[i]
+    const end = i + 1 < starts.length ? starts[i + 1].index : src.length
+    const block = src.slice(index, end)
+    const call = ipcCallRe.exec(block)
+    if (!call) continue
+    const [, mode, channel] = call
     if (method && channel && !map[method]) {
       map[method] = { channel, mode }
     }

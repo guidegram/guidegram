@@ -36,7 +36,7 @@ struct SidecarState {
 
 pub struct SidecarBridge {
     next_id: AtomicU64,
-    running: AtomicBool,
+    running: Arc<AtomicBool>,
     state: Arc<Mutex<SidecarState>>,
 }
 
@@ -44,7 +44,7 @@ impl SidecarBridge {
     pub fn new() -> Self {
         Self {
             next_id: AtomicU64::new(1),
-            running: AtomicBool::new(false),
+            running: Arc::new(AtomicBool::new(false)),
             state: Arc::new(Mutex::new(SidecarState {
                 child: None,
                 stdin: None,
@@ -101,6 +101,7 @@ impl SidecarBridge {
         let mut cmd = Command::new("node");
         cmd.arg(&script)
             .env("GUIDEGRAM_TAURI", "1")
+            .env("GUIDEGRAM_VERSION", env!("CARGO_PKG_VERSION"))
             .env("GUIDEGRAM_USER_DATA", &app_data)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -145,6 +146,7 @@ impl SidecarBridge {
         }
 
         let state_ref = Arc::clone(&self.state);
+        let running_ref = Arc::clone(&self.running);
         let app_clone = app.clone();
 
         tauri::async_runtime::spawn(async move {
@@ -176,7 +178,8 @@ impl SidecarBridge {
                 }
             }
 
-            // Sidecar exited: fail pending requests cleanly
+            // Sidecar exited: mark not running and fail pending requests cleanly
+            running_ref.store(false, Ordering::Relaxed);
             let mut st = state_ref.lock().await;
             st.stdin = None;
             st.child = None;
