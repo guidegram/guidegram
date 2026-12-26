@@ -611,11 +611,13 @@ export const ChatList = React.memo<ChatListProps>(({
     return [...pinnedList.map((p) => p.d), ...unpinnedList]
   }, [filteredDialogs, currentFolder])
 
-  // Incremental rendering to prevent allocating hundreds of DOM elements & React nodes
-  const [displayLimit, setDisplayLimit] = useState(40)
+  // Incremental rendering to prevent allocating hundreds of DOM elements & React nodes.
+  // Never reset displayLimit on dialogs.length changes — doing so collapses scrollHeight
+  // and snaps the sidebar scrollbar back to the top during pagination / background sync.
+  const [displayLimit, setDisplayLimit] = useState(80)
   useEffect(() => {
-    setDisplayLimit(40)
-  }, [activeTab, searchQuery, pvFilter, dialogs.length, account?.id])
+    setDisplayLimit(80)
+  }, [activeTab, searchQuery, pvFilter, account?.id])
 
   const visibleDialogs = React.useMemo(() => {
     return sortedFilteredDialogs.slice(0, displayLimit)
@@ -1257,11 +1259,12 @@ export const ChatList = React.memo<ChatListProps>(({
         aria-label={t('app.all_chats') || 'Chat Conversations'}
         onScroll={(e) => {
           const el = e.currentTarget
-          if (el.scrollTop + el.clientHeight >= el.scrollHeight - 180) {
-            if (displayLimit < filteredDialogs.length) {
-              setDisplayLimit((prev) => Math.min(prev + 30, filteredDialogs.length))
+          if (el.scrollTop + el.clientHeight >= el.scrollHeight - 240) {
+            const total = sortedFilteredDialogs.length
+            if (displayLimit < total) {
+              setDisplayLimit((prev) => Math.min(prev + 60, total))
             }
-            if (!searchQuery.trim()) {
+            if (!searchQuery.trim() && displayLimit + 60 >= total) {
               onLoadMoreDialogs?.()
             }
           }
