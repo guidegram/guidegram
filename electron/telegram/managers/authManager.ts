@@ -108,20 +108,50 @@ export const authManagerMethods = {
     const config = this.store.getConfig()
     const accounts = config.accounts || []
     const loadedAccounts: AccountInfo[] = new Array(accounts.length)
-    const CONCURRENCY = 3
-    let nextIndex = 0
 
-    const worker = async () => {
-      while (nextIndex < accounts.length) {
-        const currentIdx = nextIndex++
-        const savedAcc = accounts[currentIdx]
-        if (!savedAcc) continue
-        loadedAccounts[currentIdx] = await this.connectSavedAccount(savedAcc)
+    if (accounts.length > 0) {
+      // Priority Hydration: connect the primary non-bot account first so the UI feels instant.
+      const primaryIdx = Math.max(0, accounts.findIndex((a) => !a.isBot))
+      const primaryAcc = accounts[primaryIdx]
+      if (primaryAcc) {
+        loadedAccounts[primaryIdx] = await this.connectSavedAccount(primaryAcc, {
+          isPrimary: true,
+          staggerIndex: 0,
+        })
+        this.onEventCallback?.('telegram:account-updated', { account: loadedAccounts[primaryIdx] })
+      }
+
+      const remainingIndices = accounts
+        .map((_, idx) => idx)
+        .filter((idx) => idx !== primaryIdx)
+
+      if (remainingIndices.length > 0) {
+        // Yield so the primary account's dialogs/messages render smoothly before background sync starts.
+        await new Promise((r) => setTimeout(r, 1200))
+
+        const CONCURRENCY = 2
+        let nextOrder = 0
+
+        const worker = async () => {
+          while (nextOrder < remainingIndices.length) {
+            const orderIdx = nextOrder++
+            const currentIdx = remainingIndices[orderIdx]
+            const savedAcc = accounts[currentIdx]
+            if (!savedAcc) continue
+            if (orderIdx > 0) {
+              await new Promise((r) => setTimeout(r, 400))
+            }
+            loadedAccounts[currentIdx] = await this.connectSavedAccount(savedAcc, {
+              isPrimary: false,
+              staggerIndex: orderIdx,
+            })
+          }
+        }
+
+        const workers = Array.from({ length: Math.min(CONCURRENCY, remainingIndices.length) }, () => worker())
+        await Promise.all(workers)
       }
     }
-
-    const workers = Array.from({ length: Math.min(CONCURRENCY, accounts.length) }, () => worker())
-    await Promise.all(workers)
 
     const finalAccounts = loadedAccounts.filter(Boolean)
     this.onEventCallback?.('telegram:accounts-loaded', { accounts: finalAccounts })

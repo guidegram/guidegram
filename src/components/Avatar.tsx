@@ -20,12 +20,62 @@ interface AvatarProps {
 const avatarMemoryCache = new Map<string, string>()
 // Module-level deduplicator for in-flight photo requests
 const pendingAvatarRequests = new Map<string, Promise<string | null>>()
+// Singleton IPC event dispatcher so 50+ mounted avatars share one listener instead of leaking
+const avatarUpdateSubscribers = new Map<string, Set<(url: string | null) => void>>()
+let avatarGlobalUnsub: (() => void) | null = null
 
 const isHdPhoto = (url?: string | null): boolean => {
   if (!url || typeof url !== 'string') return false
   if (url.endsWith('base64,')) return false
   if (!url.startsWith('data:image/')) return url.length > 20
   return url.length >= 2000
+}
+
+function subscribeAvatarUpdate(key: string, cb: (url: string | null) => void): () => void {
+  if (!avatarGlobalUnsub && typeof window !== 'undefined' && window.guidegram?.on) {
+    avatarGlobalUnsub = window.guidegram.on(
+      'telegram:user-avatar-updated',
+      (payload: { accountId: string; userId?: string; peerId?: string; avatarUrl?: string }) => {
+        if (!payload?.accountId) return
+        const targetKeys = new Set<string>()
+        if (payload.userId) targetKeys.add(`${payload.accountId}_${payload.userId}`)
+        if (payload.peerId) targetKeys.add(`${payload.accountId}_${payload.peerId}`)
+        if (targetKeys.size === 0) return
+
+        const nextUrl = payload.avatarUrl || null
+        for (const k of targetKeys) {
+          if (nextUrl) {
+            if (isHdPhoto(nextUrl)) avatarMemoryCache.set(k, nextUrl)
+          } else {
+            avatarMemoryCache.delete(k)
+          }
+          const subs = avatarUpdateSubscribers.get(k)
+          if (subs) {
+            for (const fn of subs) fn(nextUrl)
+          }
+        }
+      }
+    )
+  }
+
+  let subs = avatarUpdateSubscribers.get(key)
+  if (!subs) {
+    subs = new Set()
+    avatarUpdateSubscribers.set(key, subs)
+  }
+  subs.add(cb)
+
+  return () => {
+    const current = avatarUpdateSubscribers.get(key)
+    if (current) {
+      current.delete(cb)
+      if (current.size === 0) avatarUpdateSubscribers.delete(key)
+    }
+    if (avatarUpdateSubscribers.size === 0 && avatarGlobalUnsub) {
+      avatarGlobalUnsub()
+      avatarGlobalUnsub = null
+    }
+  }
 }
 
 export const Avatar: React.FC<AvatarProps> = ({
@@ -80,32 +130,18 @@ export const Avatar: React.FC<AvatarProps> = ({
     }
   }
 
-  // Real-time avatar update listener from Telegram MTProto
+  // Real-time avatar update listener via module-level singleton dispatcher
   useEffect(() => {
-    if (!cacheKey || !accountId || !peerId || !window.guidegram?.on) return
-
-    const unsubAvatarUpdated = window.guidegram.on(
-      'telegram:user-avatar-updated',
-      (payload: { accountId: string; userId?: string; peerId?: string; avatarUrl?: string }) => {
-        if (payload?.accountId === accountId && (payload?.userId === peerId || payload?.peerId === peerId)) {
-          if (payload.avatarUrl) {
-            if (isHdPhoto(payload.avatarUrl)) {
-              avatarMemoryCache.set(cacheKey, payload.avatarUrl)
-            }
-            setCurrentUrl(payload.avatarUrl)
-            setHasError(false)
-          } else {
-            avatarMemoryCache.delete(cacheKey)
-            setCurrentUrl(null)
-          }
-        }
+    if (!cacheKey || !window.guidegram?.on) return
+    return subscribeAvatarUpdate(cacheKey, (nextUrl) => {
+      if (nextUrl) {
+        setCurrentUrl(nextUrl)
+        setHasError(false)
+      } else {
+        setCurrentUrl(null)
       }
-    )
-
-    return () => {
-      unsubAvatarUpdated?.()
-    }
-  }, [cacheKey, accountId, peerId])
+    })
+  }, [cacheKey])
 
   // Synchronize state when effective URL changes (without setState during render)
   useEffect(() => {

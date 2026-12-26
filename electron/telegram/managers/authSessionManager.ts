@@ -13,7 +13,12 @@ import { AccountInfo } from '../types'
 import { ManagerContext } from './managerContext'
 
 export const authSessionMethods = {
-  async connectSavedAccount(savedAcc: AccountInfo): Promise<AccountInfo> {
+  async connectSavedAccount(
+    savedAcc: AccountInfo,
+    options?: { isPrimary?: boolean; staggerIndex?: number }
+  ): Promise<AccountInfo> {
+    const isPrimary = options?.isPrimary ?? false
+    const staggerIndex = options?.staggerIndex ?? 0
     return keyedMutex.runExclusiveDedup(savedAcc.id, async () => {
       const config = this.store.getConfig()
       let sessionString = this.store.getSessionString(savedAcc.id)
@@ -54,7 +59,18 @@ export const authSessionMethods = {
         updates: {
           catchUp: true,
         },
-        connectionCount: (kind: any) => (kind === 'download' ? 4 : (kind === 'upload' ? 4 : 2)),
+        connectionCount: (kind: any) =>
+          isPrimary
+            ? kind === 'download'
+              ? 4
+              : kind === 'upload'
+                ? 4
+                : 2
+            : kind === 'download'
+              ? 2
+              : kind === 'upload'
+                ? 2
+                : 1,
         initConnectionOptions: {
           deviceModel: profile.deviceModel,
           systemVersion: profile.systemVersion,
@@ -155,7 +171,7 @@ export const authSessionMethods = {
             Logger.warn(`[AccountManager] updates.catchUp error for ${updatedInfo.id}:`, catchErr)
           }
 
-          if (!isBot) {
+          if (!isBot && isPrimary) {
             this.getContacts(updatedInfo.id).catch(() => {})
           }
 
@@ -180,8 +196,7 @@ export const authSessionMethods = {
           this.onEventCallback?.('telegram:account-updated', { account: updatedInfo })
 
           if (!isBot) {
-            const idx = Array.from(this.clients.keys()).indexOf(updatedInfo.id)
-            const dialogSyncDelayMs = 2500 + Math.max(0, idx) * 1500
+            const dialogSyncDelayMs = isPrimary ? 300 : 5000 + Math.max(0, staggerIndex) * 2000
             const dialogSyncTimer = setTimeout(() => {
               this.getDialogs(updatedInfo.id, 50)
                 .then((freshDialogs) => {
@@ -196,7 +211,7 @@ export const authSessionMethods = {
             }, dialogSyncDelayMs)
             if (dialogSyncTimer.unref) dialogSyncTimer.unref()
 
-            const delayMs = 4000 + Math.max(0, idx) * 2500
+            const delayMs = isPrimary ? 12000 : 18000 + Math.max(0, staggerIndex) * 5000
             const auditTimer = setTimeout(() => {
               this.syncAndAuditContacts(updatedInfo.id).catch(() => {})
             }, delayMs)

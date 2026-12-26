@@ -109,7 +109,10 @@ export interface ManagerContext {
   hydrateNotifySettingsFromCache(accountId: string): void
   setPeerAccessHash(accountId: string, key: string, hash: Long | string): void
   scheduleSavePeerHashes(): void
-  connectSavedAccount(savedAcc: AccountInfo): Promise<AccountInfo>
+  connectSavedAccount(
+    savedAcc: AccountInfo,
+    options?: { isPrimary?: boolean; staggerIndex?: number }
+  ): Promise<AccountInfo>
   reconnectAccount(accountId: string): Promise<AccountInfo>
   setAccountProxy(accountId: string, proxy?: ProxyConfig): Promise<AccountInfo>
   hydrateCachesAsync(): Promise<void>

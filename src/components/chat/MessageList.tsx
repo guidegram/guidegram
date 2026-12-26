@@ -58,7 +58,7 @@ interface MessageListProps extends Omit<MessageBubbleProps, 'msg' | 'isSelected'
   canDeleteMessage: (msg: MessageItem) => boolean
 }
 
-export const MessageList: React.FC<MessageListProps> = (p) => {
+export const MessageList: React.FC<MessageListProps> = React.memo((p) => {
   const {
     t,
   } = useI18n()
@@ -233,4 +233,4 @@ export const MessageList: React.FC<MessageListProps> = (p) => {
       />
     </div>
   )
-}
+})

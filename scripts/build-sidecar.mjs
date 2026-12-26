@@ -55,6 +55,10 @@ const userDataDir = process.env.GUIDEGRAM_USER_DATA || path.join(os.homedir(), '
 try { fs.mkdirSync(userDataDir, { recursive: true }) } catch (_) {}
 
 export const app = {
+  name: 'Guidegram',
+  setName: () => {},
+  setAppUserModelId: () => {},
+  setPath: () => {},
   isPackaged: process.env.NODE_ENV === 'production',
   getVersion: () => process.env.GUIDEGRAM_VERSION || '3.0.0-rc.2',
   getName: () => 'Guidegram',
@@ -96,8 +100,13 @@ export class BrowserWindow {
   close() {}
   setTitle() {}
   flashFrame() {}
-  static getAllWindows() { return [] }
-  static fromWebContents() { return null }
+  static getAllWindows() { return [_sidecarWindow] }
+  static fromWebContents() { return _sidecarWindow }
+}
+
+const _sidecarWindow = new BrowserWindow()
+export function getSidecarWindow() {
+  return _sidecarWindow
 }
 
 export const Tray = class { setToolTip() {} setContextMenu() {} on() {} destroy() {} }
@@ -177,7 +186,8 @@ console.debug = (...args) => console.error(...args)
 import path from 'path'
 import os from 'os'
 import fs from 'fs'
-import { startSidecarLoop } from './_electron_shim.mjs'
+import { fileURLToPath } from 'url'
+import { startSidecarLoop, getSidecarWindow } from './_electron_shim.mjs'
 import { mainContext } from '../electron/main/context'
 import { initializeCoreServices } from '../electron/main/bootstrap'
 import { setupIpcHandlers } from '../electron/main/ipc'
@@ -185,8 +195,9 @@ import { setupIpcHandlers } from '../electron/main/ipc'
 const dataDir = process.env.GUIDEGRAM_USER_DATA || path.join(os.homedir(), '.guidegram')
 try { fs.mkdirSync(dataDir, { recursive: true }) } catch (_) {}
 mainContext.portableDataDir = dataDir
-mainContext.electronDir = path.dirname(new URL(import.meta.url).pathname)
+mainContext.electronDir = path.dirname(fileURLToPath(import.meta.url))
 mainContext.isDev = false
+mainContext.mainWindow = getSidecarWindow() as any
 
 try {
   initializeCoreServices()
@@ -201,6 +212,12 @@ try {
 }
 
 startSidecarLoop(_rawStdoutWrite)
+
+setTimeout(() => {
+  mainContext.accountManager?.initialize().catch((err) => {
+    console.error('[Sidecar] Background account init warning:', err)
+  })
+}, 150)
 `
 
 fs.writeFileSync(shimPath, electronShimCode, 'utf-8')

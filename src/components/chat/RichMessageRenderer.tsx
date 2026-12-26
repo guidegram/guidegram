@@ -365,27 +365,56 @@ export const CustomEmojiRenderer: React.FC<{
   }, [accountId, documentId])
 
   useEffect(() => {
-    if (payload?.format === 'lottie' && payload.data && animContainerRef.current) {
+    if (payload?.format === 'lottie' && animContainerRef.current) {
+      const data = payload.data
+      if (
+        !data ||
+        typeof data !== 'object' ||
+        !Array.isArray((data as { layers?: unknown }).layers) ||
+        (data as { layers: unknown[] }).layers.length === 0
+      ) {
+        setHasError(true)
+        return
+      }
       const container = animContainerRef.current
       container.innerHTML = ''
+      let cloned: unknown = data
+      try {
+        cloned = typeof structuredClone === 'function' ? structuredClone(data) : JSON.parse(JSON.stringify(data))
+      } catch {
+        cloned = data
+      }
       try {
         const anim = lottie.loadAnimation({
           container,
           renderer: 'svg',
           loop: true,
           autoplay: true,
-          animationData: payload.data,
+          animationData: cloned,
         })
+        let observer: IntersectionObserver | null = null
+        if (typeof IntersectionObserver !== 'undefined') {
+          observer = new IntersectionObserver(
+            (entries) => {
+              if (entries[0]?.isIntersecting) anim.play()
+              else anim.pause()
+            },
+            { threshold: 0.05 }
+          )
+          observer.observe(container)
+        }
         return () => {
+          observer?.disconnect()
           anim.destroy()
         }
       } catch (err) {
+        setHasError(true)
         console.warn('[CustomEmoji] Lottie render error:', err)
       }
     }
   }, [payload])
 
-  if (payload?.format === 'lottie') {
+  if (payload?.format === 'lottie' && !hasError) {
     return (
       <span
         ref={animContainerRef}

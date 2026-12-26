@@ -15,6 +15,25 @@ function setBoundedCustomEmojiCache(key: string, value: CustomEmojiPayload) {
   customEmojiPayloadCache.set(key, value)
 }
 
+function isValidLottieData(data: unknown): data is Record<string, unknown> {
+  return Boolean(
+    data &&
+      typeof data === 'object' &&
+      Array.isArray((data as { layers?: unknown }).layers) &&
+      (data as { layers: unknown[] }).layers.length > 0
+  )
+}
+
+function cloneLottieData(data: Record<string, unknown>): Record<string, unknown> {
+  try {
+    return typeof structuredClone === 'function'
+      ? structuredClone(data)
+      : JSON.parse(JSON.stringify(data))
+  } catch {
+    return data
+  }
+}
+
 export const CustomEmojiView = React.memo<{
   accountId: string
   documentId: string
@@ -28,10 +47,11 @@ export const CustomEmojiView = React.memo<{
 
   useEffect(() => {
     let active = true
+    setHasError(false)
     if (!documentId || !accountId) return
     if (customEmojiPayloadCache.has(cacheKey)) {
       const cached = customEmojiPayloadCache.get(cacheKey)
-      if (cached && cached !== payload) setPayload(cached)
+      if (cached) setPayload(cached)
       return
     }
     if (window.guidegram?.getCustomEmojiData) {
@@ -57,10 +77,14 @@ export const CustomEmojiView = React.memo<{
         .catch(() => {})
     }
     return () => { active = false }
-  }, [accountId, documentId, cacheKey, payload])
+  }, [accountId, documentId, cacheKey])
 
   useEffect(() => {
-    if (payload?.format === 'lottie' && payload.data && animContainerRef.current) {
+    if (payload?.format === 'lottie' && animContainerRef.current) {
+      if (!isValidLottieData(payload.data)) {
+        setHasError(true)
+        return
+      }
       const container = animContainerRef.current
       container.innerHTML = ''
       try {
@@ -69,7 +93,7 @@ export const CustomEmojiView = React.memo<{
           renderer: 'svg',
           loop: true,
           autoplay: true,
-          animationData: payload.data,
+          animationData: cloneLottieData(payload.data),
         })
         let observer: IntersectionObserver | null = null
         if (typeof IntersectionObserver !== 'undefined') {
@@ -87,6 +111,7 @@ export const CustomEmojiView = React.memo<{
           anim.destroy()
         }
       } catch (err) {
+        setHasError(true)
         console.warn('Lottie render error:', err)
       }
     }
@@ -94,7 +119,7 @@ export const CustomEmojiView = React.memo<{
 
   const emojiTitle = fallback ? `${fallback} (ID: ${documentId})` : `Custom Emoji (ID: ${documentId})`
 
-  if (payload?.format === 'lottie') {
+  if (payload?.format === 'lottie' && !hasError) {
     return (
       <span
         ref={animContainerRef}
