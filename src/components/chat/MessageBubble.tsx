@@ -165,8 +165,26 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo((p) => {
       className={`flex flex-col group transition-all select-text message-bubble-container ${chat.isChannel && !chat.isGroup ? 'items-center' : msg.isOutgoing ? 'items-end' : 'items-start'}`}
     >
       <div
-        className={`relative flex items-end gap-1.5 w-fit ${chat.isChannel && !chat.isGroup ? 'w-full max-w-2xl lg:max-w-3xl' : (!chat.isGroup && !chat.isChannel) ? 'max-w-[88%] sm:max-w-[75%] md:max-w-[61.8%]' : 'max-w-[90%] sm:max-w-[80%] md:max-w-[75%]'}`}
-        style={!chat.isGroup && !chat.isChannel ? { maxWidth: 'min(88%, clamp(260px, 61.8%, 640px))' } : chat.isGroup ? { maxWidth: 'min(92%, 720px)' } : undefined}
+        className={`relative flex items-end gap-1.5 ${
+          chat.isChannel && !chat.isGroup
+            ? 'w-full max-w-2xl lg:max-w-3xl'
+            : msg.richMessage?.blocks?.length
+            ? 'w-fit max-w-[95%]'
+            : (!chat.isGroup && !chat.isChannel)
+            ? 'w-fit max-w-[88%] sm:max-w-[75%] md:max-w-[61.8%]'
+            : 'w-fit max-w-[90%] sm:max-w-[80%] md:max-w-[75%]'
+        }`}
+        style={
+          msg.richMessage?.blocks?.some((b) => b.type === 'table')
+            ? { maxWidth: 'min(95%, 900px)' }
+            : msg.richMessage?.blocks?.length
+            ? { maxWidth: 'min(92%, 780px)' }
+            : !chat.isGroup && !chat.isChannel
+            ? { maxWidth: 'min(88%, clamp(260px, 61.8%, 640px))' }
+            : chat.isGroup
+            ? { maxWidth: 'min(92%, 720px)' }
+            : undefined
+        }
       >
         {msg.isOutgoing && SelectionCheckbox}
         {msg.isOutgoing && ActionBar}

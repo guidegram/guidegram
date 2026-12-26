@@ -200,8 +200,28 @@ export interface InlineButton {
   _?: string
 }
 
+export type RichTextNode =
+  | { type: 'text'; text: string }
+  | { type: 'bold'; children: RichTextNode[] }
+  | { type: 'italic'; children: RichTextNode[] }
+  | { type: 'underline'; children: RichTextNode[] }
+  | { type: 'strike'; children: RichTextNode[] }
+  | { type: 'marked'; children: RichTextNode[] }
+  | { type: 'spoiler'; children: RichTextNode[] }
+  | { type: 'fixed'; text: string }
+  | { type: 'url'; text: string; url: string; children?: RichTextNode[] }
+  | { type: 'mention'; text: string; children?: RichTextNode[] }
+  | { type: 'hashtag'; text: string; children?: RichTextNode[] }
+  | { type: 'bot_command'; text: string; children?: RichTextNode[] }
+  | { type: 'bank_card'; text: string }
+  | { type: 'email'; text: string }
+  | { type: 'phone'; text: string }
+  | { type: 'custom_emoji'; documentId: string; alt: string }
+  | { type: 'button'; button: InlineButton; children?: RichTextNode[] }
+
 export interface RichTableCell {
   text: string
+  richNodes?: RichTextNode[]
   isHeader?: boolean
   align?: 'left' | 'center' | 'right'
   valign?: 'top' | 'middle' | 'bottom'
@@ -216,6 +236,7 @@ export interface RichTableRow {
 export interface RichTableBlock {
   type: 'table'
   title?: string
+  titleRichNodes?: RichTextNode[]
   rows: RichTableRow[]
   bordered?: boolean
   striped?: boolean
@@ -232,11 +253,13 @@ export interface RichDetailsBlock {
 export interface RichHeaderBlock {
   type: 'header' | 'subheader'
   text: string
+  richNodes?: RichTextNode[]
 }
 
 export interface RichParagraphBlock {
   type: 'paragraph'
   text: string
+  richNodes?: RichTextNode[]
 }
 
 export interface RichListBlock {
@@ -252,6 +275,7 @@ export interface RichDividerBlock {
 export interface RichBlockquoteBlock {
   type: 'blockquote'
   text: string
+  richNodes?: RichTextNode[]
   caption?: string
   collapsed?: boolean
 }

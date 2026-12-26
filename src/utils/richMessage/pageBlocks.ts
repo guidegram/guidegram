@@ -19,15 +19,30 @@ export function parsePageBlock(raw: any): ParsedPageBlock | null {
   switch (constructor) {
     case 'pageBlockHeader':
     case 'header':
-      return { type: 'header', text: parseRichText(raw.text), level: raw.level || 1 }
+      return {
+        type: 'header',
+        text: parseRichText(raw.text),
+        richNodes: Array.isArray(raw.richNodes) ? raw.richNodes : undefined,
+        level: raw.level || 1,
+      }
 
     case 'pageBlockSubheader':
     case 'subheader':
-      return { type: 'subheader', text: parseRichText(raw.text), level: raw.level || 2 }
+      return {
+        type: 'subheader',
+        text: parseRichText(raw.text),
+        richNodes: Array.isArray(raw.richNodes) ? raw.richNodes : undefined,
+        level: raw.level || 2,
+      }
 
     case 'pageBlockParagraph':
     case 'paragraph':
-      return { type: 'paragraph', text: parseRichText(raw.text), entities: raw.entities }
+      return {
+        type: 'paragraph',
+        text: parseRichText(raw.text),
+        richNodes: Array.isArray(raw.richNodes) ? raw.richNodes : undefined,
+        entities: raw.entities,
+      }
 
     case 'pageBlockList':
     case 'pageBlockOrderedList':
@@ -72,6 +87,7 @@ export function parsePageBlock(raw: any): ParsedPageBlock | null {
           if (typeof c === 'string') return { text: c }
           return {
             text: parseRichText(c.text ?? c),
+            richNodes: Array.isArray(c.richNodes) ? c.richNodes : undefined,
             isHeader: Boolean(c.header || c.isHeader),
             align: c.align_center ? 'center' : c.align_right ? 'right' : c.align || 'left',
             valign: c.valign_middle ? 'middle' : c.valign_bottom ? 'bottom' : c.valign || 'top',
@@ -84,6 +100,7 @@ export function parsePageBlock(raw: any): ParsedPageBlock | null {
       return {
         type: 'table',
         title: raw.title ? parseRichText(raw.title) : undefined,
+        titleRichNodes: Array.isArray(raw.titleRichNodes) ? raw.titleRichNodes : undefined,
         bordered: raw.bordered !== false,
         striped: Boolean(raw.striped),
         compact: Boolean(raw.compact),
@@ -151,6 +168,7 @@ export function parsePageBlock(raw: any): ParsedPageBlock | null {
       return {
         type: 'blockquote',
         text: parseRichText(raw.text),
+        richNodes: Array.isArray(raw.richNodes) ? raw.richNodes : undefined,
         caption: raw.caption ? parseRichText(raw.caption) : undefined,
         collapsed: Boolean(raw.collapsed),
       }

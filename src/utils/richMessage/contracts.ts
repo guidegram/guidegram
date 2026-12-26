@@ -1,4 +1,5 @@
-import { MessageEntityItem, InlineButton } from '../../../electron/telegram/types'
+import { MessageEntityItem, InlineButton, RichTextNode } from '../../../electron/telegram/types'
+export type { RichTextNode }
 
 export type PageBlockType =
   | 'header'
@@ -18,6 +19,7 @@ export type PageBlockType =
 
 export interface PageTableCell {
   text: string
+  richNodes?: RichTextNode[]
   isHeader?: boolean
   align?: 'left' | 'center' | 'right'
   valign?: 'top' | 'middle' | 'bottom'
@@ -44,12 +46,14 @@ export interface PageCaption {
 export interface HeaderBlock {
   type: 'header' | 'subheader'
   text: string
+  richNodes?: RichTextNode[]
   level?: number
 }
 
 export interface ParagraphBlock {
   type: 'paragraph'
   text: string
+  richNodes?: RichTextNode[]
   entities?: MessageEntityItem[]
 }
 
@@ -64,6 +68,7 @@ export interface ListBlock {
 export interface TableBlock {
   type: 'table'
   title?: string
+  titleRichNodes?: RichTextNode[]
   bordered?: boolean
   striped?: boolean
   compact?: boolean
@@ -119,6 +124,7 @@ export interface AuthorDateBlock {
 export interface BlockquoteBlock {
   type: 'blockquote'
   text: string
+  richNodes?: RichTextNode[]
   caption?: string
   collapsed?: boolean
 }

@@ -42,7 +42,7 @@ import { copyTextToClipboard } from '../../utils/clipboard'
 import { safeOpenExternalUrl, normalizeExternalUrl } from '../../utils/telegramLink'
 import { SpoilerNoiseOverlay } from '../effects/SpoilerNoiseOverlay'
 import { FlagText } from '../common/FlagText'
-import { getBotButtonStyleClass } from '../../utils/botButtonStyles'
+import { RichButtonElement, RichTextNodesView } from './RichMessageNodes'
 import {
   parseRichMessage,
   buildEntitySegments,
@@ -725,24 +725,59 @@ export const FormattedTextRenderer: React.FC<FormattedTextProps> = ({
 // 3. PageBlock Subcomponents
 // ============================================================================
 
+const renderRichNodesHelper = (
+  nodes: NonNullable<TableBlock['titleRichNodes']>,
+  opts: {
+    accountId?: string
+    onSafeOpenUrl?: (url: string) => void
+    onSelectUserOrChat?: (target: string) => void
+    onButtonClick?: (btn: InlineButton) => void
+  }
+) => (
+  <RichTextNodesView
+    nodes={nodes}
+    accountId={opts.accountId}
+    onSafeOpenUrl={opts.onSafeOpenUrl}
+    onSelectUserOrChat={opts.onSelectUserOrChat}
+    onButtonClick={opts.onButtonClick}
+    renderSpoiler={(children, key) => <SpoilerSpan key={key}>{children}</SpoilerSpan>}
+    renderCode={(rawText, key) => (
+      <CopyableInlineCode key={key} rawText={rawText}>
+        {rawText}
+      </CopyableInlineCode>
+    )}
+    renderBankCard={(rawCard, key) => <BankCardPill key={key} rawCardNumber={rawCard} />}
+    renderCustomEmoji={(accId, docId, alt, key) => (
+      <CustomEmojiRenderer key={key} accountId={accId} documentId={docId} fallback={alt} />
+    )}
+  />
+)
+
 export const PageBlockHeaderView: React.FC<{
   block: HeaderBlock
+  accountId?: string
   isRtl?: boolean
-}> = ({ block, isRtl }) => {
+  onSafeOpenUrl?: (url: string) => void
+  onSelectUserOrChat?: (target: string) => void
+  onButtonClick?: (btn: InlineButton) => void
+}> = ({ block, accountId, isRtl, onSafeOpenUrl, onSelectUserOrChat, onButtonClick }) => {
   const isH1 = block.type === 'header' || block.level === 1
+  const content = block.richNodes?.length
+    ? renderRichNodesHelper(block.richNodes, { accountId, onSafeOpenUrl, onSelectUserOrChat, onButtonClick })
+    : <FlagText text={block.text} />
   return isH1 ? (
     <h3
       dir={isRtl ? 'rtl' : 'ltr'}
-      className="my-2.5 text-[15px] font-bold text-white tracking-tight border-b border-white/10 pb-2 flex items-center gap-1.5"
+      className="my-2.5 text-[15px] font-bold text-white tracking-tight border-b border-white/10 pb-2 flex items-center gap-1.5 flex-wrap"
     >
-      <FlagText text={block.text} />
+      {content}
     </h3>
   ) : (
     <h4
       dir={isRtl ? 'rtl' : 'ltr'}
-      className="my-2 text-xs font-bold text-accent-cyan tracking-wide flex items-center gap-1.5"
+      className="my-2 text-xs font-bold text-accent-cyan tracking-wide flex items-center gap-1.5 flex-wrap"
     >
-      <FlagText text={block.text} />
+      {content}
     </h4>
   )
 }
@@ -752,7 +787,21 @@ export const PageBlockParagraphView: React.FC<{
   accountId?: string
   isRtl?: boolean
   onSafeOpenUrl?: (url: string) => void
-}> = ({ block, accountId, isRtl, onSafeOpenUrl }) => {
+  onSelectUserOrChat?: (target: string) => void
+  onButtonClick?: (btn: InlineButton) => void
+}> = ({ block, accountId, isRtl, onSafeOpenUrl, onSelectUserOrChat, onButtonClick }) => {
+  if (block.richNodes?.length) {
+    return (
+      <div
+        dir={isRtl ? 'rtl' : 'ltr'}
+        className={`my-1 text-xs text-gray-200 leading-relaxed break-words select-text ${
+          isRtl ? 'text-right font-persian' : 'text-left font-latin'
+        }`}
+      >
+        {renderRichNodesHelper(block.richNodes, { accountId, onSafeOpenUrl, onSelectUserOrChat, onButtonClick })}
+      </div>
+    )
+  }
   return (
     <div className="my-1 text-xs text-gray-200">
       <FormattedTextRenderer
@@ -761,6 +810,7 @@ export const PageBlockParagraphView: React.FC<{
         accountId={accountId}
         isRtl={isRtl}
         onSafeOpenUrl={onSafeOpenUrl}
+        onSelectUserOrChat={onSelectUserOrChat}
       />
     </div>
   )
@@ -817,16 +867,22 @@ export const PageBlockListView: React.FC<{
 
 export const PageBlockTableView: React.FC<{
   block: TableBlock
+  accountId?: string
   isRtl?: boolean
-}> = ({ block, isRtl }) => {
+  onSafeOpenUrl?: (url: string) => void
+  onSelectUserOrChat?: (target: string) => void
+  onButtonClick?: (btn: InlineButton) => void
+}> = ({ block, accountId, isRtl, onSafeOpenUrl, onSelectUserOrChat, onButtonClick }) => {
   return (
     <div
       dir={isRtl ? 'rtl' : 'ltr'}
       className="my-2.5 overflow-x-auto rounded-2xl border border-white/[0.1] bg-gradient-to-b from-dark-900/90 to-dark-950/95 shadow-[0_8px_24px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-md"
     >
       {block.title && (
-        <div className="px-3.5 py-2 text-xs font-bold text-emerald-300 border-b border-emerald-400/20 bg-gradient-to-r from-emerald-500/15 via-teal-500/10 to-cyan-500/15 flex items-center justify-between">
-          <FlagText text={block.title} />
+        <div className="px-3.5 py-2 text-xs font-bold text-emerald-300 border-b border-emerald-400/20 bg-gradient-to-r from-emerald-500/15 via-teal-500/10 to-cyan-500/15 flex items-center justify-between gap-2">
+          {block.titleRichNodes?.length
+            ? renderRichNodesHelper(block.titleRichNodes, { accountId, onSafeOpenUrl, onSelectUserOrChat, onButtonClick })
+            : <FlagText text={block.title} />}
         </div>
       )}
       <table
@@ -853,6 +909,7 @@ export const PageBlockTableView: React.FC<{
                 {row.cells.map((cell, cIdx) => {
                   const Tag = cell.isHeader || rowIsHeader ? 'th' : 'td'
                   const isSpanAction = !cell.isHeader && !rowIsHeader && (cell.colspan || 1) > 1
+                  const hasButton = Boolean(cell.richNodes?.some((n) => n.type === 'button'))
                   const alignClass =
                     cell.align === 'center'
                       ? 'text-center'
@@ -863,18 +920,20 @@ export const PageBlockTableView: React.FC<{
                       : 'text-left'
 
                   const valignClass =
-                    cell.valign === 'middle'
-                      ? 'align-middle'
-                      : cell.valign === 'bottom'
+                    cell.valign === 'bottom'
                       ? 'align-bottom'
-                      : 'align-top'
+                      : cell.valign === 'top' && !hasButton
+                      ? 'align-top'
+                      : 'align-middle'
 
                   return (
                     <Tag
                       key={cIdx}
                       colSpan={cell.colspan || 1}
                       rowSpan={cell.rowspan || 1}
-                      className={`px-3 py-2.5 leading-relaxed ${
+                      className={`px-3.5 py-2.5 leading-relaxed ${
+                        hasButton ? 'whitespace-nowrap' : ''
+                      } ${
                         cell.isHeader || rowIsHeader
                           ? 'font-bold text-emerald-300 text-[11px] tracking-wide'
                           : isSpanAction
@@ -882,7 +941,14 @@ export const PageBlockTableView: React.FC<{
                           : 'text-gray-200'
                       } ${alignClass} ${valignClass} border-r border-white/[0.06] last:border-r-0`}
                     >
-                      <FlagText text={cell.text} />
+                      {cell.richNodes?.length
+                        ? renderRichNodesHelper(cell.richNodes, {
+                            accountId,
+                            onSafeOpenUrl,
+                            onSelectUserOrChat,
+                            onButtonClick,
+                          })
+                        : <FlagText text={cell.text} />}
                     </Tag>
                   )
                 })}
@@ -1160,7 +1226,9 @@ export const PageBlockDetailsView: React.FC<{
   accountId?: string
   isRtl?: boolean
   onSafeOpenUrl?: (url: string) => void
-}> = ({ block, accountId, isRtl, onSafeOpenUrl }) => {
+  onSelectUserOrChat?: (target: string) => void
+  onButtonClick?: (btn: InlineButton) => void
+}> = ({ block, accountId, isRtl, onSafeOpenUrl, onSelectUserOrChat, onButtonClick }) => {
   return (
     <details
       open={block.open}
@@ -1179,6 +1247,8 @@ export const PageBlockDetailsView: React.FC<{
             accountId={accountId}
             isRtl={isRtl}
             onSafeOpenUrl={onSafeOpenUrl}
+            onSelectUserOrChat={onSelectUserOrChat}
+            onButtonClick={onButtonClick}
           />
         ))}
       </div>
@@ -1231,12 +1301,22 @@ export const PageBlockRenderer: React.FC<{
   accountId?: string
   isRtl?: boolean
   onSafeOpenUrl?: (url: string) => void
+  onSelectUserOrChat?: (target: string) => void
   onButtonClick?: (btn: InlineButton) => void
-}> = ({ block, accountId, isRtl, onSafeOpenUrl, onButtonClick }) => {
+}> = ({ block, accountId, isRtl, onSafeOpenUrl, onSelectUserOrChat, onButtonClick }) => {
   switch (block.type) {
     case 'header':
     case 'subheader':
-      return <PageBlockHeaderView block={block} isRtl={isRtl} />
+      return (
+        <PageBlockHeaderView
+          block={block}
+          accountId={accountId}
+          isRtl={isRtl}
+          onSafeOpenUrl={onSafeOpenUrl}
+          onSelectUserOrChat={onSelectUserOrChat}
+          onButtonClick={onButtonClick}
+        />
+      )
     case 'paragraph':
       return (
         <PageBlockParagraphView
@@ -1244,12 +1324,23 @@ export const PageBlockRenderer: React.FC<{
           accountId={accountId}
           isRtl={isRtl}
           onSafeOpenUrl={onSafeOpenUrl}
+          onSelectUserOrChat={onSelectUserOrChat}
+          onButtonClick={onButtonClick}
         />
       )
     case 'list':
       return <PageBlockListView block={block} isRtl={isRtl} />
     case 'table':
-      return <PageBlockTableView block={block} isRtl={isRtl} />
+      return (
+        <PageBlockTableView
+          block={block}
+          accountId={accountId}
+          isRtl={isRtl}
+          onSafeOpenUrl={onSafeOpenUrl}
+          onSelectUserOrChat={onSelectUserOrChat}
+          onButtonClick={onButtonClick}
+        />
+      )
     case 'photo':
       return <PageBlockPhotoView block={block} isRtl={isRtl} onSafeOpenUrl={onSafeOpenUrl} />
     case 'video':
@@ -1265,7 +1356,14 @@ export const PageBlockRenderer: React.FC<{
           isRtl={isRtl}
           initialCollapsed={block.collapsed}
         >
-          {block.text}
+          {block.richNodes?.length
+            ? renderRichNodesHelper(block.richNodes, {
+                accountId,
+                onSafeOpenUrl,
+                onSelectUserOrChat,
+                onButtonClick,
+              })
+            : block.text}
         </CollapsibleBlockquote>
       )
     case 'pre':
@@ -1277,6 +1375,8 @@ export const PageBlockRenderer: React.FC<{
           accountId={accountId}
           isRtl={isRtl}
           onSafeOpenUrl={onSafeOpenUrl}
+          onSelectUserOrChat={onSelectUserOrChat}
+          onButtonClick={onButtonClick}
         />
       )
     case 'divider':
@@ -1291,38 +1391,14 @@ export const PageBlockRenderer: React.FC<{
           className="grid gap-1.5 my-2 w-full"
           style={{ gridTemplateColumns: `repeat(${colCount}, minmax(0, 1fr))` }}
         >
-          {btnBlock.buttons.map((btn, bIdx) => {
-            const isDisabled = btn.type === 'disabled'
-            const styleClass = getBotButtonStyleClass(btn.style, 'rich')
-            return (
-              <button
-                key={bIdx}
-                type="button"
-                disabled={isDisabled}
-                dir={isRTL(btn.text) ? 'rtl' : 'ltr'}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  if (isDisabled) return
-                  if (onButtonClick) {
-                    onButtonClick(btn)
-                  } else if (btn.url && onSafeOpenUrl) {
-                    onSafeOpenUrl(btn.url)
-                  }
-                }}
-                className={`w-full min-w-0 min-h-[38px] px-3 py-2 rounded-xl text-xs font-semibold border transition-all duration-200 flex items-center justify-center gap-1.5 select-none ${styleClass} ${
-                  isDisabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer active:scale-[0.97]'
-                }`}
-                title={btn.text}
-              >
-                <span className="truncate">
-                  <FlagText text={btn.text} />
-                </span>
-                {btn.url && (
-                  <ExternalLink className="w-3 h-3 opacity-75 shrink-0" />
-                )}
-              </button>
-            )
-          })}
+          {btnBlock.buttons.map((btn, bIdx) => (
+            <RichButtonElement
+              key={bIdx}
+              button={btn}
+              onButtonClick={onButtonClick}
+              onSafeOpenUrl={onSafeOpenUrl}
+            />
+          ))}
         </div>
       )
     }
@@ -1491,6 +1567,7 @@ export const RichMessageRenderer: React.FC<RichMessageRendererProps> = ({
             accountId={effectiveAccountId}
             isRtl={globalRtl}
             onSafeOpenUrl={onSafeOpenUrl}
+            onSelectUserOrChat={onSelectUserOrChat}
             onButtonClick={onButtonClick}
           />
         ))}
