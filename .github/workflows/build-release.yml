@@ -129,13 +129,21 @@ jobs:
       - name: Setup Rust Toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown, x86_64-apple-darwin, aarch64-apple-darwin
 
       - name: Install Dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Compile and Bundle Frontend & Electron
         run: pnpm run build
+
+      - name: Build Both macOS Native Rust Addons (arm64 + x64)
+        run: |
+          cargo build -p guidegram-core --release --target aarch64-apple-darwin
+          cargo build -p guidegram-core --release --target x86_64-apple-darwin
+          mkdir -p native
+          cp target/aarch64-apple-darwin/release/libguidegram_core.dylib native/guidegram_core.darwin-arm64.node
+          cp target/x86_64-apple-darwin/release/libguidegram_core.dylib native/guidegram_core.darwin-x64.node
 
       - name: Build macOS Universal DMG
         run: pnpm exec electron-builder --mac dmg --universal --publish never
