@@ -1,21 +1,22 @@
-# Guidegram v3.0.0-rc.3 — Cross-Stack Alignment, Sidecar Stability & Installer Safety (Pre-Release)
+# Guidegram v3.0.0-rc.4 — Sticker/Emoji Picker Hardening, Core Flow Fixes & Rich Messages (Pre-Release)
 
-> **Stability Pre-Release (`v3.0.0-rc.3`):** Aligns Tauri v2, Rust crates, Node.js sidecar, and frontend IPC bridges, resolves sidecar lifecycle and stdout isolation bugs, and hardens backup/memory behavior.
+> **Stability Pre-Release (`v3.0.0-rc.4`):** Fixes custom emoji/sticker/GIF picker loading, dismissal, and caching; hardens core chat/media/auth flows; aligns rich message RPCs and buttons; and stabilizes macOS universal Rust builds.
 
 ---
 
-### What's Fixed in v3.0.0-rc.3
+### What's Fixed in v3.0.0-rc.4
 
-* **Tauri v2 <-> Frontend IPC Parity:**
-  - Switched `scripts/generate-tauri-channel-map.mjs` to block-scoped method parsing so non-IPC helpers (`getPathForFile`, `onHarvestedProxiesUpdated`) no longer mis-map adjacent channels (1,251 exact mappings, 0 backend gaps, 0 mode mismatches).
-  - Wired `copyToClipboard` (argument-object forwarding) and `onHarvestedProxiesUpdated` (event subscription) directly in `src/platform/transport.ts`.
+* **Emoji, Stickers & GIFs Picker + Media Caching (`93d8bbc`):**
+  - Eliminated concurrent download races with single-flight deduplication (`inFlightStickerDownloads`, `inFlightCustomEmojiDownloads`), stopped corrupt/failed `.tgs` files from falling through to `.webp`, and cleaned up poisoned cache files.
+  - Added `dcId` propagation, `FILE_REFERENCE_EXPIRED` refresh handling, `.mp4`/`.gif` disk cache hits, `onError` image fallback, cloned Lottie animation data, and `PackCoverIcon` resilience.
+  - Fixed picker dismissal via outside `pointerdown` (excluding the toggle button), close button (`X` no longer clipped under `TitleBar`), and unified LIFO `Escape` handling via `src/utils/modalStack.ts`.
+  - Kept `MediaPickerDrawer` mounted while closed with bounded account-keyed LRU caches, `IntersectionObserver` lazy-loading (unblocking packs 7+), `system:memory-trim` cleanup, and `SessionStore` `media_cache` quota tracking.
 
-* **Rust & Node.js Sidecar Stability:**
-  - Reset `SidecarBridge.running` cleanly on sidecar EOF/exit and forwarded `GUIDEGRAM_VERSION` from `CARGO_PKG_VERSION` to the Node.js sidecar (`src-tauri/src/sidecar.rs`).
-  - Moved `console.log`/`info`/`debug` redirection into the esbuild ESM banner in `scripts/build-sidecar.mjs` so hoisted imports cannot pollute the JSON-RPC stdio stream.
-  - Upgraded `native_core::kv_set_impl` to unique temp file names per write with cleanup on failure, and aligned `normalize_persian_impl` with `guidegram-core` and `guidegram-wasm` (`src-tauri/src/native_core.rs`).
-  - Aligned `crates/guidegram-wasm` version with the workspace (`3.0.0-rc.3`).
+* **Core Platform Flows (80/20 Audit) (`93d8bbc`, `1af9956`, `122c853`):**
+  - Hardened startup/auth/reconnect (`authSessionManager`, `eventConnectionHandlers`, `authLoginManager`, `authQrManager`).
+  - Fixed unread sync / Ghost Mode handling, chat list scroll preservation during pagination and sync, and message list scroll/pagination/real-time updates.
+  - Plugged event listener leaks, cleared scroll timers, normalized `offsetDate`, and hardened composer/send/media download/streaming pipelines.
 
-* **Performance, Leaks & Installer Safety:**
-  - Prioritized primary account startup, fixed resource leaks, Lottie handling, and sidecar stability (`eca3594`).
-  - Updated installer backup logic to preserve only config and sessions instead of copying the entire `data` directory (`9083a03`).
+* **Rich Messages & Platform Builds (`af8ca3d`, `7c70c86`, `3dc34de`):**
+  - Aligned rich message RPC fields, translation wiring, and button states; rendered interactive rich message buttons and copy nodes with wider bubbles.
+  - Resolved macOS universal build issues with native Rust addons.

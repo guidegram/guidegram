@@ -60,7 +60,7 @@ export const app = {
   setAppUserModelId: () => {},
   setPath: () => {},
   isPackaged: process.env.NODE_ENV === 'production',
-  getVersion: () => process.env.GUIDEGRAM_VERSION || '3.0.0-rc.3',
+  getVersion: () => process.env.GUIDEGRAM_VERSION || '3.0.0-rc.4',
   getName: () => 'Guidegram',
   getPath: (name) => {
     if (name === 'userData' || name === 'appData') return userDataDir
