@@ -16,13 +16,13 @@
       DetailPrint "Guidegram Data Shield: Existing data detected in $INSTDIR\data. Backing up..."
       CreateDirectory "$TEMP\Guidegram_Data_Upgrade_Backup\data"
       CreateDirectory "$TEMP\Guidegram_Data_Upgrade_Backup\data\sessions"
-      CopyFiles /SILENT "$INSTDIR\data\*.*" "$TEMP\Guidegram_Data_Upgrade_Backup\data\"
+      CopyFiles /SILENT "$INSTDIR\data\config.json" "$TEMP\Guidegram_Data_Upgrade_Backup\data\"
       CopyFiles /SILENT "$INSTDIR\data\sessions\*.*" "$TEMP\Guidegram_Data_Upgrade_Backup\data\sessions\"
 
       ; Mirror to persistent APPDATA safe backup as well
       CreateDirectory "$APPDATA\Guidegram\safe_backup"
       CreateDirectory "$APPDATA\Guidegram\safe_backup\sessions"
-      CopyFiles /SILENT "$INSTDIR\data\*.*" "$APPDATA\Guidegram\safe_backup\"
+      CopyFiles /SILENT "$INSTDIR\data\config.json" "$APPDATA\Guidegram\safe_backup\"
       CopyFiles /SILENT "$INSTDIR\data\sessions\*.*" "$APPDATA\Guidegram\safe_backup\sessions\"
     ${EndIf}
   ${EndIf}
@@ -50,18 +50,18 @@
   ${IfNot} ${FileExists} "$INSTDIR\data\config.json"
     ${If} ${FileExists} "$TEMP\Guidegram_Data_Upgrade_Backup\data\config.json"
       DetailPrint "Guidegram Data Shield: Restoring config and sessions from upgrade snapshot..."
-      CopyFiles /SILENT "$TEMP\Guidegram_Data_Upgrade_Backup\data\*.*" "$INSTDIR\data\"
+      CopyFiles /SILENT "$TEMP\Guidegram_Data_Upgrade_Backup\data\config.json" "$INSTDIR\data\"
       CopyFiles /SILENT "$TEMP\Guidegram_Data_Upgrade_Backup\data\sessions\*.*" "$INSTDIR\data\sessions\"
     ${ElseIf} ${FileExists} "$APPDATA\Guidegram\safe_backup\config.json"
       DetailPrint "Guidegram Data Shield: Restoring config and sessions from safe backup..."
-      CopyFiles /SILENT "$APPDATA\Guidegram\safe_backup\*.*" "$INSTDIR\data\"
+      CopyFiles /SILENT "$APPDATA\Guidegram\safe_backup\config.json" "$INSTDIR\data\"
       CopyFiles /SILENT "$APPDATA\Guidegram\safe_backup\sessions\*.*" "$INSTDIR\data\sessions\"
     ${EndIf}
   ${Else}
     ; Destination data is intact - ensure safe backup is synced
     CreateDirectory "$APPDATA\Guidegram\safe_backup"
     CreateDirectory "$APPDATA\Guidegram\safe_backup\sessions"
-    CopyFiles /SILENT "$INSTDIR\data\*.*" "$APPDATA\Guidegram\safe_backup\"
+    CopyFiles /SILENT "$INSTDIR\data\config.json" "$APPDATA\Guidegram\safe_backup\"
     CopyFiles /SILENT "$INSTDIR\data\sessions\*.*" "$APPDATA\Guidegram\safe_backup\sessions\"
   ${EndIf}
 
@@ -78,11 +78,11 @@
   ; the 'data' directory (sessions, accounts, settings, caches) and any user files intact.
   DetailPrint "Guidegram Data Shield: Preserving user sessions, config and data folder..."
 
-  ; If data folder exists, snapshot it to safe_backup just in case
+  ; If data folder exists, snapshot config and sessions to safe_backup just in case
   ${If} ${FileExists} "$INSTDIR\data\config.json"
     CreateDirectory "$APPDATA\Guidegram\safe_backup"
     CreateDirectory "$APPDATA\Guidegram\safe_backup\sessions"
-    CopyFiles /SILENT "$INSTDIR\data\*.*" "$APPDATA\Guidegram\safe_backup\"
+    CopyFiles /SILENT "$INSTDIR\data\config.json" "$APPDATA\Guidegram\safe_backup\"
     CopyFiles /SILENT "$INSTDIR\data\sessions\*.*" "$APPDATA\Guidegram\safe_backup\sessions\"
   ${EndIf}
 
