@@ -1503,7 +1503,7 @@ dependencies = [
 
 [[package]]
 name = "guidegram-core"
-version = "3.0.0-rc.2"
+version = "3.0.0-rc.3"
 dependencies = [
  "aes-gcm",
  "aho-corasick",
@@ -1526,7 +1526,7 @@ dependencies = [
 
 [[package]]
 name = "guidegram-tauri"
-version = "3.0.0-rc.2"
+version = "3.0.0-rc.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -1539,7 +1539,7 @@ dependencies = [
 
 [[package]]
 name = "guidegram-wasm"
-version = "3.0.0-rc.2"
+version = "3.0.0-rc.3"
 
 [[package]]
 name = "hashbrown"

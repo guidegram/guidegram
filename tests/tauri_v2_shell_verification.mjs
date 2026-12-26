@@ -13,15 +13,16 @@ console.log('🧪 Starting Tauri v2 Native Shell & Transport Verification...')
 const cargoToml = fs.readFileSync(path.join(rootDir, 'Cargo.toml'), 'utf-8')
 assert(cargoToml.includes('"src-tauri"'), 'Cargo.toml workspace must include src-tauri')
 
+const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf-8'))
 const tauriCargo = fs.readFileSync(path.join(rootDir, 'src-tauri', 'Cargo.toml'), 'utf-8')
 assert(tauriCargo.includes('tauri = { version = "2.'), 'src-tauri must target Tauri v2')
 assert(tauriCargo.includes('tauri-plugin-single-instance'), 'src-tauri must enforce single instance')
-assert(tauriCargo.includes('version = "3.0.0-rc.2"'), 'src-tauri version must match 3.0.0-rc.2')
+assert(tauriCargo.includes(`version = "${pkg.version}"`), `src-tauri version must match ${pkg.version}`)
 
 const tauriConf = JSON.parse(fs.readFileSync(path.join(rootDir, 'src-tauri', 'tauri.conf.json'), 'utf-8'))
 assert.equal(tauriConf.app.withGlobalTauri, true, 'withGlobalTauri must be true for zero-dep bridge')
 assert.equal(tauriConf.build.frontendDist, '../dist', 'frontendDist must point to ../dist')
-assert.equal(tauriConf.version, '3.0.0-rc.2', 'tauri.conf.json version must match 3.0.0-rc.2')
+assert.equal(tauriConf.version, pkg.version, `tauri.conf.json version must match ${pkg.version}`)
 
 // 2. Native Rust core & sidecar safety checks
 const libRs = fs.readFileSync(path.join(rootDir, 'src-tauri', 'src', 'lib.rs'), 'utf-8')
