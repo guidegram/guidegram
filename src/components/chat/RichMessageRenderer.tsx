@@ -1545,6 +1545,7 @@ export const RichMessageRenderer: React.FC<RichMessageRendererProps> = ({
   const effectiveText = text ?? message?.text ?? ''
   const [translatedRich, setTranslatedRich] = useState<RichMessagePayload | ParsedRichMessage | null>(null)
   const [translatingRich, setTranslatingRich] = useState(false)
+  const [translateError, setTranslateError] = useState<string | null>(null)
 
   // Parse rich message payload
   const parsedRich = useMemo(() => {
@@ -1582,28 +1583,54 @@ export const RichMessageRenderer: React.FC<RichMessageRendererProps> = ({
             height={rawWidget.height}
           />
         )}
-        {(window as any).guidegram?.translateRichMessageRaw && (
-          <button
-            type="button"
-            disabled={translatingRich}
-            onClick={async () => {
-              setTranslatingRich(true)
-              try {
-                const res = await (window as any).guidegram.translateRichMessageRaw(
-                  effectiveAccountId,
-                  rich || message?.richMessage,
-                  globalRtl ? 'en' : 'fa'
-                )
-                if (res) setTranslatedRich(res)
-              } finally {
-                setTranslatingRich(false)
-              }
-            }}
-            className="text-[10px] text-cyan-400/80 hover:text-cyan-300 cursor-pointer"
-          >
-            {translatingRich ? 'Translating...' : 'Translate Rich Message'}
-          </button>
-        )}
+        {(window as any).guidegram?.translateRichMessageRaw && message?.chatId && message?.id ? (
+          <div className="flex items-center gap-2 pt-0.5">
+            <button
+              type="button"
+              disabled={translatingRich}
+              onClick={async (e) => {
+                e.stopPropagation()
+                if (translatedRich) {
+                  setTranslatedRich(null)
+                  setTranslateError(null)
+                  return
+                }
+                setTranslatingRich(true)
+                setTranslateError(null)
+                try {
+                  const res = await (window as any).guidegram.translateRichMessageRaw(
+                    effectiveAccountId,
+                    {
+                      peerId: String(message.chatId),
+                      id: [Number(message.id)],
+                      toLang: globalRtl ? 'en' : 'fa',
+                    }
+                  )
+                  const candidate = Array.isArray(res?.result) ? res.result[0] : res
+                  if (candidate && Array.isArray(candidate.blocks) && candidate.blocks.length > 0) {
+                    setTranslatedRich(candidate)
+                  } else {
+                    setTranslateError('Translation unavailable')
+                  }
+                } catch {
+                  setTranslateError('Translation failed')
+                } finally {
+                  setTranslatingRich(false)
+                }
+              }}
+              className="text-[10px] text-cyan-400/80 hover:text-cyan-300 cursor-pointer disabled:opacity-50"
+            >
+              {translatingRich
+                ? 'Translating...'
+                : translatedRich
+                ? 'Show Original'
+                : 'Translate Rich Message'}
+            </button>
+            {translateError && (
+              <span className="text-[10px] text-rose-400/90">{translateError}</span>
+            )}
+          </div>
+        ) : null}
       </div>
     )
   }

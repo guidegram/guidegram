@@ -133,9 +133,9 @@ export function parseMtprotoReplyMarkup(
           const rawStyle = b.style || (b as any).theme || (b as any).color
           if (rawStyle) {
             if (typeof rawStyle === 'object') {
-              if (rawStyle.bgSuccess) btnStyle = 'success'
-              else if (rawStyle.bgDanger) btnStyle = 'danger'
-              else if (rawStyle.bgPrimary) btnStyle = 'primary'
+              if (rawStyle.bgSuccess || rawStyle.bg_success) btnStyle = 'success'
+              else if (rawStyle.bgDanger || rawStyle.bg_danger) btnStyle = 'danger'
+              else if (rawStyle.bgPrimary || rawStyle.bg_primary) btnStyle = 'primary'
               else {
                 const sName = String(rawStyle._ || rawStyle.type || '')
                 if (/success|green/i.test(sName)) btnStyle = 'success'
@@ -166,7 +166,7 @@ export function parseMtprotoReplyMarkup(
           } else if (b._ === 'keyboardButtonUrl' || b._ === 'keyboardButtonUrlAuth') {
             btnRow.push({ text: b.text, url: b.url, type: 'url', _: b._, style: btnStyle, iconCustomEmojiId })
           } else if (b._ === 'keyboardButtonCopy') {
-            btnRow.push({ text: b.text, copyText: b.copyText || b.text, type: 'copy', _: 'keyboardButtonCopy', style: btnStyle, iconCustomEmojiId })
+            btnRow.push({ text: b.text, copyText: b.copyText ?? b.copy_text ?? b.text, type: 'copy', _: 'keyboardButtonCopy', style: btnStyle, iconCustomEmojiId })
           } else if (b._ === 'keyboardButtonCallback' || b.data !== undefined) {
             let buf: Buffer | null = null
             if (b.data !== undefined && b.data !== null) {

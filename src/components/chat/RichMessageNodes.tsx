@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react'
-import { Copy, Check, ExternalLink } from 'lucide-react'
+import { Copy, Check, ExternalLink, Loader2 } from 'lucide-react'
 import type { InlineButton, RichTextNode } from '../../../electron/telegram/types'
 import { isRTL } from '../../utils/textUtils'
 import { copyTextToClipboard } from '../../utils/clipboard'
@@ -11,13 +11,13 @@ export interface RichButtonElementProps {
   button: InlineButton
   children?: React.ReactNode
   inline?: boolean
-  onButtonClick?: (btn: InlineButton) => void
+  onButtonClick?: (btn: InlineButton) => void | Promise<void>
   onSafeOpenUrl?: (url: string) => void
 }
 
 /**
  * Reusable interactive button for RichMessage button rows and inline textButton nodes.
- * Provides built-in 1-click copy feedback when button.type === 'copy'.
+ * Provides built-in 1-click copy feedback for copy buttons and pending lock for async callbacks.
  */
 export const RichButtonElement: React.FC<RichButtonElementProps> = ({
   button,
@@ -27,8 +27,10 @@ export const RichButtonElement: React.FC<RichButtonElementProps> = ({
   onSafeOpenUrl,
 }) => {
   const [copied, setCopied] = useState(false)
+  const [pending, setPending] = useState(false)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const isDisabled = button.type === 'disabled'
+  const mountedRef = useRef(true)
+  const isDisabled = button.type === 'disabled' || pending
   const isCopy = button.type === 'copy' || button.copyText !== undefined
   const isLink = button.style === 'link'
   const styleClass = isLink
@@ -36,7 +38,9 @@ export const RichButtonElement: React.FC<RichButtonElementProps> = ({
     : getBotButtonStyleClass(button.style, 'rich')
 
   useEffect(() => {
+    mountedRef.current = true
     return () => {
+      mountedRef.current = false
       if (timerRef.current) clearTimeout(timerRef.current)
     }
   }, [])
@@ -48,17 +52,27 @@ export const RichButtonElement: React.FC<RichButtonElementProps> = ({
     if (isCopy) {
       const valueToCopy = button.copyText ?? button.text
       const ok = await copyTextToClipboard(valueToCopy)
-      if (ok) {
+      if (ok && mountedRef.current) {
         setCopied(true)
         if (timerRef.current) clearTimeout(timerRef.current)
-        timerRef.current = setTimeout(() => setCopied(false), 1600)
+        timerRef.current = setTimeout(() => {
+          if (mountedRef.current) setCopied(false)
+        }, 1600)
       }
-      if (onButtonClick) onButtonClick(button)
+      if (onButtonClick) void onButtonClick(button)
       return
     }
 
     if (onButtonClick) {
-      onButtonClick(button)
+      const maybePromise = onButtonClick(button)
+      if (maybePromise && typeof (maybePromise as Promise<void>).then === 'function') {
+        setPending(true)
+        try {
+          await maybePromise
+        } finally {
+          if (mountedRef.current) setPending(false)
+        }
+      }
     } else if (button.url) {
       const normalized = normalizeExternalUrl(button.url)
       if (onSafeOpenUrl) onSafeOpenUrl(normalized)
@@ -70,6 +84,7 @@ export const RichButtonElement: React.FC<RichButtonElementProps> = ({
     <button
       type="button"
       disabled={isDisabled}
+      aria-busy={pending || undefined}
       dir={isRTL(button.text) ? 'rtl' : 'ltr'}
       onClick={(e) => void handleClick(e)}
       className={
@@ -79,10 +94,10 @@ export const RichButtonElement: React.FC<RichButtonElementProps> = ({
                 ? 'text-xs font-semibold'
                 : 'min-h-[28px] px-2.5 py-0.5 mx-0.5 rounded-full text-[11px] font-semibold border transition-all duration-150'
             } select-none ${styleClass} ${
-              isDisabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer active:scale-[0.97]'
+              isDisabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer active:scale-[0.97]'
             }`
           : `w-full min-w-0 min-h-[38px] px-3 py-2 rounded-xl text-xs font-semibold border transition-all duration-200 flex items-center justify-center gap-1.5 select-none ${styleClass} ${
-              isDisabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer active:scale-[0.97]'
+              isDisabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer active:scale-[0.97]'
             }`
       }
       title={isCopy ? (copied ? 'Copied!' : `Copy: ${button.copyText ?? button.text}`) : button.text}
@@ -90,14 +105,15 @@ export const RichButtonElement: React.FC<RichButtonElementProps> = ({
       <span className={inline ? 'inline-flex items-center gap-0.5 whitespace-nowrap' : 'truncate'}>
         {children ?? <FlagText text={button.text} />}
       </span>
-      {isCopy && (
+      {pending && <Loader2 className="w-3 h-3 animate-spin shrink-0 opacity-90" />}
+      {!pending && isCopy && (
         copied ? (
           <Check className="w-3 h-3 text-emerald-300 shrink-0" />
         ) : (
           <Copy className="w-3 h-3 opacity-80 shrink-0" />
         )
       )}
-      {!isCopy && button.url && (
+      {!pending && !isCopy && button.url && (
         <ExternalLink className="w-3 h-3 opacity-75 shrink-0" />
       )}
     </button>

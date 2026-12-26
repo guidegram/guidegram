@@ -248,15 +248,21 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo((p) => {
                 onSafeOpenUrl={p.onSafeOpenUrl} onSelectUserOrChat={p.onSelectUserOrChat}
                 onButtonClick={async (btn) => {
                   if (btn.url) {
+                    if (btn.url.startsWith('tg://user?id=')) {
+                      const uid = btn.url.slice('tg://user?id='.length)
+                      if (uid) p.onOpenUserProfile(uid, btn.text)
+                      return
+                    }
                     if (btn.webAppUrl || btn.isMiniApp || btn.url.includes('#tgWebAppData') || btn.url.includes('tgWebApp')) { p.onLaunchMiniApp(btn.webAppUrl || btn.url, btn.text); return }
                     p.onSafeOpenUrl(btn.url); return
                   }
-                  if (btn.type === 'copy' || btn.copyText !== undefined) { await copyTextToClipboard(btn.copyText || btn.text); p.onShowToast(t('common.copied') || 'Copied to clipboard'); return }
+                  if (btn.type === 'copy' || btn.copyText !== undefined) { p.onShowToast(t('common.copied') || 'Copied to clipboard'); return }
                   if (btn.type === 'switch_inline' || btn.switchInlineQuery !== undefined) {
                     const q = `${chat?.username ? `@${chat.username}` : (msg.senderName ? `@${msg.senderName}` : '@bot')} ${btn.switchInlineQuery || ''}`.trim() + ' '
                     if (btn.switchInlineQueryCurrentChat) { p.setInputText(q); p.onShowToast(`Inline query: ${q}`) } else { await copyTextToClipboard(q); p.onShowToast(`Copied inline query: ${q}`) }
                     return
                   }
+                  if (btn.type === 'buy') { p.onShowToast('In-chat payments are not supported yet'); return }
                   if (btn.data !== undefined && window.guidegram?.sendBotCallbackQuery) {
                     try {
                       const r = await window.guidegram.sendBotCallbackQuery(msg.accountId, msg.chatId, msg.id, btn.data || '', undefined, undefined)

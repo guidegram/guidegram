@@ -3370,20 +3370,20 @@ export class SystemService {
     try {
       return await holder.client.call({
         _: 'ephemeral.sendMessage',
-        'invert_media': invertMedia,
-        'welcome': welcome,
-        'anchor': anchor,
-        'noforwards': noforwards,
-        'peer': peerId ? await this.resolveInputPeer(accountId, peerId) : undefined,
-        'receiver_id': receiverIdId ? await this.toInputUser(accountId, receiverIdId) : undefined,
-        'query_id': queryId,
-        'message': message,
-        'entities': entities,
-        'media': media,
-        'reply_markup': replyMarkup,
-        'rich_message': richMessage,
-        'random_id': randomId,
-        'reply_to': replyTo,
+        invertMedia,
+        welcome,
+        anchor,
+        noforwards,
+        peer: peerId ? await this.resolveInputPeer(accountId, peerId) : undefined,
+        receiverId: receiverIdId ? await this.toInputUser(accountId, receiverIdId) : undefined,
+        queryId,
+        message,
+        entities,
+        media,
+        replyMarkup,
+        richMessage,
+        randomId,
+        replyTo,
       })
     } catch (err) {
       Logger.warn('[SystemService] ephemeral.sendMessage error:', err)
@@ -3395,9 +3395,9 @@ export class SystemService {
     try {
       return await holder.client.call({
         _: 'ephemeral.deleteMessage',
-        'peer': peerId ? await this.resolveInputPeer(accountId, peerId) : undefined,
-        'receiver_id': receiverIdId ? await this.toInputUser(accountId, receiverIdId) : undefined,
-        'id': id,
+        peer: peerId ? await this.resolveInputPeer(accountId, peerId) : undefined,
+        receiverId: receiverIdId ? await this.toInputUser(accountId, receiverIdId) : undefined,
+        id,
       })
     } catch (err) {
       Logger.warn('[SystemService] ephemeral.deleteMessage error:', err)
@@ -3438,16 +3438,16 @@ export class SystemService {
     try {
       return await holder.client.call({
         _: 'ephemeral.editMessage',
-        'invert_media': invertMedia,
-        'welcome': welcome,
-        'peer': peerId ? await this.resolveInputPeer(accountId, peerId) : undefined,
-        'receiver_id': receiverIdId ? await this.toInputUser(accountId, receiverIdId) : undefined,
-        'id': id,
-        'message': message,
-        'media': media,
-        'entities': entities,
-        'reply_markup': replyMarkup,
-        'rich_message': richMessage,
+        invertMedia,
+        welcome,
+        peer: peerId ? await this.resolveInputPeer(accountId, peerId) : undefined,
+        receiverId: receiverIdId ? await this.toInputUser(accountId, receiverIdId) : undefined,
+        id,
+        message,
+        media,
+        entities,
+        replyMarkup,
+        richMessage,
       })
     } catch (err) {
       Logger.warn('[SystemService] ephemeral.editMessage error:', err)

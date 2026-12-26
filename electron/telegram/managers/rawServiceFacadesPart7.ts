@@ -1,4 +1,5 @@
 import { Long } from '@mtcute/core'
+import { extractRichMessagePayload } from '../helpers/richBlockHelpers'
 import { ManagerContext } from './managerContext'
 
 export const rawServiceFacadesPart7Methods = {
@@ -53,7 +54,13 @@ export const rawServiceFacadesPart7Methods = {
   async translateRichMessageRaw(accountId: string, params: { peerId?: string; id?: number[] | number; text?: any; toLang?: string; tone?: string }): Promise<any> {
     const holder = this.clients.get(accountId)
     if (!holder?.client) return null
-    return this.messagingService.translateRichMessage(holder as any, accountId, params.peerId, params.id, params.text, params.toLang, params.tone)
+    const res = await this.messagingService.translateRichMessage(holder as any, accountId, params.peerId, params.id, params.text, params.toLang, params.tone)
+    const first = Array.isArray(res?.result) ? res.result[0] : (res?.blocks ? res : undefined)
+    if (first && Array.isArray(first.blocks)) {
+      const parsed = extractRichMessagePayload({ richMessage: first })
+      if (parsed) return parsed
+    }
+    return res
   },
 
   async translateTextRaw(accountId: string, params: { peerId?: string; id?: number[] | number; text?: any; toLang?: string; tone?: string }): Promise<any> {

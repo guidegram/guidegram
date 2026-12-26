@@ -1013,18 +1013,18 @@ export class MessagingService {
     try {
       return await holder.client.call({
         _: 'messages.editMessage',
-        'no_webpage': noWebpage,
-        'invert_media': invertMedia,
-        'peer': peerId ? await this.resolveInputPeer(accountId, peerId) : undefined,
-        'id': id,
-        'message': message,
-        'media': media,
-        'reply_markup': replyMarkup,
-        'entities': entities,
-        'schedule_date': scheduleDate,
-        'schedule_repeat_period': scheduleRepeatPeriod,
-        'quick_reply_shortcut_id': quickReplyShortcutId,
-        'rich_message': richMessage,
+        noWebpage,
+        invertMedia,
+        peer: peerId ? await this.resolveInputPeer(accountId, peerId) : undefined,
+        id,
+        message,
+        media,
+        replyMarkup,
+        entities,
+        scheduleDate,
+        scheduleRepeatPeriod,
+        quickReplyShortcutId,
+        richMessage,
       })
     } catch (err) {
       Logger.warn('[MessagingService] messages.editMessage error:', err)
@@ -1036,14 +1036,14 @@ export class MessagingService {
     try {
       return await holder.client.call({
         _: 'messages.editInlineBotMessage',
-        'no_webpage': noWebpage,
-        'invert_media': invertMedia,
-        'id': id,
-        'message': message,
-        'media': media,
-        'reply_markup': replyMarkup,
-        'entities': entities,
-        'rich_message': richMessage,
+        noWebpage,
+        invertMedia,
+        id,
+        message,
+        media,
+        replyMarkup,
+        entities,
+        richMessage,
       })
     } catch (err) {
       Logger.warn('[MessagingService] messages.editInlineBotMessage error:', err)
@@ -3923,11 +3923,11 @@ export class MessagingService {
     try {
       return await holder.client.call({
         _: 'messages.composeMessageWithAI',
-        'proofread': proofread,
-        'emojify': emojify,
-        'text': text,
-        'translate_to_lang': translateToLang,
-        'tone': tone,
+        proofread,
+        emojify,
+        text,
+        translateToLang,
+        tone,
       })
     } catch (err) {
       Logger.warn('[MessagingService] messages.composeMessageWithAI error:', err)
@@ -4139,11 +4139,11 @@ export class MessagingService {
     try {
       return await holder.client.call({
         _: 'messages.composeRichMessageWithAI',
-        'proofread': proofread,
-        'emojify': emojify,
-        'text': text,
-        'translate_to_lang': translateToLang,
-        'tone': tone,
+        proofread,
+        emojify,
+        text,
+        translateToLang,
+        tone,
       })
     } catch (err) {
       Logger.warn('[MessagingService] messages.composeRichMessageWithAI error:', err)
