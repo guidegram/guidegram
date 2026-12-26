@@ -51,6 +51,7 @@ export function useChatScroll({
 
   useEffect(() => {
     lastMarkedReadIdRef.current = chat?.readInboxMaxId || 0
+    hasMoreOlderRef.current = true
     lastShowScrollBottomRef.current = false
     lastShowFloatingDateRef.current = false
     lastFloatingDateDayRef.current = -1
@@ -65,7 +66,7 @@ export function useChatScroll({
         markAsReadTimerRef.current = null
       }
     }
-  }, [chat?.id])
+  }, [chat?.accountId, chat?.id])
 
   const firstUnreadMessageId = useMemo(() => {
     if (!chat || !chat.unreadCount || chat.unreadCount <= 0 || messages.length === 0) return null
@@ -75,7 +76,7 @@ export function useChatScroll({
     }
     const incoming = messages.filter((m) => !m.isOutgoing)
     return incoming[Math.max(0, incoming.length - chat.unreadCount)]?.id || null
-  }, [chat?.id, chat?.unreadCount, chat?.readInboxMaxId, messages])
+  }, [chat?.accountId, chat?.id, chat?.unreadCount, chat?.readInboxMaxId, messages])
 
   const handleScrollToReply = useCallback(async (replyId: number) => {
     const el = document.getElementById(`msg-${replyId}`)
@@ -196,7 +197,7 @@ export function useChatScroll({
           }, 350)
         }
 
-        if (chat && initialPositionDoneRef.current === chat.id && userHasScrolledRef.current && el.scrollTop < 120 && !isLoadingOlderRef.current && hasMoreOlderRef.current && messages.length > 0 && window.guidegram?.getMessages) {
+        if (chat && initialPositionDoneRef.current === `${chat.accountId}_${chat.id}` && userHasScrolledRef.current && el.scrollTop < 120 && !isLoadingOlderRef.current && hasMoreOlderRef.current && messages.length > 0 && window.guidegram?.getMessages) {
           const oldest = messages.find((m) => !m.isDeletedLocally) || messages[0]
           if (oldest && oldest.id > 1) {
             isLoadingOlderRef.current = true; setIsLoadingOlder(true)

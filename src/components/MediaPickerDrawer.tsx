@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react'
-import { motion, AnimatePresence } from 'motion/react'
-import { Smile, Layers, Film, Search, X, Clock, RefreshCw, Star, Flame, Sparkles } from 'lucide-react'
+import React, { useState, useEffect, useRef, useCallback } from 'react'
+import { motion } from 'motion/react'
+import { Smile, Layers, Film, Search, X, Clock, RefreshCw, Star, Flame } from 'lucide-react'
 import { StickerSetItem, StickerItem } from '../types/telegram'
 import lottie from 'lottie-web'
+import { useModalStack } from '../utils/modalStack'
 
 interface MediaPickerDrawerProps {
   isOpen: boolean
@@ -15,6 +16,245 @@ interface MediaPickerDrawerProps {
 }
 
 type TabType = 'emoji' | 'stickers' | 'gifs'
+
+interface StickerPayload {
+  format: 'lottie' | 'video' | 'image'
+  data?: Record<string, unknown>
+  url?: string
+}
+
+interface PickerUiState {
+  activeTab: TabType
+  activeEmojiSetId: string | null
+  activeStickerSetId: string | null
+}
+
+class BoundedLruCache<V> {
+  private map = new Map<string, V>()
+  constructor(private readonly maxSize: number) {}
+
+  get(key: string): V | undefined {
+    if (!this.map.has(key)) return undefined
+    const value = this.map.get(key)!
+    this.map.delete(key)
+    this.map.set(key, value)
+    return value
+  }
+
+  has(key: string): boolean {
+    return this.map.has(key)
+  }
+
+  set(key: string, value: V): void {
+    if (this.map.has(key)) this.map.delete(key)
+    while (this.map.size >= this.maxSize) {
+      const oldest = this.map.keys().next().value
+      if (oldest === undefined) break
+      this.map.delete(oldest)
+    }
+    this.map.set(key, value)
+  }
+
+  delete(key: string): void {
+    this.map.delete(key)
+  }
+
+  deleteByPrefix(prefix: string): void {
+    for (const k of Array.from(this.map.keys())) {
+      if (k.startsWith(prefix)) this.map.delete(k)
+    }
+  }
+
+  entriesByPrefix(prefix: string): Array<[string, V]> {
+    const out: Array<[string, V]> = []
+    for (const [k, v] of this.map.entries()) {
+      if (k.startsWith(prefix)) out.push([k, v])
+    }
+    return out
+  }
+
+  clear(): void {
+    this.map.clear()
+  }
+}
+
+const installedEmojiSetsCache = new BoundedLruCache<StickerSetItem[]>(16)
+const installedStickerSetsCache = new BoundedLruCache<StickerSetItem[]>(16)
+const stickerSetDetailsCache = new BoundedLruCache<StickerSetItem>(160)
+const recentStickersCache = new BoundedLruCache<StickerItem[]>(16)
+const savedGifsCache = new BoundedLruCache<StickerItem[]>(16)
+const stickerPayloadCache = new BoundedLruCache<StickerPayload>(260)
+const pickerUiStateCache = new BoundedLruCache<PickerUiState>(16)
+
+const inFlightStickerSetRequests = new Map<string, Promise<StickerSetItem | null>>()
+const attemptedStickerSetKeys = new Set<string>()
+const inFlightStickerDataRequests = new Map<string, Promise<StickerPayload | null>>()
+const failedStickerDataKeys = new Set<string>()
+
+export function clearMediaPickerCaches(accountId?: string): void {
+  if (!accountId) {
+    installedEmojiSetsCache.clear()
+    installedStickerSetsCache.clear()
+    stickerSetDetailsCache.clear()
+    recentStickersCache.clear()
+    savedGifsCache.clear()
+    stickerPayloadCache.clear()
+    pickerUiStateCache.clear()
+    attemptedStickerSetKeys.clear()
+    failedStickerDataKeys.clear()
+    return
+  }
+  const prefix = `${accountId}_`
+  installedEmojiSetsCache.delete(accountId)
+  installedStickerSetsCache.delete(accountId)
+  recentStickersCache.delete(accountId)
+  savedGifsCache.delete(accountId)
+  pickerUiStateCache.delete(accountId)
+  stickerSetDetailsCache.deleteByPrefix(prefix)
+  stickerPayloadCache.deleteByPrefix(prefix)
+  for (const k of Array.from(attemptedStickerSetKeys)) {
+    if (k.startsWith(prefix)) attemptedStickerSetKeys.delete(k)
+  }
+  for (const k of Array.from(failedStickerDataKeys)) {
+    if (k.startsWith(prefix)) failedStickerDataKeys.delete(k)
+  }
+}
+
+if (typeof window !== 'undefined' && (window as any).guidegram?.on) {
+  ;(window as any).guidegram.on('system:memory-trim', () => {
+    clearMediaPickerCaches()
+  })
+  ;(window as any).guidegram.on('telegram:account-updated', (ev: any) => {
+    const acc = ev?.account
+    if (acc?.id && acc.status === 'unauthorized') {
+      clearMediaPickerCaches(String(acc.id))
+    }
+  })
+}
+
+function isValidLottieData(data: unknown): data is Record<string, unknown> {
+  return Boolean(
+    data &&
+      typeof data === 'object' &&
+      Array.isArray((data as { layers?: unknown }).layers) &&
+      (data as { layers: unknown[] }).layers.length > 0
+  )
+}
+
+function cloneLottieData(data: Record<string, unknown>): Record<string, unknown> {
+  try {
+    return typeof structuredClone === 'function'
+      ? structuredClone(data)
+      : JSON.parse(JSON.stringify(data))
+  } catch {
+    return data
+  }
+}
+
+function normalizeStickerPayload(res: any): StickerPayload | null {
+  if (!res) return null
+  if (typeof res === 'string') {
+    return res ? { format: 'image', url: res } : null
+  }
+  if (res.format === 'lottie') {
+    return isValidLottieData(res.data) ? { format: 'lottie', data: res.data } : null
+  }
+  if (res.format === 'video' && typeof res.url === 'string' && res.url) {
+    return { format: 'video', url: res.url }
+  }
+  if (typeof res.url === 'string' && res.url) {
+    return { format: 'image', url: res.url }
+  }
+  return null
+}
+
+async function fetchStickerPayload(accountId: string, item: StickerItem): Promise<StickerPayload | null> {
+  if (!accountId || !item?.id || !window.guidegram?.getStickerData) return null
+  const cacheKey = `${accountId}_${item.id}`
+  const cached = stickerPayloadCache.get(cacheKey)
+  if (cached) return cached
+
+  const failKey = `${accountId}_${item.id}_${item.fileReferenceHex || ''}`
+  if (failedStickerDataKeys.has(failKey)) return null
+
+  const existing = inFlightStickerDataRequests.get(failKey)
+  if (existing) return existing
+
+  const req = window.guidegram
+    .getStickerData(accountId, item.id, item.accessHash, item.fileReferenceHex)
+    .then((res) => {
+      const normalized = normalizeStickerPayload(res)
+      if (normalized) {
+        stickerPayloadCache.set(cacheKey, normalized)
+        failedStickerDataKeys.delete(failKey)
+        return normalized
+      }
+      failedStickerDataKeys.add(failKey)
+      return null
+    })
+    .catch(() => {
+      failedStickerDataKeys.add(failKey)
+      return null
+    })
+    .finally(() => {
+      if (inFlightStickerDataRequests.get(failKey) === req) {
+        inFlightStickerDataRequests.delete(failKey)
+      }
+    })
+
+  inFlightStickerDataRequests.set(failKey, req)
+  return req
+}
+
+async function fetchStickerSetDetails(
+  accountId: string,
+  set: Pick<StickerSetItem, 'id' | 'accessHash'>,
+  forceRetry = false
+): Promise<StickerSetItem | null> {
+  if (!accountId || !set?.id || !window.guidegram?.getStickerSet) return null
+  const cacheKey = `${accountId}_${set.id}`
+  const cached = stickerSetDetailsCache.get(cacheKey)
+  if (cached && cached.stickers?.length) return cached
+
+  const existing = inFlightStickerSetRequests.get(cacheKey)
+  if (existing) return existing
+
+  if (!forceRetry && attemptedStickerSetKeys.has(cacheKey)) {
+    return null
+  }
+  attemptedStickerSetKeys.add(cacheKey)
+
+  const req = window.guidegram
+    .getStickerSet(accountId, set.id, set.accessHash)
+    .then((res) => {
+      if (res) {
+        stickerSetDetailsCache.set(cacheKey, res)
+      }
+      return res || null
+    })
+    .catch(() => null)
+    .finally(() => {
+      if (inFlightStickerSetRequests.get(cacheKey) === req) {
+        inFlightStickerSetRequests.delete(cacheKey)
+      }
+    })
+
+  inFlightStickerSetRequests.set(cacheKey, req)
+  return req
+}
+
+function getCachedDetailsRecord(accountId: string, isEmojiOnly?: boolean): Record<string, StickerSetItem> {
+  const out: Record<string, StickerSetItem> = {}
+  if (!accountId) return out
+  const prefix = `${accountId}_`
+  for (const [k, val] of stickerSetDetailsCache.entriesByPrefix(prefix)) {
+    const setId = k.slice(prefix.length)
+    if (isEmojiOnly === undefined || Boolean(val.isEmoji) === isEmojiOnly) {
+      out[setId] = val
+    }
+  }
+  return out
+}
 
 // Telegram Standard Unicode Emojis Categorized
 const EMOJI_CATEGORIES: { id: string; name: string; icon: string; emojis: string[] }[] = [
@@ -186,107 +426,176 @@ const MediaItemThumbnail: React.FC<{
   item: StickerItem
   onClick?: () => void
   sizeClass?: string
-}> = ({ accountId, item, onClick, sizeClass = 'w-16 h-16 sm:w-18 sm:h-18 p-1.5' }) => {
+  interactive?: boolean
+}> = ({ accountId, item, onClick, sizeClass = 'w-16 h-16 sm:w-18 sm:h-18 p-1.5', interactive = true }) => {
+  const rootRef = useRef<HTMLElement | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
-  const [dataUrl, setDataUrl] = useState<string | null>(item.thumbnailUrl || null)
-  const [format, setFormat] = useState<'lottie' | 'video' | 'image' | null>(null)
-  const [loading, setLoading] = useState(!item.thumbnailUrl)
+  const cacheKey = `${accountId}_${item.id}`
+
+  const [isVisible, setIsVisible] = useState<boolean>(() => stickerPayloadCache.has(cacheKey))
+  const [payload, setPayload] = useState<StickerPayload | null>(() => stickerPayloadCache.get(cacheKey) || null)
+  const [hasError, setHasError] = useState(false)
+  const [loading, setLoading] = useState<boolean>(() => !stickerPayloadCache.has(cacheKey) && !item.thumbnailUrl)
 
   useEffect(() => {
-    let active = true
-    let animItem: any = null
-    if (!window.guidegram?.getStickerData) return
+    const cached = stickerPayloadCache.get(cacheKey) || null
+    setPayload(cached)
+    setHasError(false)
+    setLoading(!cached && !item.thumbnailUrl)
+    if (cached) setIsVisible(true)
+  }, [cacheKey, item.fileReferenceHex, item.thumbnailUrl])
 
-    let observer: IntersectionObserver | null = null
-    window.guidegram
-      .getStickerData(accountId, item.id, item.accessHash, item.fileReferenceHex)
-      .then((res: any) => {
-        if (!active || !res) return
-        if (typeof res === 'string') {
-          setDataUrl(res)
-          setFormat('image')
-        } else if (res.format === 'lottie' && res.data && containerRef.current) {
-          setFormat('lottie')
-          try {
-            const el = containerRef.current
-            el.innerHTML = ''
-            animItem = lottie.loadAnimation({
-              container: el,
-              renderer: 'svg',
-              loop: true,
-              autoplay: true,
-              animationData: res.data,
-            })
-            if (typeof IntersectionObserver !== 'undefined') {
-              observer = new IntersectionObserver(
-                (entries) => {
-                  if (entries[0]?.isIntersecting) animItem?.play()
-                  else animItem?.pause()
-                },
-                { threshold: 0.05 }
-              )
-              observer.observe(el)
-            }
-          } catch (_) {}
-        } else if (res.format === 'video' && res.url) {
-          setFormat('video')
-          setDataUrl(res.url)
-        } else if (res.url) {
-          setFormat('image')
-          setDataUrl(res.url)
+  useEffect(() => {
+    if (isVisible) return
+    const el = rootRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setIsVisible(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setIsVisible(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '120px', threshold: 0.01 }
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [isVisible])
+
+  useEffect(() => {
+    if (!isVisible) return
+    let active = true
+    const cached = stickerPayloadCache.get(cacheKey)
+    if (cached) {
+      setPayload(cached)
+      setLoading(false)
+      return
+    }
+
+    setLoading(true)
+    fetchStickerPayload(accountId, item)
+      .then((res) => {
+        if (!active) return
+        if (res) {
+          setPayload(res)
+          setHasError(false)
+        } else {
+          setHasError(true)
         }
       })
-      .catch(() => {})
       .finally(() => {
         if (active) setLoading(false)
       })
 
     return () => {
       active = false
+    }
+  }, [accountId, item.id, item.accessHash, item.fileReferenceHex, isVisible, cacheKey])
+
+  useEffect(() => {
+    if (payload?.format !== 'lottie' || hasError || !containerRef.current) return
+    if (!isValidLottieData(payload.data)) {
+      setHasError(true)
+      return
+    }
+
+    let animItem: any = null
+    let observer: IntersectionObserver | null = null
+    const el = containerRef.current
+    el.innerHTML = ''
+    try {
+      animItem = lottie.loadAnimation({
+        container: el,
+        renderer: 'svg',
+        loop: true,
+        autoplay: true,
+        animationData: cloneLottieData(payload.data),
+      })
+      if (typeof IntersectionObserver !== 'undefined') {
+        observer = new IntersectionObserver(
+          (entries) => {
+            if (entries[0]?.isIntersecting) animItem?.play()
+            else animItem?.pause()
+          },
+          { threshold: 0.05 }
+        )
+        observer.observe(el)
+      }
+    } catch {
+      setHasError(true)
+    }
+
+    return () => {
       observer?.disconnect()
       if (animItem) animItem.destroy()
     }
-  }, [accountId, item.id, item.accessHash])
+  }, [payload, hasError])
 
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`${sizeClass} rounded-xl hover:bg-white/10 active:scale-95 transition-all flex items-center justify-center cursor-pointer group relative shrink-0`}
-      title={item.emoticon ? `${item.emoticon}` : 'Click to send'}
-    >
-      {format === 'lottie' || item.isAnimated ? (
+  const previewUrl = payload?.url || item.thumbnailUrl || null
+  const isRenderableImage = Boolean(previewUrl && !/\.(tgs|webm|mp4)(?:[?#]|$)/i.test(previewUrl))
+
+  const innerContent = (
+    <>
+      {payload?.format === 'lottie' && !hasError ? (
         <div ref={containerRef} className="w-full h-full object-contain pointer-events-none" />
-      ) : format === 'video' && dataUrl ? (
+      ) : payload?.format === 'video' && payload.url && !hasError ? (
         <video
-          src={dataUrl}
+          src={payload.url}
           autoPlay
           loop
           muted
           playsInline
+          onError={() => setHasError(true)}
           className="w-full h-full object-contain pointer-events-none rounded-lg"
         />
-      ) : dataUrl ? (
+      ) : isRenderableImage && !hasError && previewUrl ? (
         <img
-          src={dataUrl}
+          src={previewUrl}
           alt={item.emoticon || 'sticker'}
+          onError={() => setHasError(true)}
           className="w-full h-full object-contain pointer-events-none group-hover:scale-105 transition-transform"
           loading="lazy"
         />
       ) : (
         <div className="w-full h-full flex items-center justify-center text-lg select-none">
-          {loading ? (
+          {loading && !hasError ? (
             <div className="w-3.5 h-3.5 rounded-full border-2 border-primary-400 border-t-transparent animate-spin" />
           ) : (
             item.emoticon || '⭐'
           )}
         </div>
       )}
-      {item.emoticon && item.emoticon !== 'GIF' && (
+      {interactive && item.emoticon && item.emoticon !== 'GIF' && (
         <span className="absolute bottom-0.5 right-0.5 text-[9px] opacity-0 group-hover:opacity-100 transition-opacity bg-black/70 px-1 rounded pointer-events-none">
           {item.emoticon}
         </span>
       )}
+    </>
+  )
+
+  if (!interactive) {
+    return (
+      <div
+        ref={(node) => { rootRef.current = node }}
+        className={`${sizeClass} rounded-xl flex items-center justify-center relative shrink-0 pointer-events-none`}
+      >
+        {innerContent}
+      </div>
+    )
+  }
+
+  return (
+    <button
+      ref={(node) => { rootRef.current = node }}
+      type="button"
+      onClick={onClick}
+      className={`${sizeClass} rounded-xl hover:bg-white/10 active:scale-95 transition-all flex items-center justify-center cursor-pointer group relative shrink-0`}
+      title={item.emoticon ? `${item.emoticon}` : 'Click to send'}
+    >
+      {innerContent}
     </button>
   )
 }
@@ -298,38 +607,82 @@ const PackCoverIcon: React.FC<{
   cachedDetails?: StickerSetItem
   isSelected: boolean
   onClick: () => void
-}> = ({ accountId, set, cachedDetails, isSelected, onClick }) => {
-  const [localDetails, setLocalDetails] = useState<StickerSetItem | null>(cachedDetails || null)
+  onDetailsLoaded?: (setId: string, details: StickerSetItem) => void
+}> = ({ accountId, set, cachedDetails, isSelected, onClick, onDetailsLoaded }) => {
+  const btnRef = useRef<HTMLButtonElement | null>(null)
+  const [isVisible, setIsVisible] = useState(false)
+  const [localDetails, setLocalDetails] = useState<StickerSetItem | null>(
+    () => cachedDetails || stickerSetDetailsCache.get(`${accountId}_${set.id}`) || null
+  )
   const [imgFailed, setImgFailed] = useState(false)
 
   useEffect(() => {
-    if (cachedDetails) {
-      setLocalDetails(cachedDetails)
-    }
-  }, [cachedDetails])
+    setImgFailed(false)
+    setLocalDetails(cachedDetails || stickerSetDetailsCache.get(`${accountId}_${set.id}`) || null)
+  }, [accountId, set.id, cachedDetails])
 
   useEffect(() => {
-    let active = true
-    if (localDetails?.stickers?.length || !window.guidegram?.getStickerSet) return
+    if (isVisible) return
+    const el = btnRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setIsVisible(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setIsVisible(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '120px', threshold: 0.01 }
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [isVisible])
 
-    window.guidegram
-      .getStickerSet(accountId, set.id, set.accessHash)
+  const thumbUrl = set.thumbnailUrl || localDetails?.thumbnailUrl
+  const hasUsableThumbUrl = Boolean(thumbUrl && !imgFailed && !/\.(tgs|webm|mp4)(?:[?#]|$)/i.test(thumbUrl))
+
+  const thumbStickerFromDetails = localDetails?.stickers?.length
+    ? (set.thumbDocumentId
+        ? localDetails.stickers.find((s) => s.id === set.thumbDocumentId) || localDetails.stickers[0]
+        : localDetails.stickers[0])
+    : null
+
+  const coverSticker: StickerItem | null = thumbStickerFromDetails
+    ? thumbStickerFromDetails
+    : set.thumbDocumentId
+      ? {
+          id: set.thumbDocumentId,
+          accessHash: set.accessHash,
+          fileReferenceHex: '',
+          mimeType: '',
+          emoticon: set.title ? set.title.trim().replace(/^@/, '').slice(0, 2) : '⭐',
+          isAnimated: false,
+          isVideo: false,
+          thumbnailUrl: set.thumbnailUrl,
+        }
+      : null
+
+  useEffect(() => {
+    if (!isVisible || coverSticker || hasUsableThumbUrl) return
+    let active = true
+    fetchStickerSetDetails(accountId, set)
       .then((detailed) => {
         if (!active || !detailed) return
         setLocalDetails(detailed)
+        onDetailsLoaded?.(set.id, detailed)
       })
       .catch(() => {})
-
     return () => {
       active = false
     }
-  }, [accountId, set.id, set.accessHash, localDetails?.stickers?.length])
-
-  const firstSticker = localDetails?.stickers?.[0]
-  const thumbUrl = set.thumbnailUrl || localDetails?.thumbnailUrl
+  }, [accountId, set.id, set.accessHash, isVisible, coverSticker, hasUsableThumbUrl, onDetailsLoaded])
 
   return (
     <button
+      ref={btnRef}
       type="button"
       onClick={onClick}
       className={`h-9 w-9 rounded-xl transition-all flex items-center justify-center cursor-pointer shrink-0 overflow-hidden relative border ${
@@ -339,13 +692,14 @@ const PackCoverIcon: React.FC<{
       }`}
       title={set.title}
     >
-      {firstSticker ? (
+      {coverSticker ? (
         <MediaItemThumbnail
           accountId={accountId}
-          item={firstSticker}
-          sizeClass="w-7 h-7 p-0.5 pointer-events-none"
+          item={coverSticker}
+          sizeClass="w-7 h-7 p-0.5"
+          interactive={false}
         />
-      ) : thumbUrl && !imgFailed && !thumbUrl.endsWith('.webm') && !thumbUrl.endsWith('.mp4') ? (
+      ) : hasUsableThumbUrl && thumbUrl ? (
         <img
           src={thumbUrl}
           alt={set.title}
@@ -362,31 +716,70 @@ const PackCoverIcon: React.FC<{
   )
 }
 
-
-// GIF Thumbnail Card with responsive playback
+// GIF Thumbnail Card with IntersectionObserver gating & format routing
 const GifItemCard: React.FC<{
   accountId: string
   item: StickerItem
   onClick: () => void
 }> = ({ accountId, item, onClick }) => {
-  const [videoUrl, setVideoUrl] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
+  const cardRef = useRef<HTMLDivElement | null>(null)
+  const cacheKey = `${accountId}_${item.id}`
+  const [isVisible, setIsVisible] = useState<boolean>(() => stickerPayloadCache.has(cacheKey))
+  const [payload, setPayload] = useState<StickerPayload | null>(() => stickerPayloadCache.get(cacheKey) || null)
+  const [loading, setLoading] = useState<boolean>(() => !stickerPayloadCache.has(cacheKey))
+  const [mediaError, setMediaError] = useState(false)
+  const [thumbError, setThumbError] = useState(false)
 
   useEffect(() => {
-    let active = true
-    if (!window.guidegram?.getStickerData) return
+    const cached = stickerPayloadCache.get(cacheKey) || null
+    setPayload(cached)
+    setMediaError(false)
+    setThumbError(false)
+    setLoading(!cached)
+    if (cached) setIsVisible(true)
+  }, [cacheKey, item.fileReferenceHex])
 
-    window.guidegram
-      .getStickerData(accountId, item.id, item.accessHash, item.fileReferenceHex)
-      .then((res: any) => {
-        if (!active || !res) return
-        if (typeof res === 'string') {
-          setVideoUrl(res)
-        } else if (res.url) {
-          setVideoUrl(res.url)
+  useEffect(() => {
+    if (isVisible) return
+    const el = cardRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setIsVisible(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setIsVisible(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '120px', threshold: 0.01 }
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [isVisible])
+
+  useEffect(() => {
+    if (!isVisible) return
+    let active = true
+    const cached = stickerPayloadCache.get(cacheKey)
+    if (cached) {
+      setPayload(cached)
+      setLoading(false)
+      return
+    }
+
+    setLoading(true)
+    fetchStickerPayload(accountId, item)
+      .then((res) => {
+        if (!active) return
+        if (res) {
+          setPayload(res)
+          setMediaError(false)
+        } else {
+          setMediaError(true)
         }
       })
-      .catch(() => {})
       .finally(() => {
         if (active) setLoading(false)
       })
@@ -394,31 +787,44 @@ const GifItemCard: React.FC<{
     return () => {
       active = false
     }
-  }, [accountId, item.id, item.accessHash])
+  }, [accountId, item.id, item.accessHash, item.fileReferenceHex, isVisible, cacheKey])
 
   return (
     <div
+      ref={cardRef}
       onClick={onClick}
       className="group relative aspect-video bg-dark-800 rounded-xl overflow-hidden cursor-pointer border border-white/5 hover:border-primary-500/50 hover:shadow-lg transition-all"
     >
-      {videoUrl ? (
-        <video
-          src={videoUrl}
-          autoPlay
-          loop
-          muted
-          playsInline
-          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-        />
-      ) : item.thumbnailUrl ? (
+      {payload?.url && !mediaError ? (
+        payload.format === 'video' ? (
+          <video
+            src={payload.url}
+            autoPlay
+            loop
+            muted
+            playsInline
+            onError={() => setMediaError(true)}
+            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+          />
+        ) : (
+          <img
+            src={payload.url}
+            alt="Saved GIF"
+            onError={() => setMediaError(true)}
+            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+            loading="lazy"
+          />
+        )
+      ) : item.thumbnailUrl && !thumbError ? (
         <img
           src={item.thumbnailUrl}
           alt="GIF thumbnail"
+          onError={() => setThumbError(true)}
           className="w-full h-full object-cover"
         />
       ) : (
         <div className="w-full h-full flex items-center justify-center text-xs text-gray-500">
-          {loading ? (
+          {loading && !mediaError ? (
             <div className="w-4 h-4 rounded-full border-2 border-primary-400 border-t-transparent animate-spin" />
           ) : (
             'GIF'
@@ -434,6 +840,103 @@ const GifItemCard: React.FC<{
   )
 }
 
+// Lazy-hydrated Emoji Pack Section (supports packs 7+ on scroll without re-fetch loops)
+const EmojiPackSection: React.FC<{
+  accountId: string
+  pack: StickerSetItem
+  details?: StickerSetItem
+  index: number
+  scrollRootRef: React.RefObject<HTMLDivElement | null>
+  isLoading: boolean
+  hasFailed: boolean
+  onEnsureLoaded: (pack: StickerSetItem, forceRetry?: boolean) => void
+  onPickEmoji: (emoji: string, customEmojiDocId?: string) => void
+}> = ({
+  accountId,
+  pack,
+  details,
+  index,
+  scrollRootRef,
+  isLoading,
+  hasFailed,
+  onEnsureLoaded,
+  onPickEmoji,
+}) => {
+  const sectionRef = useRef<HTMLDivElement | null>(null)
+  const emojis = details?.stickers || []
+
+  useEffect(() => {
+    if (emojis.length > 0) return
+    if (index < 4) {
+      onEnsureLoaded(pack)
+      return
+    }
+    const el = sectionRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      onEnsureLoaded(pack)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          onEnsureLoaded(pack)
+          observer.disconnect()
+        }
+      },
+      { root: scrollRootRef.current, rootMargin: '240px', threshold: 0.01 }
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [accountId, pack.id, pack.accessHash, emojis.length, index, scrollRootRef, onEnsureLoaded])
+
+  return (
+    <div ref={sectionRef} id={`emoji-pack-${pack.id}`} className="space-y-1.5 scroll-mt-2">
+      <div className="flex items-center justify-between text-xs font-bold text-amber-300/90 px-1">
+        <div className="flex items-center gap-1.5 truncate">
+          <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400 shrink-0" />
+          <span className="truncate">{pack.title}</span>
+          <span className="text-[10px] text-gray-400 font-normal">({pack.count})</span>
+        </div>
+        <span className="text-[9px] bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded font-mono">
+          PREMIUM
+        </span>
+      </div>
+
+      {emojis.length > 0 ? (
+        <div className="grid grid-cols-8 gap-1">
+          {emojis.map((stk) => (
+            <MediaItemThumbnail
+              key={stk.id}
+              accountId={accountId}
+              item={stk}
+              sizeClass="w-9 h-9 sm:w-10 sm:h-10 p-1"
+              onClick={() => {
+                onPickEmoji(stk.emoticon || '⭐', stk.id)
+              }}
+            />
+          ))}
+        </div>
+      ) : hasFailed && !isLoading ? (
+        <div className="py-3 text-center text-[11px] text-gray-500 flex items-center justify-center gap-2">
+          <span>Could not load pack</span>
+          <button
+            type="button"
+            onClick={() => onEnsureLoaded(pack, true)}
+            className="text-amber-300 hover:text-amber-200 underline cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      ) : (
+        <div className="py-4 text-center text-[11px] text-gray-500 flex items-center justify-center gap-2">
+          <RefreshCw className="w-3 h-3 animate-spin text-amber-400" />
+          <span>Loading custom emojis...</span>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export const MediaPickerDrawer: React.FC<MediaPickerDrawerProps> = ({
   isOpen,
   onClose,
@@ -442,29 +945,93 @@ export const MediaPickerDrawer: React.FC<MediaPickerDrawerProps> = ({
   onSelectSticker,
   onSelectGif,
 }) => {
-  const [activeTab, setActiveTab] = useState<TabType>('emoji')
+  const initialUi = pickerUiStateCache.get(accountId)
+  const [activeTab, setActiveTab] = useState<TabType>(() => initialUi?.activeTab || 'emoji')
   const [searchQuery, setSearchQuery] = useState('')
 
-  // Emojis state
+  // Emojis state (hydrated from module-level LRU caches)
   const [recentEmojis, setRecentEmojis] = useState<string[]>([])
-  const [customEmojiSets, setCustomEmojiSets] = useState<StickerSetItem[]>([])
-  const [cachedEmojiSetDetails, setCachedEmojiSetDetails] = useState<Record<string, StickerSetItem>>({})
-  const [activeEmojiSetId, setActiveEmojiSetId] = useState<string | null>(null)
-  const [loadingEmojiSets, setLoadingEmojiSets] = useState(false)
+  const [customEmojiSets, setCustomEmojiSets] = useState<StickerSetItem[]>(
+    () => installedEmojiSetsCache.get(accountId) || []
+  )
+  const [cachedEmojiSetDetails, setCachedEmojiSetDetails] = useState<Record<string, StickerSetItem>>(
+    () => getCachedDetailsRecord(accountId, true)
+  )
+  const [loadingEmojiPackIds, setLoadingEmojiPackIds] = useState<Record<string, boolean>>({})
+  const [failedEmojiPackIds, setFailedEmojiPackIds] = useState<Record<string, boolean>>({})
+  const [activeEmojiSetId, setActiveEmojiSetId] = useState<string | null>(
+    () => initialUi?.activeEmojiSetId ?? null
+  )
+  const [, setLoadingEmojiSets] = useState(false)
 
   // Sticker state
-  const [stickerSets, setStickerSets] = useState<StickerSetItem[]>([])
-  const [activeStickerSetId, setActiveStickerSetId] = useState<string | null>('recent')
-  const [cachedStickerSetDetails, setCachedStickerSetDetails] = useState<Record<string, StickerSetItem>>({})
-  const [recentStickers, setRecentStickers] = useState<StickerItem[]>([])
+  const [stickerSets, setStickerSets] = useState<StickerSetItem[]>(
+    () => installedStickerSetsCache.get(accountId) || []
+  )
+  const [activeStickerSetId, setActiveStickerSetId] = useState<string | null>(
+    () => initialUi?.activeStickerSetId ?? 'recent'
+  )
+  const [cachedStickerSetDetails, setCachedStickerSetDetails] = useState<Record<string, StickerSetItem>>(
+    () => getCachedDetailsRecord(accountId, false)
+  )
+  const [recentStickers, setRecentStickers] = useState<StickerItem[]>(
+    () => recentStickersCache.get(accountId) || []
+  )
   const [loadingStickerSets, setLoadingStickerSets] = useState(false)
   const [loadingStickerDetails, setLoadingStickerDetails] = useState(false)
 
   // GIF state
-  const [savedGifs, setSavedGifs] = useState<StickerItem[]>([])
+  const [savedGifs, setSavedGifs] = useState<StickerItem[]>(
+    () => savedGifsCache.get(accountId) || []
+  )
   const [loadingGifs, setLoadingGifs] = useState(false)
 
+  const drawerRef = useRef<HTMLDivElement | null>(null)
   const emojiScrollRef = useRef<HTMLDivElement | null>(null)
+
+  useModalStack(isOpen, onClose)
+
+  // Sync component state when accountId changes
+  useEffect(() => {
+    const ui = pickerUiStateCache.get(accountId)
+    const cachedEmojis = installedEmojiSetsCache.get(accountId) || []
+    const cachedStickers = installedStickerSetsCache.get(accountId) || []
+    setActiveTab(ui?.activeTab || 'emoji')
+    setActiveEmojiSetId(ui?.activeEmojiSetId ?? (cachedEmojis[0]?.id || null))
+    setActiveStickerSetId(ui?.activeStickerSetId ?? 'recent')
+    setCustomEmojiSets(cachedEmojis)
+    setStickerSets(cachedStickers)
+    setRecentStickers(recentStickersCache.get(accountId) || [])
+    setSavedGifs(savedGifsCache.get(accountId) || [])
+    setCachedEmojiSetDetails(getCachedDetailsRecord(accountId, true))
+    setCachedStickerSetDetails(getCachedDetailsRecord(accountId, false))
+    setLoadingEmojiPackIds({})
+    setFailedEmojiPackIds({})
+  }, [accountId])
+
+  // Persist tab & pack selection per account across close/reopen
+  useEffect(() => {
+    if (!accountId) return
+    pickerUiStateCache.set(accountId, {
+      activeTab,
+      activeEmojiSetId,
+      activeStickerSetId,
+    })
+  }, [accountId, activeTab, activeEmojiSetId, activeStickerSetId])
+
+  // Outside pointerdown dismissal (ignoring drawer internals & composer toggle button)
+  useEffect(() => {
+    if (!isOpen) return
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null
+      if (!target) return
+      if (drawerRef.current?.contains(target)) return
+      if (target.closest('[data-media-picker-toggle="true"]')) return
+      onClose()
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => document.removeEventListener('pointerdown', onPointerDown, true)
+  }, [isOpen, onClose])
 
   // Load recent emojis from storage
   useEffect(() => {
@@ -474,7 +1041,7 @@ export const MediaPickerDrawer: React.FC<MediaPickerDrawerProps> = ({
     } catch (_) {}
   }, [])
 
-  const handlePickEmoji = (emoji: string, customEmojiDocId?: string) => {
+  const handlePickEmoji = useCallback((emoji: string, customEmojiDocId?: string) => {
     onSelectEmoji(emoji, customEmojiDocId)
     setRecentEmojis((prev) => {
       const next = [emoji, ...prev.filter((e) => e !== emoji)].slice(0, 32)
@@ -483,7 +1050,57 @@ export const MediaPickerDrawer: React.FC<MediaPickerDrawerProps> = ({
       } catch (_) {}
       return next
     })
-  }
+  }, [onSelectEmoji])
+
+  const ensureEmojiPackLoaded = useCallback(
+    (pack: StickerSetItem, forceRetry = false) => {
+      if (!accountId || !pack?.id) return
+      const cacheKey = `${accountId}_${pack.id}`
+      const memCached = stickerSetDetailsCache.get(cacheKey)
+      if (memCached?.stickers?.length) {
+        setCachedEmojiSetDetails((prev) => (prev[pack.id] ? prev : { ...prev, [pack.id]: memCached }))
+        return
+      }
+      if (!forceRetry && attemptedStickerSetKeys.has(cacheKey) && !inFlightStickerSetRequests.has(cacheKey)) {
+        setFailedEmojiPackIds((prev) => (prev[pack.id] ? prev : { ...prev, [pack.id]: true }))
+        return
+      }
+
+      setLoadingEmojiPackIds((prev) => ({ ...prev, [pack.id]: true }))
+      setFailedEmojiPackIds((prev) => {
+        if (!prev[pack.id]) return prev
+        const next = { ...prev }
+        delete next[pack.id]
+        return next
+      })
+
+      fetchStickerSetDetails(accountId, pack, forceRetry)
+        .then((res) => {
+          if (res) {
+            setCachedEmojiSetDetails((prev) => ({ ...prev, [pack.id]: res }))
+          } else {
+            setFailedEmojiPackIds((prev) => ({ ...prev, [pack.id]: true }))
+          }
+        })
+        .finally(() => {
+          setLoadingEmojiPackIds((prev) => {
+            if (!prev[pack.id]) return prev
+            const next = { ...prev }
+            delete next[pack.id]
+            return next
+          })
+        })
+    },
+    [accountId]
+  )
+
+  const handlePackDetailsLoaded = useCallback((setId: string, details: StickerSetItem) => {
+    if (details.isEmoji) {
+      setCachedEmojiSetDetails((prev) => (prev[setId] ? prev : { ...prev, [setId]: details }))
+    } else {
+      setCachedStickerSetDetails((prev) => (prev[setId] ? prev : { ...prev, [setId]: details }))
+    }
+  }, [])
 
   const handleSelectPack = (packId: string) => {
     setActiveEmojiSetId(packId)
@@ -493,27 +1110,23 @@ export const MediaPickerDrawer: React.FC<MediaPickerDrawerProps> = ({
       return
     }
 
-    if (!cachedEmojiSetDetails[packId]) {
-      const target = customEmojiSets.find((s) => s.id === packId)
-      if (target && window.guidegram?.getStickerSet) {
-        window.guidegram
-          .getStickerSet(accountId, target.id, target.accessHash)
-          .then((res) => {
-            if (res) {
-              setCachedEmojiSetDetails((prev) => ({ ...prev, [packId]: res }))
-            }
-          })
-          .catch(() => {})
-      }
+    const target = customEmojiSets.find((s) => s.id === packId)
+    if (target && !cachedEmojiSetDetails[packId]) {
+      ensureEmojiPackLoaded(target, true)
     }
 
     const el = emojiScrollRef.current?.querySelector(`#emoji-pack-${packId}`)
     el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
-  // 1. Fetch Installed Custom Emoji Packs for the Telegram Account
+  // 1. Fetch Installed Custom Emoji Packs for the Telegram Account (cached per accountId)
   useEffect(() => {
     if (!isOpen || !accountId || activeTab !== 'emoji') return
+    const cached = installedEmojiSetsCache.get(accountId)
+    if (cached && cached.length > 0) {
+      if (customEmojiSets.length === 0) setCustomEmojiSets(cached)
+      return
+    }
     if (customEmojiSets.length > 0) return
 
     setLoadingEmojiSets(true)
@@ -521,101 +1134,107 @@ export const MediaPickerDrawer: React.FC<MediaPickerDrawerProps> = ({
       window.guidegram
         .getInstalledEmojiSets(accountId)
         .then((sets) => {
-          setCustomEmojiSets(sets || [])
-          if (sets && sets.length > 0 && !activeEmojiSetId) {
-            setActiveEmojiSetId(sets[0].id)
+          const list = sets || []
+          if (list.length > 0) installedEmojiSetsCache.set(accountId, list)
+          setCustomEmojiSets(list)
+          if (list.length > 0) {
+            setActiveEmojiSetId((prev) => prev || list[0].id)
           }
         })
         .catch(() => {})
         .finally(() => setLoadingEmojiSets(false))
+    } else {
+      setLoadingEmojiSets(false)
     }
   }, [isOpen, accountId, activeTab, customEmojiSets.length])
 
-  // Load details for top custom emoji packs
-  useEffect(() => {
-    if (!isOpen || !accountId || customEmojiSets.length === 0) return
-    const targetSets = customEmojiSets.slice(0, 6)
-    targetSets.forEach((set) => {
-      if (cachedEmojiSetDetails[set.id]) return
-      if (window.guidegram?.getStickerSet) {
-        window.guidegram.getStickerSet(accountId, set.id, set.accessHash).then((res) => {
-          if (res) {
-            setCachedEmojiSetDetails((prev) => ({ ...prev, [set.id]: res }))
-          }
-        }).catch(() => {})
-      }
-    })
-  }, [isOpen, accountId, customEmojiSets, cachedEmojiSetDetails])
-
-  // Load active custom emoji pack details if not loaded
+  // Load active custom emoji pack details if selected directly
   useEffect(() => {
     if (!isOpen || !accountId || !activeEmojiSetId || activeEmojiSetId === 'standard') return
     if (cachedEmojiSetDetails[activeEmojiSetId]) return
 
     const target = customEmojiSets.find((s) => s.id === activeEmojiSetId)
     if (!target) return
+    ensureEmojiPackLoaded(target)
+  }, [isOpen, accountId, activeEmojiSetId, customEmojiSets, ensureEmojiPackLoaded])
 
-    if (window.guidegram?.getStickerSet) {
-      window.guidegram.getStickerSet(accountId, target.id, target.accessHash).then((res) => {
-        if (res) {
-          setCachedEmojiSetDetails((prev) => ({ ...prev, [activeEmojiSetId]: res }))
-        }
-      }).catch(() => {})
-    }
-  }, [isOpen, accountId, activeEmojiSetId, customEmojiSets, cachedEmojiSetDetails])
-
-  // 2. Fetch Installed Sticker Packs & Recent Stickers
+  // 2. Fetch Installed Sticker Packs & Recent Stickers (cached per accountId)
   useEffect(() => {
     if (!isOpen || !accountId || activeTab !== 'stickers') return
 
-    // Load recent stickers
-    if (recentStickers.length === 0 && window.guidegram?.getRecentStickers) {
+    const cachedRecent = recentStickersCache.get(accountId)
+    if (cachedRecent && recentStickers.length === 0) {
+      setRecentStickers(cachedRecent)
+    } else if (!cachedRecent && recentStickers.length === 0 && window.guidegram?.getRecentStickers) {
       window.guidegram.getRecentStickers(accountId).then((list) => {
-        if (list) setRecentStickers(list)
+        if (list) {
+          recentStickersCache.set(accountId, list)
+          setRecentStickers(list)
+        }
       }).catch(() => {})
     }
 
-    // Load installed sticker packs
+    const cachedSets = installedStickerSetsCache.get(accountId)
+    if (cachedSets && cachedSets.length > 0) {
+      if (stickerSets.length === 0) setStickerSets(cachedSets)
+      return
+    }
     if (stickerSets.length === 0 && window.guidegram?.getInstalledStickerSets) {
       setLoadingStickerSets(true)
       window.guidegram
         .getInstalledStickerSets(accountId)
         .then((list) => {
-          setStickerSets(list || [])
-          if (list && list.length > 0 && !activeStickerSetId) {
+          const next = list || []
+          if (next.length > 0) installedStickerSetsCache.set(accountId, next)
+          setStickerSets(next)
+          if (next.length > 0 && !activeStickerSetId) {
             setActiveStickerSetId('recent')
           }
         })
         .catch(() => {})
         .finally(() => setLoadingStickerSets(false))
     }
-  }, [isOpen, accountId, activeTab, stickerSets.length, recentStickers.length])
+  }, [isOpen, accountId, activeTab, stickerSets.length, recentStickers.length, activeStickerSetId])
 
-  // Load active sticker pack details
+  // Load active sticker pack details (no cachedStickerSetDetails in deps; tracks attempted keys)
   useEffect(() => {
     if (!isOpen || !accountId || !activeStickerSetId || activeStickerSetId === 'recent') return
-    if (cachedStickerSetDetails[activeStickerSetId]) return
+    const cacheKey = `${accountId}_${activeStickerSetId}`
+    const memCached = stickerSetDetailsCache.get(cacheKey)
+    if (memCached?.stickers?.length) {
+      setCachedStickerSetDetails((prev) => (prev[activeStickerSetId] ? prev : { ...prev, [activeStickerSetId]: memCached }))
+      return
+    }
+    if (attemptedStickerSetKeys.has(cacheKey) && !inFlightStickerSetRequests.has(cacheKey)) return
 
     const targetSet = stickerSets.find((s) => s.id === activeStickerSetId)
     if (!targetSet) return
 
+    let active = true
     setLoadingStickerDetails(true)
-    if (window.guidegram?.getStickerSet) {
-      window.guidegram
-        .getStickerSet(accountId, targetSet.id, targetSet.accessHash)
-        .then((detailed) => {
-          if (detailed) {
-            setCachedStickerSetDetails((prev) => ({ ...prev, [activeStickerSetId]: detailed }))
-          }
-        })
-        .catch(() => {})
-        .finally(() => setLoadingStickerDetails(false))
-    }
-  }, [isOpen, accountId, activeStickerSetId, stickerSets, cachedStickerSetDetails])
+    fetchStickerSetDetails(accountId, targetSet)
+      .then((detailed) => {
+        if (active && detailed) {
+          setCachedStickerSetDetails((prev) => ({ ...prev, [activeStickerSetId]: detailed }))
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingStickerDetails(false)
+      })
 
-  // 3. Fetch Saved GIFs
+    return () => {
+      active = false
+    }
+  }, [isOpen, accountId, activeStickerSetId, stickerSets])
+
+  // 3. Fetch Saved GIFs (cached per accountId)
   useEffect(() => {
     if (!isOpen || !accountId || activeTab !== 'gifs') return
+    const cached = savedGifsCache.get(accountId)
+    if (cached && cached.length > 0) {
+      if (savedGifs.length === 0) setSavedGifs(cached)
+      return
+    }
     if (savedGifs.length > 0) return
 
     setLoadingGifs(true)
@@ -623,10 +1242,14 @@ export const MediaPickerDrawer: React.FC<MediaPickerDrawerProps> = ({
       window.guidegram
         .getSavedGifs(accountId)
         .then((gifs) => {
-          setSavedGifs(gifs || [])
+          const list = gifs || []
+          if (list.length > 0) savedGifsCache.set(accountId, list)
+          setSavedGifs(list)
         })
         .catch(() => {})
         .finally(() => setLoadingGifs(false))
+    } else {
+      setLoadingGifs(false)
     }
   }, [isOpen, accountId, activeTab, savedGifs.length])
 
@@ -640,15 +1263,16 @@ export const MediaPickerDrawer: React.FC<MediaPickerDrawerProps> = ({
 
   return (
     <motion.div
+      ref={drawerRef}
       initial={{ opacity: 0, scale: 0.94, y: 16 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
       exit={{ opacity: 0, scale: 0.94, y: 16 }}
       transition={{ type: 'spring', damping: 25, stiffness: 380 }}
-      className="absolute bottom-16 left-4 z-40 w-80 sm:w-[420px] h-[480px] rounded-2xl bg-dark-900/95 border border-white/10 shadow-2xl backdrop-blur-xl flex flex-col overflow-hidden select-none"
+      className="absolute bottom-16 left-4 z-40 w-80 sm:w-[420px] h-[min(480px,calc(100%-5.5rem))] max-h-[calc(100%-5.5rem)] rounded-2xl bg-dark-900/95 border border-white/10 shadow-2xl backdrop-blur-xl flex flex-col overflow-hidden select-none"
       onClick={(e) => e.stopPropagation()}
     >
       {/* Top Header with Telegram-style Navigation Tabs (Emoji | Stickers | GIFs) */}
-      <div className="px-3 py-2 border-b border-white/5 flex items-center justify-between bg-dark-850/90">
+      <div className="px-3 py-2 border-b border-white/5 flex items-center justify-between bg-dark-850/90 shrink-0">
         <div className="flex items-center gap-1 bg-dark-800 p-0.5 rounded-xl border border-white/5">
           <button
             type="button"
@@ -691,6 +1315,7 @@ export const MediaPickerDrawer: React.FC<MediaPickerDrawerProps> = ({
         <button
           type="button"
           onClick={onClose}
+          aria-label="Close drawer"
           className="p-1.5 text-gray-400 hover:text-white rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
           title="Close drawer"
         >
@@ -731,45 +1356,20 @@ export const MediaPickerDrawer: React.FC<MediaPickerDrawerProps> = ({
             {/* 1. Installed Custom Emoji Packs */}
             {customEmojiSets.length > 0 && !searchQuery && (
               <div className="space-y-4">
-                {customEmojiSets.map((pack) => {
-                  const details = cachedEmojiSetDetails[pack.id]
-                  const emojis = details?.stickers || []
-                  return (
-                    <div key={pack.id} id={`emoji-pack-${pack.id}`} className="space-y-1.5 scroll-mt-2">
-                      <div className="flex items-center justify-between text-xs font-bold text-amber-300/90 px-1">
-                        <div className="flex items-center gap-1.5 truncate">
-                          <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400 shrink-0" />
-                          <span className="truncate">{pack.title}</span>
-                          <span className="text-[10px] text-gray-400 font-normal">({pack.count})</span>
-                        </div>
-                        <span className="text-[9px] bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded font-mono">
-                          PREMIUM
-                        </span>
-                      </div>
-
-                      {emojis.length > 0 ? (
-                        <div className="grid grid-cols-8 gap-1">
-                          {emojis.map((stk) => (
-                            <MediaItemThumbnail
-                              key={stk.id}
-                              accountId={accountId}
-                              item={stk}
-                              sizeClass="w-9 h-9 sm:w-10 sm:h-10 p-1"
-                              onClick={() => {
-                                handlePickEmoji(stk.emoticon || '⭐', stk.id)
-                              }}
-                            />
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="py-4 text-center text-[11px] text-gray-500 flex items-center justify-center gap-2">
-                          <RefreshCw className="w-3 h-3 animate-spin text-amber-400" />
-                          <span>Loading custom emojis...</span>
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
+                {customEmojiSets.map((pack, idx) => (
+                  <EmojiPackSection
+                    key={pack.id}
+                    accountId={accountId}
+                    pack={pack}
+                    details={cachedEmojiSetDetails[pack.id]}
+                    index={idx}
+                    scrollRootRef={emojiScrollRef}
+                    isLoading={Boolean(loadingEmojiPackIds[pack.id])}
+                    hasFailed={Boolean(failedEmojiPackIds[pack.id])}
+                    onEnsureLoaded={ensureEmojiPackLoaded}
+                    onPickEmoji={handlePickEmoji}
+                  />
+                ))}
               </div>
             )}
 
@@ -829,7 +1429,7 @@ export const MediaPickerDrawer: React.FC<MediaPickerDrawerProps> = ({
 
           {/* Bottom Dock for Custom Emoji Packs (Matching Telegram Desktop) */}
           {customEmojiSets.length > 0 && (
-            <div className="p-2 border-t border-white/5 bg-dark-950 flex items-center gap-1.5 overflow-x-auto scrollbar-none">
+            <div className="p-2 border-t border-white/5 bg-dark-950 flex items-center gap-1.5 overflow-x-auto scrollbar-none shrink-0">
               <button
                 type="button"
                 onClick={() => handleSelectPack('standard')}
@@ -851,6 +1451,7 @@ export const MediaPickerDrawer: React.FC<MediaPickerDrawerProps> = ({
                   cachedDetails={cachedEmojiSetDetails[pack.id]}
                   isSelected={activeEmojiSetId === pack.id}
                   onClick={() => handleSelectPack(pack.id)}
+                  onDetailsLoaded={handlePackDetailsLoaded}
                 />
               ))}
             </div>
@@ -864,7 +1465,7 @@ export const MediaPickerDrawer: React.FC<MediaPickerDrawerProps> = ({
       {activeTab === 'stickers' && (
         <div className="flex-1 flex flex-col overflow-hidden">
           {/* Active Pack Title & Info */}
-          <div className="px-3.5 py-2 border-b border-white/5 flex items-center justify-between text-xs bg-dark-850/40">
+          <div className="px-3.5 py-2 border-b border-white/5 flex items-center justify-between text-xs bg-dark-850/40 shrink-0">
             <div className="flex items-center gap-2">
               {activeStickerSetId === 'recent' ? (
                 <>
@@ -908,10 +1509,7 @@ export const MediaPickerDrawer: React.FC<MediaPickerDrawerProps> = ({
                           key={stk.id}
                           accountId={accountId}
                           item={stk}
-                          onClick={() => {
-                            onSelectSticker(stk)
-                            onClose()
-                          }}
+                          onClick={() => onSelectSticker(stk)}
                         />
                       ))}
                     </div>
@@ -934,10 +1532,7 @@ export const MediaPickerDrawer: React.FC<MediaPickerDrawerProps> = ({
                     key={stk.id}
                     accountId={accountId}
                     item={stk}
-                    onClick={() => {
-                      onSelectSticker(stk)
-                      onClose()
-                    }}
+                    onClick={() => onSelectSticker(stk)}
                   />
                 ))}
               </div>
@@ -949,7 +1544,7 @@ export const MediaPickerDrawer: React.FC<MediaPickerDrawerProps> = ({
           </div>
 
           {/* Bottom Dock with Real Pack Covers (Matching Telegram Desktop) */}
-          <div className="p-2 border-t border-white/5 bg-dark-950 flex items-center gap-1.5 overflow-x-auto scrollbar-none">
+          <div className="p-2 border-t border-white/5 bg-dark-950 flex items-center gap-1.5 overflow-x-auto scrollbar-none shrink-0">
             {/* Clock button for Recently Used */}
             <button
               type="button"
@@ -970,8 +1565,10 @@ export const MediaPickerDrawer: React.FC<MediaPickerDrawerProps> = ({
                 key={set.id}
                 accountId={accountId}
                 set={set}
+                cachedDetails={cachedStickerSetDetails[set.id]}
                 isSelected={activeStickerSetId === set.id}
                 onClick={() => setActiveStickerSetId(set.id)}
+                onDetailsLoaded={handlePackDetailsLoaded}
               />
             ))}
           </div>
@@ -984,7 +1581,7 @@ export const MediaPickerDrawer: React.FC<MediaPickerDrawerProps> = ({
       {activeTab === 'gifs' && (
         <div className="flex-1 flex flex-col overflow-hidden">
           {/* GIFs Header */}
-          <div className="px-3.5 py-2 border-b border-white/5 flex items-center justify-between text-xs bg-dark-850/40">
+          <div className="px-3.5 py-2 border-b border-white/5 flex items-center justify-between text-xs bg-dark-850/40 shrink-0">
             <div className="flex items-center gap-2">
               <Film className="w-3.5 h-3.5 text-primary-400" />
               <span className="font-semibold text-white">Saved GIFs</span>
@@ -1018,7 +1615,6 @@ export const MediaPickerDrawer: React.FC<MediaPickerDrawerProps> = ({
                       if (onSelectGif) {
                         onSelectGif(gif)
                       }
-                      onClose()
                     }}
                   />
                 ))}

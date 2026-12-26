@@ -470,6 +470,7 @@ export class SessionStore {
     }
 
     scanDir(path.join(this.dataDir, 'media'))
+    scanDir(path.join(this.dataDir, 'media_cache'))
     scanDir(path.join(this.dataDir, 'temp'))
 
     const formattedSize =
@@ -485,8 +486,47 @@ export class SessionStore {
   }
 
   public enforceMediaQuota(maxBytes?: number): QuotaEnforcementResult {
-    const mediaDir = path.join(this.dataDir, 'media')
-    return MediaCacheManager.enforceQuota(mediaDir, maxBytes)
+    const quotaLimit = maxBytes ?? MediaCacheManager.DEFAULT_MAX_QUOTA_BYTES
+    const cacheDirs = [
+      path.join(this.dataDir, 'media'),
+      path.join(this.dataDir, 'media_cache'),
+      path.join(this.dataDir, 'temp'),
+    ]
+    const allFiles = cacheDirs.flatMap((dir) => MediaCacheManager.scanCacheFiles(dir))
+    let totalBytes = allFiles.reduce((acc, f) => acc + f.size, 0)
+
+    if (totalBytes <= quotaLimit) {
+      return {
+        evictedFiles: 0,
+        freedBytes: 0,
+        remainingBytes: totalBytes,
+        totalFiles: allFiles.length,
+      }
+    }
+
+    allFiles.sort((a, b) => a.lastAccessed - b.lastAccessed)
+    const targetCeiling = Math.floor(quotaLimit * 0.8)
+    let evictedFiles = 0
+    let freedBytes = 0
+
+    for (const file of allFiles) {
+      if (totalBytes <= targetCeiling) break
+      try {
+        if (fs.existsSync(file.filePath)) {
+          fs.unlinkSync(file.filePath)
+          evictedFiles++
+          freedBytes += file.size
+          totalBytes -= file.size
+        }
+      } catch {}
+    }
+
+    return {
+      evictedFiles,
+      freedBytes,
+      remainingBytes: totalBytes,
+      totalFiles: allFiles.length - evictedFiles,
+    }
   }
 
   public clearCache(): { clearedBytes: number; clearedFiles: number } {
@@ -519,6 +559,7 @@ export class SessionStore {
     }
 
     cleanDir(path.join(this.dataDir, 'media'))
+    cleanDir(path.join(this.dataDir, 'media_cache'))
     cleanDir(path.join(this.dataDir, 'temp'))
 
     return { clearedBytes, clearedFiles }

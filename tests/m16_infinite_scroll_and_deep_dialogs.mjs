@@ -95,7 +95,7 @@ assert(
   'ChatList.tsx must declare onLoadMoreDialogs and isLoadingMoreDialogs props'
 )
 assert(
-  chatListSrc.includes('el.scrollTop + el.clientHeight >= el.scrollHeight - 180'),
+  /el\.scrollTop\s*\+\s*el\.clientHeight\s*>=\s*el\.scrollHeight\s*-\s*(?:180|240)/.test(chatListSrc),
   'ChatList.tsx must trigger onLoadMoreDialogs when reaching bottom of chat list'
 )
 assert(
@@ -116,7 +116,8 @@ assert(
 )
 assert(
   appSrc.includes('handleLoadMoreDialogs') &&
-  appSrc.includes('offsetDate = lastDialog?.lastMessageDate'),
+  (appSrc.includes('offsetDate = lastDialog?.lastMessageDate') ||
+    appSrc.includes('rawOffsetDate = lastDialog?.lastMessageDate')),
   'App.tsx must implement handleLoadMoreDialogs with lastDialog offsetDate'
 )
 assert(

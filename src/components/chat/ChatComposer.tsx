@@ -43,8 +43,8 @@ export interface ChatComposerProps {
   inputText: string
   setInputText: React.Dispatch<React.SetStateAction<string>>
   isInputDirtyRef: React.MutableRefObject<boolean>
-  pendingCustomEmojis: Array<{ id: string; documentId: string; emoticon: string }>
-  setPendingCustomEmojis: React.Dispatch<React.SetStateAction<Array<{ id: string; documentId: string; emoticon: string }>>>
+  pendingCustomEmojis: Array<{ id: string; documentId: string; emoticon: string; offset?: number; length?: number }>
+  setPendingCustomEmojis: React.Dispatch<React.SetStateAction<Array<{ id: string; documentId: string; emoticon: string; offset?: number; length?: number }>>>
   replyMessage: MessageItem | null
   setReplyMessage: React.Dispatch<React.SetStateAction<MessageItem | null>>
   editingMessage: MessageItem | null
@@ -209,7 +209,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = (p) => {
                   <button type="button" disabled={!p.canSendMedia} aria-label="Attach Photo, Video or Document" onClick={() => p.canSendMedia && p.setIsAttachMenuOpen((v) => !v)} className={`w-10 h-10 rounded-2xl border transition-all duration-150 active:scale-95 shrink-0 flex items-center justify-center ${!p.canSendMedia ? 'opacity-30 cursor-not-allowed text-gray-600 border-transparent' : p.isAttachMenuOpen ? 'text-primary-400 bg-primary-500/15 border-primary-500/35 cursor-pointer' : 'text-gray-400 hover:text-gray-100 bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.07] cursor-pointer'}`} title={!p.canSendMedia ? 'Sending media is restricted in this group' : 'Attach Photo, Video or Document'}><Paperclip className="w-4 h-4" /></button>
                 </div>
 
-                <button type="button" disabled={!p.canSendStickers} aria-label="Emojis, Stickers & Animated Packs" onClick={() => p.canSendStickers && p.setIsStickerDrawerOpen((v) => !v)} className={`w-10 h-10 rounded-2xl border transition-all duration-150 active:scale-95 shrink-0 flex items-center justify-center ${!p.canSendStickers ? 'opacity-30 cursor-not-allowed text-gray-600 border-transparent' : p.isStickerDrawerOpen ? 'text-accent-violet bg-accent-violet/15 border-accent-violet/35 cursor-pointer' : 'text-gray-400 hover:text-accent-violet bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.07] cursor-pointer'}`} title={!p.canSendStickers ? 'Sending stickers/emojis is restricted in this group' : 'Emojis, Stickers & Animated Packs'}><Smile className="w-4 h-4" /></button>
+                <button type="button" data-media-picker-toggle="true" disabled={!p.canSendStickers} aria-label="Emojis, Stickers & Animated Packs" onClick={() => p.canSendStickers && p.setIsStickerDrawerOpen((v) => !v)} className={`w-10 h-10 rounded-2xl border transition-all duration-150 active:scale-95 shrink-0 flex items-center justify-center ${!p.canSendStickers ? 'opacity-30 cursor-not-allowed text-gray-600 border-transparent' : p.isStickerDrawerOpen ? 'text-accent-violet bg-accent-violet/15 border-accent-violet/35 cursor-pointer' : 'text-gray-400 hover:text-accent-violet bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.07] cursor-pointer'}`} title={!p.canSendStickers ? 'Sending stickers/emojis is restricted in this group' : 'Emojis, Stickers & Animated Packs'}><Smile className="w-4 h-4" /></button>
 
                 <div className="flex-1 min-h-[42px] gg-composer-capsule rounded-2xl px-3.5 py-2 flex items-center relative">
                   <FloatingFormatToolbar formatBar={formatBar} isFormatAiOpen={isFormatAiOpen} setIsFormatAiOpen={setIsFormatAiOpen} onApplyFormat={applyTextFormat} onAiTransform={handleAiTransform} onClose={() => { setFormatBar({ visible: false, start: 0, end: 0, selectedText: '' }); setIsFormatAiOpen(false) }} />
@@ -245,8 +245,39 @@ export const ChatComposer: React.FC<ChatComposerProps> = (p) => {
                     style={{ maxHeight: '160px', direction: isInputRtl ? 'rtl' : 'ltr', textAlign: isInputRtl ? 'right' : 'left', outline: 'none', boxShadow: 'none', border: 'none' }}
                     onPaste={p.onPaste}
                     onChange={(e) => {
+                      const prevVal = p.inputText
                       const val = e.target.value; p.isInputDirtyRef.current = true; p.setInputText(val)
-                      if (!val) p.setPendingCustomEmojis([])
+                      if (!val) {
+                        p.setPendingCustomEmojis([])
+                      } else if (p.pendingCustomEmojis.length > 0 && prevVal !== val) {
+                        let prefix = 0
+                        const minLen = Math.min(prevVal.length, val.length)
+                        while (prefix < minLen && prevVal[prefix] === val[prefix]) prefix++
+                        let prevSuffix = prevVal.length
+                        let nextSuffix = val.length
+                        while (prevSuffix > prefix && nextSuffix > prefix && prevVal[prevSuffix - 1] === val[nextSuffix - 1]) {
+                          prevSuffix--
+                          nextSuffix--
+                        }
+                        const delta = nextSuffix - prevSuffix
+                        p.setPendingCustomEmojis((prev) =>
+                          prev.flatMap((ce) => {
+                            if (typeof ce.offset !== 'number') return [ce]
+                            const len = ce.length ?? ce.emoticon.length
+                            const ceEnd = ce.offset + len
+                            if (ceEnd <= prefix) {
+                              return val.slice(ce.offset, ceEnd) === ce.emoticon ? [ce] : []
+                            }
+                            if (ce.offset >= prevSuffix) {
+                              const nextOffset = ce.offset + delta
+                              return nextOffset >= 0 && val.slice(nextOffset, nextOffset + len) === ce.emoticon
+                                ? [{ ...ce, offset: nextOffset }]
+                                : []
+                            }
+                            return []
+                          })
+                        )
+                      }
                       if (val.trim() && chat && Date.now() - lastTypingSentRef.current > 3000) { lastTypingSentRef.current = Date.now(); window.guidegram.sendTyping(chat.accountId, chat.id, 'typing').catch(() => {}) }
                       p.setQuickReplyQuery(val.startsWith('/') && !val.includes(' ') && val.length <= 32 ? val : null)
                       const inlineMatch = val.match(/^@([a-zA-Z0-9_]{3,32})\s(.*)$/)
@@ -261,8 +292,9 @@ export const ChatComposer: React.FC<ChatComposerProps> = (p) => {
                         if (e.key === 'b' || e.key === 'B') { e.preventDefault(); applyTextFormat('**'); return }
                         if (e.key === 'i' || e.key === 'I' || e.key === 'u' || e.key === 'U') { e.preventDefault(); applyTextFormat('__'); return }
                       }
-                      if (e.key === 'Escape' && p.editingMessage) { e.preventDefault(); p.onCancelEdit(); return }
-                      if (e.key === 'Escape' && p.replyMessage) { e.preventDefault(); p.setReplyMessage(null); return }
+                      if (e.key === 'Escape' && p.editingMessage && !p.isScheduleModalOpen && !p.isSendMenuOpen && !p.isStickerDrawerOpen && !p.isAttachMenuOpen) {
+                        e.preventDefault(); e.stopPropagation(); p.onCancelEdit(); return
+                      }
                       if (e.key === 'Enter' && !e.shiftKey && !(e.nativeEvent as any).isComposing) { e.preventDefault(); p.onSend() }
                     }}
                     className="no-focus-outline w-full bg-transparent text-xs text-gray-100 placeholder-gray-500 resize-none outline-none leading-relaxed"

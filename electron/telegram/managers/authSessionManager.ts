@@ -150,25 +150,29 @@ export const authSessionMethods = {
             Logger.warn(`[AccountManager] startUpdatesLoop warning for ${updatedInfo.id}:`, updErr)
           }
 
+          let catchUpPromise: Promise<void> = Promise.resolve()
           try {
             if (typeof (client as any).updates?.catchUp === 'function') {
-              Promise.resolve((client as any).updates.catchUp())
-                .catch((catchErr) => {
-                  Logger.warn(`[AccountManager] updates.catchUp error for ${updatedInfo.id}:`, catchErr)
-                })
-                .finally(() => {
-                  setTimeout(() => {
-                    this.catchingUpAccounts.delete(updatedInfo.id)
-                  }, 2000)
-                })
-            } else {
-              setTimeout(() => {
-                this.catchingUpAccounts.delete(updatedInfo.id)
-              }, 3000)
+              catchUpPromise = Promise.resolve((client as any).updates.catchUp()).catch((catchErr) => {
+                Logger.warn(`[AccountManager] updates.catchUp error for ${updatedInfo.id}:`, catchErr)
+              })
             }
           } catch (catchErr) {
-            this.catchingUpAccounts.delete(updatedInfo.id)
             Logger.warn(`[AccountManager] updates.catchUp error for ${updatedInfo.id}:`, catchErr)
+          }
+
+          const safetyCatchUpTimer = setTimeout(() => {
+            this.catchingUpAccounts.delete(updatedInfo.id)
+          }, 25_000)
+          if (safetyCatchUpTimer.unref) safetyCatchUpTimer.unref()
+
+          const finishCatchUp = () => {
+            clearTimeout(safetyCatchUpTimer)
+            this.catchingUpAccounts.delete(updatedInfo.id)
+          }
+
+          if (isBot) {
+            void catchUpPromise.finally(finishCatchUp)
           }
 
           if (!isBot && isPrimary) {
@@ -208,6 +212,9 @@ export const authSessionMethods = {
                   }
                 })
                 .catch(() => {})
+                .finally(() => {
+                  void catchUpPromise.finally(finishCatchUp)
+                })
             }, dialogSyncDelayMs)
             if (dialogSyncTimer.unref) dialogSyncTimer.unref()
 
@@ -284,16 +291,21 @@ export const authSessionMethods = {
       throw new Error(`Account ${accountId} not found in saved accounts.`)
     }
 
-    const connectingInfo: AccountInfo = { ...savedAcc, status: 'connecting' }
     const existing = this.clients.get(accountId)
-    this.clients.set(accountId, { ...existing, info: connectingInfo })
+    if (keyedMutex.isLocked(accountId) && existing?.info?.status === 'connecting') {
+      return this.connectSavedAccount(savedAcc)
+    }
+
+    const connectingInfo: AccountInfo = { ...savedAcc, status: 'connecting' }
+    const oldClient = existing?.client
+    this.clients.set(accountId, { info: connectingInfo })
     this.onEventCallback?.('telegram:account-updated', { account: connectingInfo })
 
-    if (existing?.client) {
+    if (oldClient) {
       try {
-        existing.client.stopUpdatesLoop?.()
-        await existing.client.disconnect().catch(() => {})
-        await existing.client.destroy?.().catch(() => {})
+        oldClient.stopUpdatesLoop?.()
+        await oldClient.disconnect().catch(() => {})
+        await oldClient.destroy?.().catch(() => {})
       } catch (_) {}
     }
 

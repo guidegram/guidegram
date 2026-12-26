@@ -1,7 +1,7 @@
 import { TelegramClient } from '@mtcute/node'
 import { Logger } from '../logger'
 import { swrCache } from '../../swrCache'
-import { formatEntityName } from '../helpers/peerHelpers'
+import { formatEntityName, isPeerMatch } from '../helpers/peerHelpers'
 import { parseMtprotoEntities, parseMtprotoReplyMarkup } from '../helpers/entityRichHelpers'
 import { extractExtraMediaInfo } from '../helpers/actionPollHelpers'
 import { extractRichMessagePayload, parseMarkdownTable } from '../helpers/richBlockHelpers'
@@ -183,7 +183,7 @@ export function attachMessageLifecycleHandlers(
             if (cached && cached.length > 0) {
               let changed = false
               const next = cached.map((d) => {
-                if (d.id === peerId || peerId.endsWith(d.id) || d.id.endsWith(peerId)) {
+                if (d.id === peerId || isPeerMatch(d.id, peerId)) {
                   changed = true
                   return {
                     ...d,
@@ -207,7 +207,7 @@ export function attachMessageLifecycleHandlers(
             if (cached && cached.length > 0) {
               let changed = false
               const next = cached.map((d) => {
-                if (d.id === peerId || peerId.endsWith(d.id) || d.id.endsWith(peerId)) {
+                if (d.id === peerId || isPeerMatch(d.id, peerId)) {
                   const prevMax = d.readInboxMaxId || 0
                   const nextMax = maxId > 0 ? Math.max(prevMax, maxId) : prevMax
                   if (d.unreadCount !== nextCount || nextMax !== prevMax) {

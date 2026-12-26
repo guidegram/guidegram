@@ -12,8 +12,10 @@ assert.ok(
   'App.tsx should check !message?.isOutgoing for new dialog creation'
 )
 assert.ok(
-  appTsx.includes('chatId !== activeChatId && !message?.isOutgoing'),
-  'App.tsx should check !message?.isOutgoing before incrementing unreadCount'
+  appTsx.includes('activeChatIdRef.current') &&
+    appTsx.includes('isPeerMatch(String(chatId), String(activeChatIdRef.current))') &&
+    appTsx.includes('!isSaved && !isCurrentActiveChat && !message?.isOutgoing'),
+  'App.tsx should guard unreadCount increments with activeChatIdRef, isPeerMatch, and !message?.isOutgoing'
 )
 console.log('✓ Check 1 passed: App.tsx ignores outgoing messages for unreadCount')
 

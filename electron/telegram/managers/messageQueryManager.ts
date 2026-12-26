@@ -115,12 +115,27 @@ export const messageQueryMethods = {
 
       if ((!offsetId || offsetId === 0) && rawMessages.length > 0) {
         try {
-          const topRaw = rawMessages[0]
+          let topRaw: any = null
+          let topRawDateMs = -1
+          for (const m of rawMessages) {
+            if (!m || !m.id) continue
+            const mDateMs = m.date
+              ? (typeof m.date.getTime === 'function' ? m.date.getTime() : (m.date < 1e11 ? m.date * 1000 : m.date))
+              : 0
+            if (
+              !topRaw ||
+              mDateMs > topRawDateMs ||
+              (mDateMs === topRawDateMs && m.id > topRaw.id)
+            ) {
+              topRaw = m
+              topRawDateMs = mDateMs
+            }
+          }
           if (topRaw && topRaw.id) {
             const cached = this.store.loadDialogsCache(accountId) || []
             const idx = cached.findIndex((d) => d.id === chatId || isPeerMatch(d.id, chatId))
             if (idx >= 0) {
-              const topDateMs = topRaw.date ? (typeof topRaw.date.getTime === 'function' ? topRaw.date.getTime() : (topRaw.date < 1e11 ? topRaw.date * 1000 : topRaw.date)) : Date.now()
+              const topDateMs = topRawDateMs > 0 ? topRawDateMs : Date.now()
               const curDateMs = (cached[idx].lastMessageDate || 0) < 1e11 ? (cached[idx].lastMessageDate || 0) * 1000 : (cached[idx].lastMessageDate || 0)
               if (topDateMs >= curDateMs || (topRaw.id && (!cached[idx].lastMessageId || topRaw.id >= cached[idx].lastMessageId))) {
                 const contactName = this.getContactName(accountId, chatId)

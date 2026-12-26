@@ -1,96 +1,235 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DialogItem, MessageItem } from '../../../types/telegram'
 import { useI18n } from '../../../i18n'
+
+const MAX_MEDIA_LRU_ENTRIES = 80
+
+function getChatPrefix(accountId?: string | null, chatId?: string | null): string {
+  return accountId && chatId ? `${accountId}_${chatId}` : ''
+}
+
+function buildScopedMediaKey(accountId: string, chatId: string, msgId: number, thumb: boolean): string {
+  return thumb ? `${accountId}_${chatId}_${msgId}_thumb` : `${accountId}_${chatId}_${msgId}`
+}
+
+function projectChatMediaMap(lru: Map<string, string>, chatPrefix: string): Record<string, string> {
+  if (!chatPrefix) return {}
+  const prefixWithSep = `${chatPrefix}_`
+  const result: Record<string, string> = {}
+  for (const [key, value] of lru.entries()) {
+    if (key.startsWith(prefixWithSep)) {
+      const localKey = key.slice(prefixWithSep.length)
+      result[key] = value
+      if (localKey) result[localKey] = value
+    }
+  }
+  return result
+}
 
 export function useMediaLoader(
   chat: DialogItem | null,
   showToast: (message: string, variant?: 'success' | 'error') => void
 ) {
   const { t } = useI18n()
+  const activeChatPrefix = getChatPrefix(chat?.accountId, chat?.id)
+  const activeChatPrefixRef = useRef(activeChatPrefix)
+  activeChatPrefixRef.current = activeChatPrefix
+
+  const mediaLruRef = useRef<Map<string, string>>(new Map())
   const [downloadedMedia, setDownloadedMedia] = useState<Record<string, string>>({})
+  const [stateChatPrefix, setStateChatPrefix] = useState(activeChatPrefix)
   const [loadingMediaIds, setLoadingMediaIds] = useState<Record<string, boolean>>({})
   const [downloadProgress, setDownloadProgress] = useState<
     Record<number, { progress: number; bytesReceived: number; totalBytes?: number }>
   >({})
+  const failedScopedKeysRef = useRef<Set<string>>(new Set())
   const failedMediaKeysRef = useRef<Set<string>>(new Set())
+  const syncedFailedPrefixRef = useRef<string>(activeChatPrefix)
   const inFlightMediaPromisesRef = useRef<Record<string, Promise<string | null>>>({})
   const autoDownloadedIdsRef = useRef<Set<string | number>>(new Set())
 
+  const syncFailedMediaKeys = useCallback((chatPrefix: string) => {
+    const projected = failedMediaKeysRef.current
+    projected.clear()
+    if (!chatPrefix) return
+    const prefixWithSep = `${chatPrefix}_`
+    for (const key of failedScopedKeysRef.current) {
+      if (key.startsWith(prefixWithSep)) {
+        const localKey = key.slice(prefixWithSep.length)
+        projected.add(key)
+        if (localKey) projected.add(localKey)
+      }
+    }
+  }, [])
+
+  if (syncedFailedPrefixRef.current !== activeChatPrefix) {
+    syncedFailedPrefixRef.current = activeChatPrefix
+    syncFailedMediaKeys(activeChatPrefix)
+  }
+
+  const setLruEntry = useCallback((scopedKey: string, value: string) => {
+    const lru = mediaLruRef.current
+    if (lru.has(scopedKey)) lru.delete(scopedKey)
+    while (lru.size >= MAX_MEDIA_LRU_ENTRIES) {
+      const oldest = lru.keys().next().value
+      if (oldest === undefined) break
+      lru.delete(oldest)
+    }
+    lru.set(scopedKey, value)
+  }, [])
+
+  const getLruEntry = useCallback((scopedKey: string): string | undefined => {
+    const lru = mediaLruRef.current
+    const val = lru.get(scopedKey)
+    if (val !== undefined) {
+      lru.delete(scopedKey)
+      lru.set(scopedKey, val)
+    }
+    return val
+  }, [])
+
+  useEffect(() => {
+    setStateChatPrefix(activeChatPrefix)
+    setDownloadedMedia(projectChatMediaMap(mediaLruRef.current, activeChatPrefix))
+    setLoadingMediaIds({})
+    setDownloadProgress({})
+    autoDownloadedIdsRef.current.clear()
+    syncedFailedPrefixRef.current = activeChatPrefix
+    syncFailedMediaKeys(activeChatPrefix)
+  }, [activeChatPrefix, syncFailedMediaKeys])
+
+  const effectiveDownloadedMedia = useMemo(() => {
+    if (stateChatPrefix !== activeChatPrefix) {
+      return projectChatMediaMap(mediaLruRef.current, activeChatPrefix)
+    }
+    return downloadedMedia
+  }, [stateChatPrefix, activeChatPrefix, downloadedMedia])
+
+  const effectiveLoadingMediaIds = useMemo(() => {
+    return stateChatPrefix !== activeChatPrefix ? {} : loadingMediaIds
+  }, [stateChatPrefix, activeChatPrefix, loadingMediaIds])
+
   const requestMediaDownload = useCallback(
     async (msg: MessageItem, thumb = true, force = false): Promise<string | null> => {
-      const cacheKey = thumb ? `${msg.id}_thumb` : `${msg.id}`
+      const targetAccountId = msg.accountId || chat?.accountId
+      const targetChatId = msg.chatId || chat?.id
+      if (!targetAccountId || !targetChatId) return null
+
+      const msgScopePrefix = getChatPrefix(targetAccountId, targetChatId)
+      const scopedKey = buildScopedMediaKey(targetAccountId, targetChatId, msg.id, thumb)
+      const scopedFullKey = buildScopedMediaKey(targetAccountId, targetChatId, msg.id, false)
+      const localKey = thumb ? `${msg.id}_thumb` : `${msg.id}`
+
       if (force) {
-        failedMediaKeysRef.current.delete(cacheKey)
-        if (!thumb) failedMediaKeysRef.current.delete(`${msg.id}`)
+        failedScopedKeysRef.current.delete(scopedKey)
+        if (!thumb) failedScopedKeysRef.current.delete(scopedFullKey)
+        if (activeChatPrefixRef.current === msgScopePrefix) {
+          syncFailedMediaKeys(msgScopePrefix)
+        }
       }
-      if (downloadedMedia[cacheKey]) return downloadedMedia[cacheKey]
-      if (!thumb && downloadedMedia[msg.id]) return downloadedMedia[msg.id]
+
+      if (!force) {
+        const cachedScoped = getLruEntry(scopedKey)
+        if (cachedScoped) {
+          if (activeChatPrefixRef.current === msgScopePrefix && !effectiveDownloadedMedia[scopedKey]) {
+            setDownloadedMedia(projectChatMediaMap(mediaLruRef.current, msgScopePrefix))
+          }
+          return cachedScoped
+        }
+        if (!thumb) {
+          const cachedFull = getLruEntry(scopedFullKey)
+          if (cachedFull) {
+            if (activeChatPrefixRef.current === msgScopePrefix && !effectiveDownloadedMedia[scopedFullKey]) {
+              setDownloadedMedia(projectChatMediaMap(mediaLruRef.current, msgScopePrefix))
+            }
+            return cachedFull
+          }
+        }
+      }
 
       const existingPromise =
-        inFlightMediaPromisesRef.current[cacheKey] ||
-        (!thumb ? inFlightMediaPromisesRef.current[String(msg.id)] : undefined)
+        inFlightMediaPromisesRef.current[scopedKey] ||
+        (!thumb ? inFlightMediaPromisesRef.current[scopedFullKey] : undefined)
       if (existingPromise) return existingPromise
 
       if (
-        loadingMediaIds[cacheKey] ||
-        (!thumb && loadingMediaIds[msg.id]) ||
-        failedMediaKeysRef.current.has(cacheKey) ||
+        loadingMediaIds[scopedKey] ||
+        (!thumb && loadingMediaIds[scopedFullKey]) ||
+        (!force && failedScopedKeysRef.current.has(scopedKey)) ||
         !window.guidegram?.downloadMedia
       ) {
-        return downloadedMedia[cacheKey] || (!thumb ? downloadedMedia[msg.id] : null) || null
+        return !force
+          ? getLruEntry(scopedKey) || (!thumb ? getLruEntry(scopedFullKey) : null) || null
+          : null
       }
 
-      setLoadingMediaIds((prev) => ({
-        ...prev,
-        [cacheKey]: true,
-        ...(!thumb ? { [msg.id]: true } : {}),
-      }))
+      if (activeChatPrefixRef.current === msgScopePrefix) {
+        setLoadingMediaIds((prev) => ({
+          ...prev,
+          [scopedKey]: true,
+          [localKey]: true,
+          ...(!thumb ? { [scopedFullKey]: true, [String(msg.id)]: true } : {}),
+        }))
+      }
 
       const downloadPromise = (async () => {
         try {
-          const targetAccountId = msg.accountId || chat?.accountId
-          const targetChatId = msg.chatId || chat?.id
-          if (!targetAccountId || !targetChatId) throw new Error('Missing accountId or chatId')
           const dataUrl = await window.guidegram.downloadMedia(targetAccountId, targetChatId, msg.id, thumb)
           if (dataUrl) {
-            setDownloadedMedia((prev) => {
-              const next: Record<string, string> = {
-                ...prev,
-                [cacheKey]: dataUrl,
-                ...(!thumb ? { [msg.id]: dataUrl } : {}),
-              }
-              const keys = Object.keys(next)
-              if (keys.length > 80) {
-                for (const k of keys.slice(0, keys.length - 80)) delete next[k]
-              }
-              return next
-            })
-            failedMediaKeysRef.current.delete(cacheKey)
-            if (!thumb) failedMediaKeysRef.current.delete(`${msg.id}`)
+            setLruEntry(scopedKey, dataUrl)
+            if (activeChatPrefixRef.current === msgScopePrefix) {
+              setDownloadedMedia(projectChatMediaMap(mediaLruRef.current, msgScopePrefix))
+            }
+            failedScopedKeysRef.current.delete(scopedKey)
+            if (!thumb) failedScopedKeysRef.current.delete(scopedFullKey)
+            if (activeChatPrefixRef.current === msgScopePrefix) {
+              syncFailedMediaKeys(msgScopePrefix)
+            }
             return dataUrl
           } else {
-            if (thumb) failedMediaKeysRef.current.add(cacheKey)
+            failedScopedKeysRef.current.add(scopedKey)
+            if (activeChatPrefixRef.current === msgScopePrefix) {
+              syncFailedMediaKeys(msgScopePrefix)
+            }
             if (!thumb) showToast('Failed to load media. Click to retry.', 'error')
           }
         } catch (err: any) {
-          if (thumb) failedMediaKeysRef.current.add(cacheKey)
+          failedScopedKeysRef.current.add(scopedKey)
+          if (activeChatPrefixRef.current === msgScopePrefix) {
+            syncFailedMediaKeys(msgScopePrefix)
+          }
           if (!thumb) showToast(`Failed to load media: ${err?.message || 'Error'}`, 'error')
         } finally {
-          delete inFlightMediaPromisesRef.current[cacheKey]
-          setLoadingMediaIds((prev) => {
-            const next = { ...prev }
-            delete next[cacheKey]
-            if (!thumb) delete next[msg.id]
-            return next
-          })
+          delete inFlightMediaPromisesRef.current[scopedKey]
+          if (activeChatPrefixRef.current === msgScopePrefix) {
+            setLoadingMediaIds((prev) => {
+              const next = { ...prev }
+              delete next[scopedKey]
+              delete next[localKey]
+              if (!thumb) {
+                delete next[scopedFullKey]
+                delete next[String(msg.id)]
+              }
+              return next
+            })
+          }
         }
         return null
       })()
 
-      inFlightMediaPromisesRef.current[cacheKey] = downloadPromise
+      inFlightMediaPromisesRef.current[scopedKey] = downloadPromise
       return downloadPromise
     },
-    [chat, downloadedMedia, loadingMediaIds, showToast]
+    [
+      chat?.accountId,
+      chat?.id,
+      effectiveDownloadedMedia,
+      getLruEntry,
+      loadingMediaIds,
+      setLruEntry,
+      showToast,
+      syncFailedMediaKeys,
+    ]
   )
 
   const handleCancelDownload = useCallback(
@@ -126,9 +265,9 @@ export function useMediaLoader(
   )
 
   return {
-    downloadedMedia,
+    downloadedMedia: effectiveDownloadedMedia,
     setDownloadedMedia,
-    loadingMediaIds,
+    loadingMediaIds: effectiveLoadingMediaIds,
     setLoadingMediaIds,
     downloadProgress,
     setDownloadProgress,

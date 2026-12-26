@@ -1,8 +1,191 @@
-import React from 'react'
+import React, { useEffect, useRef, useState } from 'react'
+import lottie from 'lottie-web'
 import { Download, Lock, MapPin, Star, User } from 'lucide-react'
 import { MessageItem } from '../../types/telegram'
 import { useI18n } from '../../i18n'
 import { PollWidget } from '../PollWidget'
+
+function isValidLottieData(data: unknown): data is Record<string, unknown> {
+  return Boolean(
+    data &&
+      typeof data === 'object' &&
+      Array.isArray((data as { layers?: unknown }).layers) &&
+      (data as { layers: unknown[] }).layers.length > 0
+  )
+}
+
+function cloneLottieData(data: Record<string, unknown>): Record<string, unknown> {
+  try {
+    return typeof structuredClone === 'function'
+      ? structuredClone(data)
+      : JSON.parse(JSON.stringify(data))
+  } catch {
+    return data
+  }
+}
+
+async function decodeTgsFromUrl(url: string, signal?: AbortSignal): Promise<Record<string, unknown> | null> {
+  const res = await fetch(url, { signal })
+  if (!res.ok) return null
+  const buf = await res.arrayBuffer()
+  const bytes = new Uint8Array(buf)
+  if (bytes.length < 2) return null
+
+  let jsonText: string
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    if (typeof DecompressionStream === 'undefined') return null
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
+    jsonText = await new Response(stream).text()
+  } else {
+    jsonText = new TextDecoder().decode(bytes)
+  }
+
+  const parsed = JSON.parse(jsonText)
+  return isValidLottieData(parsed) ? parsed : null
+}
+
+const StickerMessageCard: React.FC<{
+  msg: MessageItem
+  mediaUrl?: string
+  isLoading: boolean
+  onRequestDownload: (msg: MessageItem, thumbOnly?: boolean, force?: boolean) => void
+}> = ({ msg, mediaUrl, isLoading, onRequestDownload }) => {
+  const lottieRef = useRef<HTMLDivElement | null>(null)
+  const [mediaError, setMediaError] = useState(false)
+  const [thumbError, setThumbError] = useState(false)
+  const [tgsLoaded, setTgsLoaded] = useState(false)
+
+  const isTgsUrl = Boolean(mediaUrl && /\.tgs(?:[?#]|$)/i.test(mediaUrl))
+  const isVideoUrl = Boolean(mediaUrl && /\.(webm|mp4)(?:[?#]|$)/i.test(mediaUrl))
+  const fallbackEmoji = typeof msg.mediaMeta?.emoticon === 'string' && msg.mediaMeta.emoticon ? msg.mediaMeta.emoticon : '⭐'
+
+  useEffect(() => {
+    setMediaError(false)
+    setTgsLoaded(false)
+  }, [msg.id, mediaUrl])
+
+  useEffect(() => {
+    setThumbError(false)
+  }, [msg.id, msg.strippedThumb])
+
+  useEffect(() => {
+    if (!mediaUrl || !isTgsUrl || mediaError) return
+    const container = lottieRef.current
+    if (!container) return
+
+    let active = true
+    let animItem: any = null
+    let observer: IntersectionObserver | null = null
+    const controller = new AbortController()
+
+    decodeTgsFromUrl(mediaUrl, controller.signal)
+      .then((lottieData) => {
+        if (!active || !lottieData || !lottieRef.current) {
+          if (active && !lottieData) setMediaError(true)
+          return
+        }
+        const el = lottieRef.current
+        el.innerHTML = ''
+        animItem = lottie.loadAnimation({
+          container: el,
+          renderer: 'svg',
+          loop: true,
+          autoplay: true,
+          animationData: cloneLottieData(lottieData),
+        })
+        setTgsLoaded(true)
+        if (typeof IntersectionObserver !== 'undefined') {
+          observer = new IntersectionObserver(
+            (entries) => {
+              if (entries[0]?.isIntersecting) animItem?.play()
+              else animItem?.pause()
+            },
+            { threshold: 0.05 }
+          )
+          observer.observe(el)
+        }
+      })
+      .catch(() => {
+        if (active && !controller.signal.aborted) setMediaError(true)
+      })
+
+    return () => {
+      active = false
+      controller.abort()
+      observer?.disconnect()
+      if (animItem) animItem.destroy()
+    }
+  }, [mediaUrl, isTgsUrl, mediaError])
+
+  return (
+    <div className="my-1 max-w-[200px] max-h-[200px] flex items-center justify-center">
+      {mediaUrl && !mediaError ? (
+        isTgsUrl ? (
+          <div className="relative w-44 h-44 flex items-center justify-center select-none">
+            <div ref={lottieRef} className="w-44 h-44 object-contain transition-transform duration-150 hover:scale-105" />
+            {!tgsLoaded && (
+              <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                {msg.strippedThumb && !thumbError ? (
+                  <img
+                    src={msg.strippedThumb}
+                    alt="Sticker preview"
+                    onError={() => setThumbError(true)}
+                    className="w-36 h-36 object-contain filter blur-[4px] opacity-70"
+                  />
+                ) : (
+                  <span className="text-4xl">{fallbackEmoji}</span>
+                )}
+              </div>
+            )}
+          </div>
+        ) : isVideoUrl ? (
+          <video
+            src={mediaUrl}
+            autoPlay
+            loop
+            muted
+            playsInline
+            onError={() => setMediaError(true)}
+            className="w-44 h-44 object-contain transition-transform duration-150 hover:scale-105 select-none rounded-xl"
+          />
+        ) : (
+          <img
+            src={mediaUrl}
+            alt="Telegram Sticker"
+            onError={() => setMediaError(true)}
+            className="w-44 h-44 object-contain transition-transform duration-150 hover:scale-105 select-none"
+          />
+        )
+      ) : (
+        <div
+          onClick={() => onRequestDownload(msg, false, mediaError)}
+          className="relative w-36 h-36 rounded-2xl bg-white/5 border border-white/10 flex flex-col items-center justify-center text-gray-400 gap-2 cursor-pointer hover:bg-white/10 transition-colors overflow-hidden group"
+        >
+          {msg.strippedThumb && !thumbError ? (
+            <img
+              src={msg.strippedThumb}
+              alt="Sticker preview"
+              onError={() => setThumbError(true)}
+              className="absolute inset-0 w-full h-full object-contain filter blur-[6px] opacity-60 scale-95"
+            />
+          ) : (
+            <span className="text-4xl opacity-60 select-none">{fallbackEmoji}</span>
+          )}
+          <div className="relative z-10 flex flex-col items-center gap-1.5">
+            {isLoading ? (
+              <div className="w-6 h-6 border-2 border-primary-500 border-t-transparent rounded-full animate-spin" />
+            ) : (
+              <Download className="w-6 h-6 text-primary-400 group-hover:scale-110 transition-transform" />
+            )}
+            <span className="text-[10px] font-medium text-white/90 bg-black/40 px-2 py-0.5 rounded-full backdrop-blur-xs">
+              {isLoading ? 'Loading sticker...' : mediaError ? 'Retry sticker' : 'Load sticker'}
+            </span>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
 
 interface SimpleMediaCardsProps {
   msg: MessageItem
@@ -31,24 +214,12 @@ export const SimpleMediaCards: React.FC<SimpleMediaCardsProps> = React.memo(({
 
   if (msg.isSticker || msg.mediaType === 'sticker') {
     return (
-      <div className="my-1 max-w-[200px] max-h-[200px] flex items-center justify-center">
-        {mediaUrl ? (
-          <img src={mediaUrl} alt="Telegram Sticker" className="w-44 h-44 object-contain transition-transform duration-150 hover:scale-105 select-none" />
-        ) : (
-          <div
-            onClick={() => onRequestDownload(msg, false)}
-            className="relative w-36 h-36 rounded-2xl bg-white/5 border border-white/10 flex flex-col items-center justify-center text-gray-400 gap-2 cursor-pointer hover:bg-white/10 transition-colors overflow-hidden group"
-          >
-            {msg.strippedThumb && <img src={msg.strippedThumb} alt="Sticker preview" className="absolute inset-0 w-full h-full object-contain filter blur-[6px] opacity-60 scale-95" />}
-            <div className="relative z-10 flex flex-col items-center gap-1.5">
-              {isLoading ? <div className="w-6 h-6 border-2 border-primary-500 border-t-transparent rounded-full animate-spin" /> : <Download className="w-6 h-6 text-primary-400 group-hover:scale-110 transition-transform" />}
-              <span className="text-[10px] font-medium text-white/90 bg-black/40 px-2 py-0.5 rounded-full backdrop-blur-xs">
-                {isLoading ? 'Loading sticker...' : 'Load sticker'}
-              </span>
-            </div>
-          </div>
-        )}
-      </div>
+      <StickerMessageCard
+        msg={msg}
+        mediaUrl={mediaUrl}
+        isLoading={isLoading}
+        onRequestDownload={onRequestDownload}
+      />
     )
   }
 

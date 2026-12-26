@@ -8,10 +8,42 @@ import { strippedThumbToDataUrl } from '../helpers/mediaHelpers'
 import { AccountInfo, ProxyConfig, QrTokenPayload } from '../types'
 import { ManagerContext } from './managerContext'
 
+const qrAuthSeqMap = new WeakMap<object, number>()
+const qrPendingRejectMap = new WeakMap<object, (err: Error) => void>()
+
+async function cancelPendingQrSession(ctx: ManagerContext): Promise<void> {
+  const pending = ctx.pendingQrAuth
+  if (!pending) return
+  Logger.info('[AccountManager] Cancelling active QR auth session...')
+  pending.cancelled = true
+  pending.abortController.abort()
+  const rejectInitial = qrPendingRejectMap.get(pending)
+  if (rejectInitial) {
+    qrPendingRejectMap.delete(pending)
+    rejectInitial(new Error('QR_AUTH_CANCELLED: QR auth cancelled.'))
+  }
+  const client = pending.client
+  if (ctx.pendingQrAuth === pending) {
+    ctx.pendingQrAuth = undefined
+  }
+  try {
+    await client.disconnect().catch(() => {})
+    await client.destroy?.().catch(() => {})
+    Logger.info('[AccountManager] Disconnected QR auth client successfully.')
+  } catch (err) {
+    Logger.warn('[AccountManager] Disconnect error during cancelQrAuth:', err)
+  }
+}
+
 export const authQrMethods = {
   async startQrAuth(proxy?: ProxyConfig): Promise<QrTokenPayload> {
     Logger.info(`[AccountManager] Starting QR auth, proxy=`)
-    await this.cancelQrAuth()
+    const mySeq = (qrAuthSeqMap.get(this) || 0) + 1
+    qrAuthSeqMap.set(this, mySeq)
+    await cancelPendingQrSession(this)
+    if (qrAuthSeqMap.get(this) !== mySeq) {
+      throw new Error('QR_AUTH_CANCELLED: QR auth cancelled.')
+    }
 
     const config = this.store.getConfig()
     const transport = ProxyManager.toMtcuteTransportFactory(proxy)
@@ -49,31 +81,68 @@ export const authQrMethods = {
     this.pendingQrAuth = qrState
 
     let initialResolve: ((payload: QrTokenPayload) => void) | null = null
-    const initialPayloadPromise = new Promise<QrTokenPayload>((resolve) => {
+    let initialReject: ((reason?: any) => void) | null = null
+    const settleInitialSuccess = (payload: QrTokenPayload) => {
+      qrPendingRejectMap.delete(qrState)
+      if (initialResolve) {
+        const resolveFn = initialResolve
+        initialResolve = null
+        initialReject = null
+        resolveFn(payload)
+      }
+    }
+    const settleInitialError = (err: unknown) => {
+      qrPendingRejectMap.delete(qrState)
+      if (initialReject) {
+        const rejectFn = initialReject
+        initialResolve = null
+        initialReject = null
+        rejectFn(err instanceof Error ? err : new Error(String(err || 'QR Login Failed')))
+      }
+    }
+    const initialPayloadPromise = new Promise<QrTokenPayload>((resolve, reject) => {
       initialResolve = resolve
+      initialReject = reject
     })
+    qrPendingRejectMap.set(qrState, (err) => settleInitialError(err))
+
+    if (qrState.cancelled || abortController.signal.aborted || qrAuthSeqMap.get(this) !== mySeq) {
+      if (this.pendingQrAuth === qrState) {
+        this.pendingQrAuth = undefined
+      }
+      qrPendingRejectMap.delete(qrState)
+      void client.disconnect().catch(() => {})
+      void client.destroy?.().catch(() => {})
+      throw new Error('QR_AUTH_CANCELLED: QR auth cancelled.')
+    }
 
     client.signInQr({
       abortSignal: abortController.signal,
       onUrlUpdated: async (url, expires) => {
         try {
+          if (qrState.cancelled || abortController.signal.aborted || qrAuthSeqMap.get(this) !== mySeq) {
+            settleInitialError(new Error('QR_AUTH_CANCELLED: QR auth cancelled.'))
+            return
+          }
           const qrDataUrl = await QRCode.toDataURL(url, {
             width: 280,
             margin: 2,
             color: { dark: '#000000', light: '#ffffff' },
           })
+          if (qrState.cancelled || abortController.signal.aborted || qrAuthSeqMap.get(this) !== mySeq) {
+            settleInitialError(new Error('QR_AUTH_CANCELLED: QR auth cancelled.'))
+            return
+          }
           const payload: QrTokenPayload = {
             url,
             qrDataUrl,
             expires: Math.floor(expires.getTime() / 1000),
           }
           this.onEventCallback?.('telegram:qr-token', payload)
-          if (initialResolve) {
-            initialResolve(payload)
-            initialResolve = null
-          }
+          settleInitialSuccess(payload)
         } catch (e) {
           Logger.error('[AccountManager] Failed to generate QR image:', e)
+          settleInitialError(e)
         }
       },
       onQrScanned: () => {
@@ -81,12 +150,16 @@ export const authQrMethods = {
         this.onEventCallback?.('telegram:qr-scanned', {})
       },
     }).then(async (_user) => {
-      if (qrState.cancelled) return
+      if (qrState.cancelled) {
+        settleInitialError(new Error('QR_AUTH_CANCELLED: QR auth cancelled.'))
+        return
+      }
       Logger.info(`[AccountManager] QR login completed successfully for user: `)
       await this.finalizeQrLogin(client, proxy)
     }).catch(async (err: any) => {
       if (qrState.cancelled || abortController.signal.aborted) {
         Logger.info('[AccountManager] QR auth cancelled cleanly.')
+        settleInitialError(new Error('QR_AUTH_CANCELLED: QR auth cancelled.'))
         return
       }
       const msg = err?.message || ''
@@ -102,29 +175,20 @@ export const authQrMethods = {
           hint = pwd.hint || ''
         } catch (_) {}
         this.onEventCallback?.('telegram:qr-2fa', { hint })
+        settleInitialError(err)
         return
       }
       Logger.error('[AccountManager] signInQr failed:', err)
       this.onEventCallback?.('telegram:qr-error', { message: err?.message || 'QR Login Failed' })
+      settleInitialError(err)
     })
 
     return initialPayloadPromise
   },
 
   async cancelQrAuth(): Promise<void> {
-    if (this.pendingQrAuth) {
-      Logger.info('[AccountManager] Cancelling active QR auth session...')
-      this.pendingQrAuth.cancelled = true
-      this.pendingQrAuth.abortController.abort()
-      const client = this.pendingQrAuth.client
-      this.pendingQrAuth = undefined
-      try {
-        await client.disconnect()
-        Logger.info('[AccountManager] Disconnected QR auth client successfully.')
-      } catch (err) {
-        Logger.warn('[AccountManager] Disconnect error during cancelQrAuth:', err)
-      }
-    }
+    qrAuthSeqMap.set(this, (qrAuthSeqMap.get(this) || 0) + 1)
+    await cancelPendingQrSession(this)
   },
 
   async submitQrPassword(password: string): Promise<AccountInfo> {

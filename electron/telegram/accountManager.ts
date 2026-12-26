@@ -13,7 +13,7 @@ import { MessagingService } from './services/messagingService'
 import { SystemService } from './services/systemService'
 import { ActivityTrackerService } from './activityTrackerService'
 import { ClientHolder, PendingQrAuth } from './helpers/peerHelpers'
-import { AccountInfo, ContactItem, CustomEmojiPayload, ProxyConfig } from './types'
+import { AccountInfo, ContactItem, CustomEmojiPayload, ProxyConfig, StickerDocMeta } from './types'
 import { ALL_ACCOUNT_MANAGER_MIXINS, AllAccountManagerMethods } from './managers/composeAll'
 
 export type { ClientHolder } from './helpers/peerHelpers'
@@ -77,6 +77,10 @@ export class AccountManager {
   private inFlightDownloads = new Map<string, Promise<string | null>>()
   private activeMediaDownloads = new Map<string, { abort: () => void; isCancelled: () => boolean }>()
   private customEmojiCache = new Map<string, CustomEmojiPayload>()
+  private inFlightCustomEmojiDownloads = new Map<string, Promise<CustomEmojiPayload | null>>()
+  private stickerDataCache = new Map<string, any>()
+  private inFlightStickerDownloads = new Map<string, Promise<any>>()
+  private stickerDocMetaCache = new Map<string, StickerDocMeta>()
   private botButtonCache = new Map<string, Buffer>()
   private peerPhotos = new Map<string, any>()
   private peerBigPhotos = new Map<string, any>()

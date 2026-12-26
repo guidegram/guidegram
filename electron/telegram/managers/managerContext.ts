@@ -28,6 +28,7 @@ import {
   MessageItem,
   ProxyConfig,
   SendMessageOptions,
+  StickerDocMeta,
   StoryItemPayload,
 } from '../types'
 
@@ -53,6 +54,10 @@ export interface ManagerContext {
   inFlightDownloads: Map<string, Promise<string | null>>
   activeMediaDownloads: Map<string, { abort: () => void; isCancelled: () => boolean }>
   customEmojiCache: Map<string, CustomEmojiPayload>
+  inFlightCustomEmojiDownloads: Map<string, Promise<CustomEmojiPayload | null>>
+  stickerDataCache: Map<string, any>
+  inFlightStickerDownloads: Map<string, Promise<any>>
+  stickerDocMetaCache: Map<string, StickerDocMeta>
   botButtonCache: Map<string, Buffer>
   peerPhotos: Map<string, any>
   peerBigPhotos: Map<string, any>
@@ -256,7 +261,7 @@ export interface ManagerContext {
       excludeArchived?: boolean
     } | null
   ): Promise<boolean>
-  getStickerData(accountId: string, stickerId: string, accessHash: string, fileReferenceHex: string): Promise<any>
+  getStickerData(accountId: string, stickerId: string, accessHash: string, fileReferenceHex?: string): Promise<any>
   processDownloadedSticker(stickerId: string, rawFile: string): any
   mapRawStoryItem(s: any): StoryItemPayload
   sanitizeAccountInfo(info: AccountInfo): AccountInfo

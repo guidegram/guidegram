@@ -9,10 +9,16 @@ export function attachConnectionStateHandler(ctx: ManagerContext, accountId: str
   if (!client.onConnectionState) return
 
   client.onConnectionState.add((state: string) => {
+    const existing = ctx.clients.get(accountId)
+    if (existing?.client && existing.client !== client) {
+      return
+    }
     if (state === 'connected') {
       networkReconnectManager.onAccountConnected(accountId)
     } else if (state === 'offline') {
-      const existing = ctx.clients.get(accountId)
+      if (!existing || existing.client !== client || existing.info?.status === 'connecting') {
+        return
+      }
       const disconnectedInfo: AccountInfo = {
         ...(existing?.info || ({ id: accountId } as any)),
         status: 'disconnected',

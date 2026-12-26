@@ -1387,11 +1387,22 @@ export interface CloudFolderItem {
   color?: number
 }
 
+export interface StickerDocMeta {
+  accountId: string
+  dcId?: number
+  mimeType?: string
+  accessHash?: string
+  fileReferenceHex?: string
+  setId?: string
+  setAccessHash?: string
+}
+
 export interface StickerItem {
   id: string
   accessHash: string
   fileReferenceHex: string
   mimeType: string
+  dcId?: number
   emoticon: string
   isAnimated: boolean
   isVideo: boolean

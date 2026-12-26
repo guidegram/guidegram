@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChatDetails, DialogItem, MessageItem, StarGiftItem } from '../../../types/telegram'
 import { copyTextToClipboard } from '../../../utils/clipboard'
+import { useModalStack } from '../../../utils/modalStack'
 import { classifyDroppedFile } from '../chatDateHelpers'
 import { ChatContextMenuState } from '../chatTypes'
 
@@ -74,9 +75,8 @@ export function useChatShortcutsAndModals(p: UseChatShortcutsParams) {
   useEffect(() => {
     if (!isHeaderMoreMenuOpen) return
     const onOut = (e: MouseEvent) => { if (headerMoreMenuRef.current && !headerMoreMenuRef.current.contains(e.target as Node)) setIsHeaderMoreMenuOpen(false) }
-    const onEsc = (e: KeyboardEvent) => { if (e.key === 'Escape') setIsHeaderMoreMenuOpen(false) }
-    document.addEventListener('mousedown', onOut); window.addEventListener('keydown', onEsc)
-    return () => { document.removeEventListener('mousedown', onOut); window.removeEventListener('keydown', onEsc) }
+    document.addEventListener('mousedown', onOut)
+    return () => { document.removeEventListener('mousedown', onOut) }
   }, [isHeaderMoreMenuOpen])
 
   useEffect(() => {
@@ -93,23 +93,23 @@ export function useChatShortcutsAndModals(p: UseChatShortcutsParams) {
 
   useEffect(() => {
     const onClick = () => { if (contextMenu) setContextMenu(null); if (isSendMenuOpen) setIsSendMenuOpen(false) }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { if (contextMenu) setContextMenu(null); if (isSendMenuOpen) setIsSendMenuOpen(false); if (isScheduleModalOpen) setIsScheduleModalOpen(false) }
-    }
-    window.addEventListener('click', onClick); window.addEventListener('keydown', onKey)
-    return () => { window.removeEventListener('click', onClick); window.removeEventListener('keydown', onKey) }
-  }, [contextMenu, isSendMenuOpen, isScheduleModalOpen])
+    window.addEventListener('click', onClick)
+    return () => { window.removeEventListener('click', onClick) }
+  }, [contextMenu, isSendMenuOpen])
+
+  useModalStack(Boolean(p.replyMessage), () => p.setReplyMessage(null), { closeOnBackspace: false })
+  useModalStack(p.isSelectionMode, () => p.clearSelection(), { closeOnBackspace: false })
+  useModalStack(p.isInfoOpen, () => p.setIsInfoOpen(false), { closeOnBackspace: false })
+  useModalStack(isAttachMenuOpen, () => setIsAttachMenuOpen(false), { closeOnBackspace: false })
+  useModalStack(isSendMenuOpen, () => setIsSendMenuOpen(false), { closeOnBackspace: false })
+  useModalStack(isScheduleModalOpen, () => setIsScheduleModalOpen(false), { closeOnBackspace: false })
+  useModalStack(Boolean(contextMenu), () => setContextMenu(null), { closeOnBackspace: false })
+  useModalStack(isHeaderMoreMenuOpen, () => setIsHeaderMoreMenuOpen(false), { closeOnBackspace: false })
+  useModalStack(Boolean(p.lightboxUrl), () => p.setLightboxUrl(null), { closeOnBackspace: false })
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (p.lightboxUrl) { p.setLightboxUrl(null); return }
-        if (p.isInfoOpen) { p.setIsInfoOpen(false); return }
-        if (p.isSelectionMode) { p.clearSelection(); return }
-        if (isAttachMenuOpen) { setIsAttachMenuOpen(false); return }
-        if (p.replyMessage) { p.setReplyMessage(null); return }
-        p.clearSelection(); return
-      }
+      if (e.defaultPrevented || e.key === 'Escape') return
       const ae = document.activeElement, isInput = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && !isInput && p.filteredMessages.length > 0) {
         e.preventDefault(); p.selectAllMessages(); return
@@ -125,7 +125,7 @@ export function useChatShortcutsAndModals(p: UseChatShortcutsParams) {
       }
     }
     window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey)
-  }, [p.selectedMessageIds, p.messages, p.onOpenDirectForward, p.lightboxUrl, p.isInfoOpen, p.replyMessage, isAttachMenuOpen, p.isSelectionMode, p.clearSelection, p.selectAllMessages, p.filteredMessages])
+  }, [p.selectedMessageIds, p.messages, p.onOpenDirectForward, p.selectAllMessages, p.filteredMessages])
 
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
@@ -141,7 +141,9 @@ export function useChatShortcutsAndModals(p: UseChatShortcutsParams) {
 
   const resetModalFlagsOnChatSwitch = () => {
     setActivePinnedIdx(0); setIsPinnedDrawerOpen(false); setPinnedSearchQuery('')
-    setIsMembersModalOpen(false); setIsChatSettingsModalOpen(false); setIsInviteLinksModalOpen(false); setIsAttachMenuOpen(false)
+    setIsMembersModalOpen(false); setIsChatSettingsModalOpen(false); setIsInviteLinksModalOpen(false)
+    setIsAttachMenuOpen(false); setIsStickerDrawerOpen(false); setIsSendMenuOpen(false)
+    setIsScheduleModalOpen(false); setIsHeaderMoreMenuOpen(false); setContextMenu(null)
   }
 
   return {

@@ -1,6 +1,6 @@
 import { Long } from '@mtcute/core'
 import { Logger } from '../logger'
-import { formatEntityName } from '../helpers/peerHelpers'
+import { formatEntityName, isPeerMatch } from '../helpers/peerHelpers'
 import { ManagerContext } from './managerContext'
 
 export const messagePinReadMethods = {
@@ -230,7 +230,7 @@ export const messagePinReadMethods = {
         if (cached && cached.length > 0) {
           let changed = false
           const next = cached.map((d) => {
-            if (d.id === chatId && (d.unreadCount || 0) > 0) {
+            if ((d.id === chatId || isPeerMatch(d.id, chatId)) && (d.unreadCount || 0) > 0) {
               changed = true
               return { ...d, unreadCount: 0, readInboxMaxId: targetMaxId }
             }

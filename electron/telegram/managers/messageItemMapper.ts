@@ -67,12 +67,13 @@ export function mapRawMessageToItem(
         senderIsPremium = senderUser.premium === true
       }
     } else if (m.fromId._ === 'peerChannel') {
-      senderId = `-${m.fromId.channelId}`
+      const chStr = m.fromId.channelId.toString()
+      senderId = chStr.startsWith('-100') ? chStr : `-100${chStr}`
       const c = chats.get(m.fromId.channelId)
       if (c) {
         senderName = formatEntityName(c)
         senderUsername = c.username
-        senderAvatarUrl = ctx.avatarCache.get(`${accountId}_-${c.id}`) || ctx.thumbCache.get(`${accountId}_-${c.id}`) || extractStrippedThumb(c.photo)
+        senderAvatarUrl = ctx.avatarCache.get(`${accountId}_-100${c.id}`) || ctx.avatarCache.get(`${accountId}_-${c.id}`) || ctx.thumbCache.get(`${accountId}_-100${c.id}`) || ctx.thumbCache.get(`${accountId}_-${c.id}`) || extractStrippedThumb(c.photo)
         if (c.color?.color !== undefined) {
           senderColor = c.color.color
         }

@@ -22,12 +22,15 @@ interface UseChatScrollPositioningParams {
 
 export function useChatScrollPositioning(p: UseChatScrollPositioningParams) {
   const previousChatIdRef = useRef<string | null>(null)
+  const previousAccountIdRef = useRef<string | null>(null)
   const prevLastMessageIdRef = useRef<number | null>(null)
   const prevMessagesLengthRef = useRef<number>(0)
 
   useEffect(() => {
-    if (p.chat?.id !== previousChatIdRef.current) {
+    const nextAccountId = p.chat?.accountId || null
+    const resetOnChatSwitch = () => {
       previousChatIdRef.current = p.chat?.id || null
+      previousAccountIdRef.current = nextAccountId
       p.initialPositionDoneRef.current = null
       p.userHasScrolledRef.current = false
       p.hasMoreOlderRef.current = true
@@ -42,12 +45,18 @@ export function useChatScrollPositioning(p: UseChatScrollPositioningParams) {
           p.chat?.unreadCount && p.chat.unreadCount > 0 ? 0 : p.messagesContainerRef.current.scrollHeight
       }
     }
-  }, [p.chat?.id])
+
+    if (p.chat?.id !== previousChatIdRef.current) {
+      resetOnChatSwitch()
+    } else if (nextAccountId !== previousAccountIdRef.current) {
+      resetOnChatSwitch()
+    }
+  }, [p.chat?.accountId, p.chat?.id])
 
   useEffect(() => {
     if (!p.chat || p.messages.length === 0) return
-    const chatId = p.chat.id
-    if (p.initialPositionDoneRef.current !== chatId) {
+    const chatScopeKey = `${p.chat.accountId}_${p.chat.id}`
+    if (p.initialPositionDoneRef.current !== chatScopeKey) {
       prevLastMessageIdRef.current = p.messages[p.messages.length - 1].id
       prevMessagesLengthRef.current = p.messages.length
 
@@ -55,7 +64,7 @@ export function useChatScrollPositioning(p: UseChatScrollPositioningParams) {
         const timer = setTimeout(() => {
           p.handleScrollToReply(p.initialScrollMsgId!)
           p.onClearInitialScroll?.()
-          p.initialPositionDoneRef.current = chatId
+          p.initialPositionDoneRef.current = chatScopeKey
         }, 100)
         return () => clearTimeout(timer)
       }
@@ -80,7 +89,7 @@ export function useChatScrollPositioning(p: UseChatScrollPositioningParams) {
           }
           p.setShowScrollBottom(true)
           p.setUnreadScrollCount(unreadCount)
-          p.initialPositionDoneRef.current = chatId
+          p.initialPositionDoneRef.current = chatScopeKey
         }, 60)
         return () => clearTimeout(timer)
       }
@@ -92,10 +101,10 @@ export function useChatScrollPositioning(p: UseChatScrollPositioningParams) {
         p.setUnreadScrollCount(0)
       }
       scrollToBottomImmediate()
-      p.initialPositionDoneRef.current = chatId
+      p.initialPositionDoneRef.current = chatScopeKey
       const timers = [
-        setTimeout(() => { if (!p.userHasScrolledRef.current && p.initialPositionDoneRef.current === chatId) scrollToBottomImmediate() }, 80),
-        setTimeout(() => { if (!p.userHasScrolledRef.current && p.initialPositionDoneRef.current === chatId) scrollToBottomImmediate() }, 220),
+        setTimeout(() => { if (!p.userHasScrolledRef.current && p.initialPositionDoneRef.current === chatScopeKey) scrollToBottomImmediate() }, 80),
+        setTimeout(() => { if (!p.userHasScrolledRef.current && p.initialPositionDoneRef.current === chatScopeKey) scrollToBottomImmediate() }, 220),
       ]
       return () => timers.forEach(clearTimeout)
     }
@@ -123,15 +132,16 @@ export function useChatScrollPositioning(p: UseChatScrollPositioningParams) {
       p.setUnreadScrollCount((prev) => prev + 1)
       p.setShowScrollBottom(true)
     }
-  }, [p.chat?.id, p.messages, p.initialScrollMsgId, p.onClearInitialScroll])
+  }, [p.chat?.accountId, p.chat?.id, p.messages, p.initialScrollMsgId, p.onClearInitialScroll])
 
   useEffect(() => {
-    if (p.initialScrollMsgId && p.messages.length > 0 && p.initialPositionDoneRef.current === p.chat?.id) {
+    const chatScopeKey = p.chat ? `${p.chat.accountId}_${p.chat.id}` : null
+    if (p.initialScrollMsgId && p.messages.length > 0 && chatScopeKey && p.initialPositionDoneRef.current === chatScopeKey) {
       const timer = setTimeout(() => {
         p.handleScrollToReply(p.initialScrollMsgId!)
         p.onClearInitialScroll?.()
       }, 150)
       return () => clearTimeout(timer)
     }
-  }, [p.initialScrollMsgId, p.messages.length, p.chat?.id])
+  }, [p.initialScrollMsgId, p.messages.length, p.chat?.accountId, p.chat?.id])
 }

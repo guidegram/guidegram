@@ -2,7 +2,8 @@ import fs from 'fs'
 import path from 'path'
 import { Logger } from '../logger'
 import { isPeerMatch } from '../helpers/peerHelpers'
-import { MessageItem, SendMediaOptions } from '../types'
+import { formatMtprotoEntities, parseMtprotoEntities } from '../helpers/entityRichHelpers'
+import { MessageEntityItem, MessageItem, SendMediaOptions } from '../types'
 import { ManagerContext } from './managerContext'
 
 export const messageMediaSendMethods = {
@@ -61,8 +62,13 @@ export const messageMediaSendMethods = {
     const monoforumTopicPeer = options?.monoforumPeerId
       ? await this.resolveInputPeer(accountId, options.monoforumPeerId)
       : undefined
+    const rawEntities = (options as (SendMediaOptions & { entities?: MessageEntityItem[] }) | undefined)?.entities
+    const tlEntities = formatMtprotoEntities(rawEntities)
+    const captionPayload = options?.caption && tlEntities
+      ? { text: options.caption, entities: tlEntities }
+      : options?.caption
     const uploaded = await holder.client.sendMedia(targetPeer as any, media, {
-      caption: options?.caption,
+      caption: captionPayload,
       replyTo: options?.replyToMsgId,
       toMonoforumPeer: monoforumTopicPeer,
       silent: options?.silent,
@@ -85,6 +91,7 @@ export const messageMediaSendMethods = {
       date: Math.floor(Date.now() / 1000),
       isOutgoing: true,
       savedPeerId: options?.monoforumPeerId,
+      entities: rawEntities,
       mediaType: mediaType === 'voice' ? 'voice' : options?.forceDocument ? 'document' : (isImage ? 'photo' : isVideo ? 'video' : isAudio ? 'audio' : 'document'),
       isVoice: options?.isVoice,
       mediaFileName: path.basename(filePath),
@@ -92,24 +99,31 @@ export const messageMediaSendMethods = {
       mediaDuration: options?.duration,
     }
 
+    const currTop = this.topMessageIds.get(`${accountId}_${chatId}`) || 0
+    if (uploaded.id > currTop) this.topMessageIds.set(`${accountId}_${chatId}`, uploaded.id)
+    this.store.recordMessage(accountId, chatId, item)
+
     if (holder.info?.isBot) {
       this.store.recordBotMessage(accountId, chatId, item)
-      try {
-        const cached = this.store.loadDialogsCache(accountId) || []
-        const idx = cached.findIndex((d) => d.id === chatId || isPeerMatch(d.id, chatId))
-        if (idx >= 0) {
-          cached[idx] = {
-            ...cached[idx],
-            lastMessageText: options?.caption || (options?.isVoice ? '[Voice message]' : isImage ? '[Photo]' : isVideo ? '[Video]' : '[File]'),
-            lastMessageDate: item.date,
-            lastMessageId: uploaded.id,
-            lastMessageIsOutgoing: true,
-            lastMessageRead: true,
-          }
-          this.store.saveDialogsCache(accountId, cached)
-        }
-      } catch (_) {}
     }
+
+    try {
+      const cached = this.store.loadDialogsCache(accountId) || []
+      const idx = cached.findIndex((d) => d.id === chatId || isPeerMatch(d.id, chatId))
+      if (idx >= 0) {
+        const lastMessageText = options?.caption || (options?.isVoice ? '[Voice message]' : isImage ? '[Photo]' : isVideo ? '[Video]' : '[File]')
+        cached[idx] = {
+          ...cached[idx],
+          lastMessageText,
+          lastMessageEntities: rawEntities ? (parseMtprotoEntities(tlEntities) || rawEntities) : undefined,
+          lastMessageDate: Date.now(),
+          lastMessageId: uploaded.id,
+          lastMessageIsOutgoing: true,
+          lastMessageRead: true,
+        }
+        this.store.saveDialogsCache(accountId, cached)
+      }
+    } catch (_) {}
 
     return item
   },
@@ -130,7 +144,8 @@ export const messageMediaSendMethods = {
 
     const targetPeer = await this.resolveInputPeer(accountId, chatId)
 
-    const medias: any[] = items.map((it) => {
+    const rawEntities = (options as (SendMediaOptions & { entities?: MessageEntityItem[] }) | undefined)?.entities
+    const medias: any[] = items.map((it, idx) => {
       const ext = path.extname(it.filePath).toLowerCase().replace('.', '')
       const isImage = ['jpg', 'jpeg', 'png', 'webp', 'bmp', 'heic', 'heif'].includes(ext)
       const isVideo = ['mp4', 'mov', 'avi', 'mkv', 'webm'].includes(ext)
@@ -149,10 +164,14 @@ export const messageMediaSendMethods = {
               ? 'audio'
               : 'document'
 
+      const itemEntities = (it as { entities?: MessageEntityItem[] }).entities ?? (idx === 0 ? rawEntities : undefined)
+      const itemTlEntities = formatMtprotoEntities(itemEntities)
+      const itemCaption = it.caption && itemTlEntities ? { text: it.caption, entities: itemTlEntities } : it.caption
+
       return {
         type,
         file: mediaFile,
-        caption: it.caption,
+        caption: itemCaption,
         spoiler: Boolean(it.isSpoiler ?? options?.isSpoiler),
       }
     })
@@ -190,6 +209,7 @@ export const messageMediaSendMethods = {
         text: source?.caption || (i === 0 ? options?.caption || '' : ''),
         date: Math.floor(Date.now() / 1000),
         isOutgoing: true,
+        entities: (source as { entities?: MessageEntityItem[] } | undefined)?.entities ?? (i === 0 ? rawEntities : undefined),
         mediaType: isDoc ? 'document' : (isImage ? 'photo' : isVideo ? 'video' : 'document'),
         mediaFileName: source?.filePath ? path.basename(source.filePath) : '',
         mediaFileSize,
@@ -198,19 +218,27 @@ export const messageMediaSendMethods = {
       results.push(resultItem)
     }
 
-    if (holder.info?.isBot && results.length > 0) {
+    if (results.length > 0) {
       for (const item of results) {
-        this.store.recordBotMessage(accountId, chatId, item)
+        const currTop = this.topMessageIds.get(`${accountId}_${chatId}`) || 0
+        if (item.id > currTop) this.topMessageIds.set(`${accountId}_${chatId}`, item.id)
+        this.store.recordMessage(accountId, chatId, item)
+        if (holder.info?.isBot) {
+          this.store.recordBotMessage(accountId, chatId, item)
+        }
       }
       try {
         const cached = this.store.loadDialogsCache(accountId) || []
         const idx = cached.findIndex((d) => d.id === chatId || isPeerMatch(d.id, chatId))
         if (idx >= 0) {
+          const lastItem = results[results.length - 1]
+          const tlEntities = formatMtprotoEntities(rawEntities)
           cached[idx] = {
             ...cached[idx],
             lastMessageText: options?.caption || '[Media Album]',
-            lastMessageDate: results[results.length - 1].date,
-            lastMessageId: results[results.length - 1].id,
+            lastMessageEntities: rawEntities ? (parseMtprotoEntities(tlEntities) || rawEntities) : undefined,
+            lastMessageDate: Date.now(),
+            lastMessageId: lastItem.id,
             lastMessageIsOutgoing: true,
             lastMessageRead: true,
           }

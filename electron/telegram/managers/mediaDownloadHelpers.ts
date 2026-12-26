@@ -68,9 +68,11 @@ export function resolveDownloadTargetFromMsg(targetMsg: any, thumb: boolean): Me
     mediaFileSize = Number(doc.size || 0)
     isDocOrVideo = true
     const mime = doc.mimeType || ''
-    if (mime.includes('video/mp4') || mime.includes('mp4')) ext = '.mp4'
+    if (mime === 'application/x-tgsticker' || mime.includes('tgsticker')) ext = '.tgs'
+    else if (mime.includes('video/mp4') || mime.includes('mp4')) ext = '.mp4'
     else if (mime.includes('webm')) ext = '.webm'
     else if (mime.includes('webp')) ext = '.webp'
+    else if (mime.includes('image/gif')) ext = '.gif'
     else if (mime.includes('audio/ogg') || mime.includes('ogg')) ext = '.ogg'
     else if (mime.includes('audio/mpeg') || mime.includes('mp3')) ext = '.mp3'
     else if (mime.includes('image/jpeg')) ext = '.jpg'

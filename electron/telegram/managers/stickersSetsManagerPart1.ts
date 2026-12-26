@@ -4,6 +4,7 @@ import { extractStrippedThumb } from '../helpers/mediaHelpers'
 import { Logger } from '../logger'
 import { toLong } from '../helpers/peerHelpers'
 import { ManagerContext } from './managerContext'
+import { recordStickerDocMeta } from './stickersEditSendManagerPart2'
 
 export const stickersSetsManagerPart1Methods = {
   async getInstalledStickerSets(accountId: string): Promise<StickerSetItem[]> {
@@ -16,16 +17,32 @@ export const stickersSetsManagerPart1Methods = {
         hash: Long.ZERO,
       })
 
-      return (res.sets || []).map((s: any) => ({
-        id: s.id?.toString(),
-        accessHash: s.accessHash?.toString(),
-        title: s.title,
-        shortName: s.shortName,
-        count: s.count,
-        isEmoji: Boolean(s.emojis),
-        thumbnailUrl: extractStrippedThumb(s),
-        stickers: [],
-      }))
+      return (res.sets || []).map((s: any) => {
+        const setId = s.id?.toString()
+        const setAccessHash = s.accessHash?.toString()
+        const thumbDocumentId = (s.thumbDocumentId ?? s.thumb_document_id)?.toString()
+        const thumbDcId = s.thumbDcId ?? s.thumb_dc_id
+        if (thumbDocumentId && (typeof thumbDcId === 'number' || setId)) {
+          recordStickerDocMeta(
+            this,
+            accountId,
+            { id: thumbDocumentId, dcId: thumbDcId },
+            setId,
+            setAccessHash
+          )
+        }
+        return {
+          id: setId,
+          accessHash: setAccessHash,
+          title: s.title,
+          shortName: s.shortName,
+          count: s.count,
+          isEmoji: Boolean(s.emojis),
+          thumbnailUrl: extractStrippedThumb(s),
+          thumbDocumentId,
+          stickers: [],
+        }
+      })
     } catch (_) {
       return []
     }
@@ -41,17 +58,32 @@ export const stickersSetsManagerPart1Methods = {
         hash: Long.ZERO,
       })
 
-      return (res.sets || []).map((s: any) => ({
-        id: (s.id ?? s._id)?.toString(),
-        accessHash: (s.accessHash ?? s.access_hash)?.toString(),
-        title: s.title,
-        shortName: s.shortName ?? s.short_name,
-        count: s.count,
-        isEmoji: true,
-        thumbnailUrl: extractStrippedThumb(s),
-        thumbDocumentId: (s.thumbDocumentId ?? s.thumb_document_id)?.toString(),
-        stickers: [],
-      }))
+      return (res.sets || []).map((s: any) => {
+        const setId = (s.id ?? s._id)?.toString()
+        const setAccessHash = (s.accessHash ?? s.access_hash)?.toString()
+        const thumbDocumentId = (s.thumbDocumentId ?? s.thumb_document_id)?.toString()
+        const thumbDcId = s.thumbDcId ?? s.thumb_dc_id
+        if (thumbDocumentId && (typeof thumbDcId === 'number' || setId)) {
+          recordStickerDocMeta(
+            this,
+            accountId,
+            { id: thumbDocumentId, dcId: thumbDcId },
+            setId,
+            setAccessHash
+          )
+        }
+        return {
+          id: setId,
+          accessHash: setAccessHash,
+          title: s.title,
+          shortName: s.shortName ?? s.short_name,
+          count: s.count,
+          isEmoji: true,
+          thumbnailUrl: extractStrippedThumb(s),
+          thumbDocumentId,
+          stickers: [],
+        }
+      })
     } catch (err: any) {
       Logger.warn(`[AccountManager] getInstalledEmojiSets error:`, err?.message || err)
       return []
@@ -70,6 +102,7 @@ export const stickersSetsManagerPart1Methods = {
 
       const docs = res.stickers || []
       return docs.map((d: any) => {
+        recordStickerDocMeta(this, accountId, d)
         let emoticon = ''
         if (d.attributes) {
           for (const attr of d.attributes) {
@@ -83,6 +116,7 @@ export const stickersSetsManagerPart1Methods = {
           accessHash: d.accessHash?.toString(),
           fileReferenceHex: Buffer.from(d.fileReference || []).toString('hex'),
           mimeType: d.mimeType,
+          dcId: typeof d.dcId === 'number' ? d.dcId : undefined,
           emoticon,
           isAnimated: d.mimeType === 'application/x-tgsticker',
           isVideo: d.mimeType === 'video/webm' || d.mimeType === 'video/mp4',
@@ -107,11 +141,13 @@ export const stickersSetsManagerPart1Methods = {
 
       const docs = res.gifs || []
       return docs.map((d: any) => {
+        recordStickerDocMeta(this, accountId, d)
         return {
           id: d.id?.toString(),
           accessHash: d.accessHash?.toString(),
           fileReferenceHex: Buffer.from(d.fileReference || []).toString('hex'),
           mimeType: d.mimeType || 'video/mp4',
+          dcId: typeof d.dcId === 'number' ? d.dcId : undefined,
           emoticon: 'GIF',
           isAnimated: false,
           isVideo: true,
@@ -148,7 +184,7 @@ export const stickersSetsManagerPart1Methods = {
           _: 'inputDocument',
           id: toLong(gifId),
           accessHash: toLong(accessHash),
-          fileReference: Buffer.from(fileReferenceHex, 'hex'),
+          fileReference: fileReferenceHex ? Buffer.from(fileReferenceHex, 'hex') : Buffer.alloc(0),
         },
       },
       message: '',
@@ -188,8 +224,11 @@ export const stickersSetsManagerPart1Methods = {
 
       const set = res.set
       const docs = res.documents || []
+      const resolvedSetId = set?.id?.toString() || setId
+      const resolvedSetAccessHash = set?.accessHash?.toString() || accessHash
 
       const stickers: StickerItem[] = docs.map((d: any) => {
+        recordStickerDocMeta(this, accountId, d, resolvedSetId, resolvedSetAccessHash)
         let emoticon = ''
         if (d.attributes) {
           for (const attr of d.attributes) {
@@ -203,6 +242,7 @@ export const stickersSetsManagerPart1Methods = {
           accessHash: d.accessHash?.toString(),
           fileReferenceHex: Buffer.from(d.fileReference || []).toString('hex'),
           mimeType: d.mimeType,
+          dcId: typeof d.dcId === 'number' ? d.dcId : undefined,
           emoticon,
           isAnimated: d.mimeType === 'application/x-tgsticker',
           isVideo: d.mimeType === 'video/webm' || d.mimeType === 'video/mp4',

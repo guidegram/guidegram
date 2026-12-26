@@ -268,7 +268,9 @@ export const dialogCacheMethods = {
     this.trimMapToLimit(this.avatarCache, 100, 50)
     this.trimMapToLimit(this.thumbCache, 100, 50)
     this.trimMapToLimit(this.mediaCache, 50, 25)
-    this.trimMapToLimit(this.customEmojiCache, 80, 40)
+    this.trimMapToLimit(this.customEmojiCache, 240, 160)
+    this.trimMapToLimit(this.stickerDataCache, 300, 200)
+    this.trimMapToLimit(this.stickerDocMetaCache, 2000, 1200)
     this.trimMapToLimit(this.botButtonCache, 400, 100)
     if (this.failedMediaKeys.size > 1000) {
       const keys = Array.from(this.failedMediaKeys).slice(0, this.failedMediaKeys.size - 500)

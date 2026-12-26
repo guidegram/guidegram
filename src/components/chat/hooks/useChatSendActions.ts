@@ -10,8 +10,8 @@ interface UseChatSendActionsParams {
   chatDetails: ChatDetails | null
   inputText: string
   setInputText: React.Dispatch<React.SetStateAction<string>>
-  pendingCustomEmojis: Array<{ id: string; documentId: string; emoticon: string }>
-  setPendingCustomEmojis: React.Dispatch<React.SetStateAction<Array<{ id: string; documentId: string; emoticon: string }>>>
+  pendingCustomEmojis: Array<{ id: string; documentId: string; emoticon: string; offset?: number; length?: number }>
+  setPendingCustomEmojis: React.Dispatch<React.SetStateAction<Array<{ id: string; documentId: string; emoticon: string; offset?: number; length?: number }>>>
   replyMessage: MessageItem | null
   setReplyMessage: React.Dispatch<React.SetStateAction<MessageItem | null>>
   editingMessage: MessageItem | null
@@ -115,7 +115,7 @@ export function useChatSendActions(p: UseChatSendActionsParams) {
   const handleSendFromPreviewModal = async (mediaItems: StagedAttachment[], options: { caption: string; compress: boolean; isSpoiler?: boolean; groupInAlbum?: boolean }) => {
     setSendMediaModalState(null)
     const replyId = p.replyMessage?.id ?? (p.activeTopicId !== null ? p.activeTopicId : undefined)
-    p.setInputText(''); p.setReplyMessage(null); p.markDraftCleared()
+    p.setPendingCustomEmojis([]); p.setInputText(''); p.setReplyMessage(null); p.markDraftCleared()
     p.setUploadProgress({ isUploading: true, percent: 5, fileName: mediaItems[0]?.name })
     try {
       const chunks = partitionMediaIntoTelegramAlbums(mediaItems)
@@ -169,7 +169,7 @@ export function useChatSendActions(p: UseChatSendActionsParams) {
     if (stagedAttachments.length > 0) {
       const itemsToSend = [...stagedAttachments], caption = p.inputText.trim()
       const replyId = p.replyMessage?.id ?? p.activeTopicId ?? undefined
-      setStagedAttachments([]); p.setInputText(''); p.setReplyMessage(null); p.markDraftCleared()
+      setStagedAttachments([]); p.setPendingCustomEmojis([]); p.setInputText(''); p.setReplyMessage(null); p.markDraftCleared()
       p.setUploadProgress({ isUploading: true, percent: 5, fileName: itemsToSend[0].name })
       try {
         for (let i = 0; i < itemsToSend.length; i++) {
@@ -192,16 +192,32 @@ export function useChatSendActions(p: UseChatSendActionsParams) {
     if (!p.inputText.trim()) return
     const monoforumPeerId = p.isMonoforumChat ? (p.activeMonoforumPeerId || p.replyMessage?.savedPeerId || undefined) : undefined
     if (p.isMonoforumChat && !monoforumPeerId) return p.showToast(t('monoforum.select_thread_placeholder'))
-    const textToSend = p.inputText.trim(), targetReplyId = p.replyMessage?.id ?? (p.activeTopicId !== null ? p.activeTopicId : undefined)
+    const rawText = p.inputText
+    const leadingTrim = rawText.length - rawText.trimStart().length
+    const textToSend = rawText.trim(), targetReplyId = p.replyMessage?.id ?? (p.activeTopicId !== null ? p.activeTopicId : undefined)
     let finalOptions: any = monoforumPeerId ? { ...(options || {}), monoforumPeerId } : options
     if (p.pendingCustomEmojis.length > 0) {
       const entities: MessageEntityItem[] = []
-      let pos = 0
+      let fallbackPos = 0
       for (const ce of p.pendingCustomEmojis) {
-        const idx = textToSend.indexOf(ce.emoticon, pos)
-        if (idx !== -1) { entities.push({ type: 'custom_emoji', offset: idx, length: ce.emoticon.length, documentId: ce.documentId }); pos = idx + ce.emoticon.length }
+        if (typeof ce.offset === 'number') {
+          const adjOffset = ce.offset - leadingTrim
+          const len = ce.length ?? ce.emoticon.length
+          if (adjOffset >= 0 && adjOffset + len <= textToSend.length && textToSend.slice(adjOffset, adjOffset + len) === ce.emoticon) {
+            entities.push({ type: 'custom_emoji', offset: adjOffset, length: len, documentId: ce.documentId })
+          }
+        } else {
+          const idx = textToSend.indexOf(ce.emoticon, fallbackPos)
+          if (idx !== -1) {
+            entities.push({ type: 'custom_emoji', offset: idx, length: ce.emoticon.length, documentId: ce.documentId })
+            fallbackPos = idx + ce.emoticon.length
+          }
+        }
       }
-      if (entities.length > 0) finalOptions = { ...(finalOptions || {}), entities }
+      if (entities.length > 0) {
+        entities.sort((a, b) => a.offset - b.offset)
+        finalOptions = { ...(finalOptions || {}), entities }
+      }
     }
     p.onSendMessage(textToSend, targetReplyId, finalOptions)
     p.setPendingCustomEmojis([]); p.setInputText(''); p.setReplyMessage(null); p.setDismissedComposerUrl(null); p.markDraftCleared()
@@ -218,10 +234,11 @@ export function useChatSendActions(p: UseChatSendActionsParams) {
     if (kind === 'sticker' && !p.canSendStickers) return p.showToast('Sending stickers is not allowed in this group.')
     if (kind === 'gif' && !p.canSendMedia) return p.showToast('Sending media is not allowed in this group.')
     if (p.slowModeSecondsLeft > 0) return p.showToast(`Slow mode is active. Please wait ${p.slowModeSecondsLeft}s before sending.`)
+    const fn = kind === 'sticker' ? window.guidegram?.sendSticker : window.guidegram?.sendSavedGif
+    if (!fn) return
     try {
       const replyId = p.replyMessage?.id ?? (p.activeTopicId !== null ? p.activeTopicId : undefined)
-      const fn = kind === 'sticker' ? window.guidegram?.sendSticker : window.guidegram?.sendSavedGif
-      await fn?.(p.chat.accountId, p.chat.id, item.id, item.accessHash, item.fileReferenceHex, replyId)
+      await fn(p.chat.accountId, p.chat.id, item.id, item.accessHash, item.fileReferenceHex, replyId)
       if (p.chatDetails?.slowModeSeconds && !p.chatDetails.isAdmin && !p.chatDetails.isCreator) p.setSlowModeSecondsLeft(p.chatDetails.slowModeSeconds)
       p.setIsStickerDrawerOpen(false); p.setReplyMessage(null); p.showToast(kind === 'sticker' ? 'Sticker sent!' : 'GIF sent!')
     } catch (err: any) { p.showToast(`Failed to send ${kind}: ${err.message || err}`) }
@@ -229,10 +246,32 @@ export function useChatSendActions(p: UseChatSendActionsParams) {
 
   const handleInsertEmoji = (emoji: string, customEmojiDocId?: string) => {
     const el = p.textareaRef.current
-    const start = el ? (el.selectionStart ?? p.inputText.length) : p.inputText.length
-    const end = el ? (el.selectionEnd ?? p.inputText.length) : p.inputText.length
-    p.setInputText(el ? p.inputText.slice(0, start) + emoji + p.inputText.slice(end) : (prev) => prev + emoji)
-    if (customEmojiDocId) p.setPendingCustomEmojis((prev) => [...prev, { id: `${Date.now()}_${Math.random()}`, documentId: customEmojiDocId, emoticon: emoji }])
+    const prevText = p.inputText
+    const start = el ? (el.selectionStart ?? prevText.length) : prevText.length
+    const end = el ? (el.selectionEnd ?? prevText.length) : prevText.length
+    const nextText = prevText.slice(0, start) + emoji + prevText.slice(end)
+    const delta = emoji.length - (end - start)
+    p.setInputText(nextText)
+    p.setPendingCustomEmojis((prev) => {
+      const updated = prev.flatMap((ce) => {
+        if (typeof ce.offset !== 'number') return [ce]
+        const len = ce.length ?? ce.emoticon.length
+        const ceEnd = ce.offset + len
+        if (ceEnd <= start) return [ce]
+        if (ce.offset >= end) return [{ ...ce, offset: ce.offset + delta }]
+        return []
+      })
+      if (customEmojiDocId) {
+        updated.push({
+          id: `${Date.now()}_${Math.random()}`,
+          documentId: customEmojiDocId,
+          emoticon: emoji,
+          offset: start,
+          length: emoji.length,
+        })
+      }
+      return updated
+    })
     if (el) setTimeout(() => { el.focus(); el.setSelectionRange(start + emoji.length, start + emoji.length) }, 10)
   }
 

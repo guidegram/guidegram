@@ -4,6 +4,30 @@ import { CustomEmojiPayload } from '../../types/telegram'
 
 const MAX_CUSTOM_EMOJI_CACHE = 100
 export const customEmojiPayloadCache = new Map<string, CustomEmojiPayload>()
+const inFlightCustomEmojiRequests = new Map<string, Promise<CustomEmojiPayload | null>>()
+
+if (typeof window !== 'undefined' && (window as any).guidegram?.on) {
+  ;(window as any).guidegram.on('system:memory-trim', () => {
+    customEmojiPayloadCache.clear()
+  })
+  ;(window as any).guidegram.on('telegram:account-updated', (ev: any) => {
+    const acc = ev?.account
+    if (acc?.id && acc.status === 'unauthorized') {
+      const prefix = `${acc.id}_`
+      for (const key of customEmojiPayloadCache.keys()) {
+        if (key.startsWith(prefix)) customEmojiPayloadCache.delete(key)
+      }
+    }
+  })
+}
+
+function getBoundedCustomEmojiCache(key: string): CustomEmojiPayload | undefined {
+  const existing = customEmojiPayloadCache.get(key)
+  if (!existing) return undefined
+  customEmojiPayloadCache.delete(key)
+  customEmojiPayloadCache.set(key, existing)
+  return existing
+}
 
 function setBoundedCustomEmojiCache(key: string, value: CustomEmojiPayload) {
   if (customEmojiPayloadCache.has(key)) customEmojiPayloadCache.delete(key)
@@ -41,41 +65,58 @@ export const CustomEmojiView = React.memo<{
   className?: string
 }>(({ accountId, documentId, fallback, className = 'inline-block w-[1.25em] h-[1.25em] align-[-0.2em] object-contain mx-0.5 select-none' }) => {
   const cacheKey = `${accountId}_${documentId}`
-  const [payload, setPayload] = useState<CustomEmojiPayload | null>(() => customEmojiPayloadCache.get(cacheKey) || null)
+  const [payload, setPayload] = useState<CustomEmojiPayload | null>(() => getBoundedCustomEmojiCache(cacheKey) || null)
   const [hasError, setHasError] = useState(false)
   const animContainerRef = useRef<HTMLSpanElement | null>(null)
 
   useEffect(() => {
     let active = true
     setHasError(false)
-    if (!documentId || !accountId) return
-    if (customEmojiPayloadCache.has(cacheKey)) {
-      const cached = customEmojiPayloadCache.get(cacheKey)
-      if (cached) setPayload(cached)
+    if (!documentId || !accountId) {
+      setPayload(null)
       return
     }
-    if (window.guidegram?.getCustomEmojiData) {
-      window.guidegram
-        .getCustomEmojiData(accountId, documentId)
-        .then((res) => {
-          if (active && res) {
-            setBoundedCustomEmojiCache(cacheKey, res)
-            setPayload(res)
-          }
-        })
-        .catch(() => {})
-    } else if (window.guidegram?.getCustomEmojiUrl) {
-      window.guidegram
-        .getCustomEmojiUrl(accountId, documentId)
-        .then((url) => {
-          if (active && url) {
-            const data: CustomEmojiPayload = { format: 'image', url }
-            setBoundedCustomEmojiCache(cacheKey, data)
-            setPayload(data)
-          }
-        })
-        .catch(() => {})
+    const cached = getBoundedCustomEmojiCache(cacheKey)
+    if (cached) {
+      setPayload(cached)
+      return
     }
+
+    setPayload(null)
+    let req = inFlightCustomEmojiRequests.get(cacheKey)
+    if (!req) {
+      if (window.guidegram?.getCustomEmojiData) {
+        req = window.guidegram
+          .getCustomEmojiData(accountId, documentId)
+          .then((res) => res || null)
+          .catch(() => null)
+      } else if (window.guidegram?.getCustomEmojiUrl) {
+        req = window.guidegram
+          .getCustomEmojiUrl(accountId, documentId)
+          .then((url): CustomEmojiPayload | null => (url ? { format: 'image', url } : null))
+          .catch(() => null)
+      } else {
+        setHasError(true)
+        return
+      }
+      inFlightCustomEmojiRequests.set(cacheKey, req)
+      req.finally(() => {
+        if (inFlightCustomEmojiRequests.get(cacheKey) === req) {
+          inFlightCustomEmojiRequests.delete(cacheKey)
+        }
+      })
+    }
+
+    req.then((res) => {
+      if (!active) return
+      if (res && (res.format === 'lottie' ? isValidLottieData(res.data) : Boolean(res.url))) {
+        setBoundedCustomEmojiCache(cacheKey, res)
+        setPayload(res)
+      } else {
+        setHasError(true)
+      }
+    })
+
     return () => { active = false }
   }, [accountId, documentId, cacheKey])
 
@@ -131,7 +172,7 @@ export const CustomEmojiView = React.memo<{
     )
   }
 
-  if (payload?.format === 'video' && payload.url) {
+  if (payload?.format === 'video' && payload.url && !hasError) {
     return (
       <video
         src={payload.url}
@@ -143,6 +184,7 @@ export const CustomEmojiView = React.memo<{
         title={emojiTitle}
         data-custom-emoji-id={documentId}
         data-custom-emoji-char={fallback || '✨'}
+        onError={() => setHasError(true)}
       />
     )
   }

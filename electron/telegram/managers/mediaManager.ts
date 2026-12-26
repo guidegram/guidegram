@@ -19,7 +19,20 @@ export const mediaManagerMethods = {
     const baseKey = `${accountId}_${chatId}_${messageId}`
     const cacheKey = `${baseKey}${thumb ? '_thumb' : ''}`
     if (thumb && this.failedMediaKeys.has(cacheKey)) return null
-    if (this.mediaCache.has(cacheKey)) return this.mediaCache.get(cacheKey)!
+    if (this.mediaCache.has(cacheKey)) {
+      const cachedUrl = this.mediaCache.get(cacheKey)!
+      if (cachedUrl.startsWith('guidegram-media://')) {
+        const localPath = decodeURIComponent(cachedUrl.replace(/^guidegram-media:\/\//, ''))
+        try {
+          if (fs.existsSync(localPath) && fs.statSync(localPath).size > 0) {
+            return cachedUrl
+          }
+        } catch {}
+        this.mediaCache.delete(cacheKey)
+      } else {
+        return cachedUrl
+      }
+    }
 
     if (this.inFlightDownloads.has(cacheKey)) {
       return this.inFlightDownloads.get(cacheKey)!
@@ -31,7 +44,7 @@ export const mediaManagerMethods = {
           `media_${accountId}_${chatId}_${messageId}${thumb ? '_thumb' : ''}`,
           `${accountId}_${chatId}_${messageId}${thumb ? '_thumb' : ''}`,
         ]
-        const candidateExts = ['.jpg', '.png', '.webp', '.mp4', '.mp3', '.ogg', '.pdf', '.webm', '.gif', '']
+        const candidateExts = ['.jpg', '.png', '.webp', '.tgs', '.mp4', '.mp3', '.ogg', '.pdf', '.webm', '.gif', '']
         for (const prefix of candidatePrefixes) {
           for (const ext of candidateExts) {
             const candidatePath = path.join(this.mediaDir, `${prefix}${ext}`)

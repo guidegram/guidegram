@@ -110,6 +110,10 @@ export const App: React.FC = () => {
   const isMobile = useIsMobile(768)
   const [isLoaded, setIsLoaded] = useState(false)
   const [accounts, setAccounts] = useState<AccountInfo[]>([])
+  const accountsRef = useRef<AccountInfo[]>([])
+  useEffect(() => {
+    accountsRef.current = accounts
+  }, [accounts])
   const [activeAccountId, setActiveAccountId] = useState<string | null>(null)
   const activeAccountIdRef = useRef<string | null>(null)
   useEffect(() => {
@@ -141,7 +145,38 @@ export const App: React.FC = () => {
   const [messagesByChat, setMessagesByChat] = useState<Record<string, MessageItem[]>>({})
   const messagesByChatRef = useRef<Record<string, MessageItem[]>>({})
   const recentChatOrderRef = useRef<string[]>([])
+  const MAX_RECENT_CHATS_IN_MEMORY = 6
+  const NON_ACTIVE_CHAT_TAIL_LIMIT = 40
+  const ACTIVE_CHAT_REALTIME_TAIL_LIMIT = 500
   const chatMessagesKey = (accountId: string, chatId: string): string => `${accountId}:${chatId}`
+  const touchRecentChatOrder = (msgKey: string): string[] => {
+    const nextOrder = [msgKey, ...recentChatOrderRef.current.filter((k) => k !== msgKey)].slice(0, MAX_RECENT_CHATS_IN_MEMORY)
+    recentChatOrderRef.current = nextOrder
+    return nextOrder
+  }
+  const pruneMessagesByChat = (
+    map: Record<string, MessageItem[]>,
+    activeKey: string
+  ): Record<string, MessageItem[]> => {
+    const keepOrder = touchRecentChatOrder(activeKey)
+    const keepSet = new Set(keepOrder)
+    let changed = false
+    const next: Record<string, MessageItem[]> = {}
+    for (const k of Object.keys(map)) {
+      if (k === activeKey || keepSet.has(k)) {
+        const list = map[k] || []
+        if (k !== activeKey && list.length > NON_ACTIVE_CHAT_TAIL_LIMIT) {
+          next[k] = list.slice(-NON_ACTIVE_CHAT_TAIL_LIMIT)
+          changed = true
+        } else {
+          next[k] = list
+        }
+      } else {
+        changed = true
+      }
+    }
+    return changed ? next : map
+  }
   const findAccountMessageKeys = (keys: string[], accountId: string, chatId?: string): string[] => {
     const prefix = `${accountId}:`
     return keys.filter((k) => {
@@ -159,6 +194,10 @@ export const App: React.FC = () => {
   const [cloudFolders, setCloudFolders] = useState<CloudFolderItem[]>([])
   const [searchQuery, setSearchQuery] = useState('')
   const [ghostMode, setGhostMode] = useState(false)
+  const ghostModeRef = useRef(false)
+  useEffect(() => {
+    ghostModeRef.current = ghostMode
+  }, [ghostMode])
   const [config, setConfig] = useState<AppConfig | null>(null)
   const [a11yAnnouncement, setA11yAnnouncement] = useState<string>('')
 
@@ -392,6 +431,7 @@ export const App: React.FC = () => {
 
   const handleToggleGhostMode = async () => {
     const nextMode = !ghostMode
+    ghostModeRef.current = nextMode
     setGhostMode(nextMode)
     setAppToast(nextMode ? 'Ghost Mode ON: Invisible typing & reading enabled' : 'Ghost Mode OFF')
     setTimeout(() => setAppToast(null), 3000)
@@ -479,7 +519,9 @@ export const App: React.FC = () => {
           const cfg = await window.guidegram.getConfig()
           if (cfg) {
             setConfig(cfg)
-            setGhostMode(cfg.ghostMode || false)
+            const initialGhost = cfg.ghostMode || false
+            ghostModeRef.current = initialGhost
+            setGhostMode(initialGhost)
           }
 
           // Check if newly updated to show What's New celebration
@@ -581,10 +623,10 @@ export const App: React.FC = () => {
               nextList = [...list, message]
             }
             nextList.sort((a, b) => (a.date - b.date) || (a.id - b.id))
-            return {
-              ...prev,
-              [msgKey]: nextList,
+            if (nextList.length > ACTIVE_CHAT_REALTIME_TAIL_LIMIT) {
+              nextList = nextList.slice(-ACTIVE_CHAT_REALTIME_TAIL_LIMIT)
             }
+            return pruneMessagesByChat({ ...prev, [msgKey]: nextList }, msgKey)
           })
         }
         const targetDialog = dialogsByAccountRef.current[accountId]?.find(
@@ -593,7 +635,7 @@ export const App: React.FC = () => {
         const isChannel = Boolean(targetDialog?.isChannel || (payload as any)?.chatInfo?.isChannel)
         const isGroup = Boolean(targetDialog?.isGroup || (payload as any)?.chatInfo?.isGroup)
 
-        const currentAcc = accounts.find((a) => a.id === accountId)
+        const currentAcc = accountsRef.current.find((a) => a.id === accountId)
         const isBotAccount = Boolean(currentAcc?.isBot)
 
         // MTProto Chat Mute Status (Official Telegram Specification):
@@ -627,7 +669,7 @@ export const App: React.FC = () => {
 
         const isUserLookingAtChat =
           accountId === activeAccountIdRef.current &&
-          chatId === activeChatIdRef.current &&
+          Boolean(activeChatIdRef.current && (chatId === activeChatIdRef.current || isPeerMatch(String(chatId), String(activeChatIdRef.current)))) &&
           document.hasFocus()
 
         // -------------------------------------------------------------
@@ -829,10 +871,17 @@ export const App: React.FC = () => {
             ? (message.mediaType === 'document' ? `📄 ${message.text}` : message.text)
             : fallbackText
           const isOutgoing = Boolean(message?.isOutgoing)
-          const currentAcc = accounts.find((a) => a.id === accountId)
+          const currentAcc = accountsRef.current.find((a) => a.id === accountId)
           const isSavedChatId =
             chatId === accountId ||
             (currentAcc?.id && isPeerMatch(chatId, currentAcc.id))
+          const isCurrentActiveChat = Boolean(
+            accountId &&
+            activeAccountIdRef.current &&
+            accountId === activeAccountIdRef.current &&
+            activeChatIdRef.current &&
+            (chatId === activeChatIdRef.current || isPeerMatch(String(chatId), String(activeChatIdRef.current)))
+          )
 
           const exists = list.some((d) => d.id === chatId || isPeerMatch(d.id, chatId))
 
@@ -887,7 +936,7 @@ export const App: React.FC = () => {
               id: chatId,
               accountId,
               title: dialogTitle,
-              unreadCount: isSaved ? 0 : (chatId !== activeChatId && !message?.isOutgoing ? 1 : 0),
+              unreadCount: isSaved ? 0 : (!isCurrentActiveChat && !message?.isOutgoing ? 1 : 0),
               unreadMentionsCount: 0,
               isMuted: isChatMuted,
               isUser: chatInfo?.isUser ?? cachedDialog?.isUser ?? true,
@@ -925,7 +974,7 @@ export const App: React.FC = () => {
                   d.title.toLowerCase() === 'saved messages' ||
                   d.title === 'پیام‌های ذخیره‌شده'
 
-                const shouldIncrement = !isSaved && chatId !== activeChatId && !message?.isOutgoing
+                const shouldIncrement = !isSaved && !isCurrentActiveChat && !message?.isOutgoing
                 return {
                   ...d,
                   isMuted: d.isMuted !== undefined ? (d.isMuted || Boolean((payload as any)?.chatInfo?.isMuted)) : (payload as any)?.chatInfo?.isMuted,
@@ -936,7 +985,7 @@ export const App: React.FC = () => {
                     ? 0
                     : shouldIncrement
                     ? d.unreadCount + 1
-                    : (isOutgoing || chatId === activeChatId ? 0 : d.unreadCount),
+                    : (isOutgoing || isCurrentActiveChat ? 0 : d.unreadCount),
                   lastMessageText: msgText || d.lastMessageText,
                   lastMessageEntities: message?.entities !== undefined ? message.entities : d.lastMessageEntities,
                   lastMessageDate: msgDate,
@@ -1145,7 +1194,7 @@ export const App: React.FC = () => {
             const list = prev[accountId] || []
             return {
               ...prev,
-              [accountId]: list.map((d) => (d.id === chatId ? { ...d, isMuted } : d)),
+              [accountId]: list.map((d) => (d.id === chatId || isPeerMatch(d.id, chatId) ? { ...d, isMuted } : d)),
             }
           })
         }
@@ -1834,11 +1883,11 @@ export const App: React.FC = () => {
     if (!activeAccountId) return
     setDialogsByAccount((prev) => {
       const list = prev[activeAccountId] || []
-      const current = list.find((d) => d.id === chatId)
+      const current = list.find((d) => d.id === chatId || isPeerMatch(d.id, chatId))
       if (!current || current.unreadCount === unreadCount) return prev
       return {
         ...prev,
-        [activeAccountId]: list.map((d) => (d.id === chatId ? { ...d, unreadCount } : d)),
+        [activeAccountId]: list.map((d) => (d.id === chatId || isPeerMatch(d.id, chatId) ? { ...d, unreadCount } : d)),
       }
     })
   }
@@ -1876,19 +1925,10 @@ export const App: React.FC = () => {
         for (const m of sortedMsgs) mergedMap.set(m.id, m)
         const merged = Array.from(mergedMap.values()).sort((a, b) => (a.date - b.date) || (a.id - b.id))
 
-        const next: Record<string, MessageItem[]> = { ...prev, [msgKey]: merged }
-        const keys = Object.keys(next)
-        // Memory guard: keep up to 10 recent chats in memory without wiping active history
-        if (keys.length > 10) {
-          const toEvict = keys.filter((k) => k !== msgKey).slice(0, keys.length - 10)
-          for (const k of toEvict) {
-            delete next[k]
-          }
-        }
-        return next
+        return pruneMessagesByChat({ ...prev, [msgKey]: merged }, msgKey)
       })
 
-      if (unreadCount === 0 && msgs.length > 0) {
+      if (!ghostModeRef.current && !ghostMode && unreadCount === 0 && msgs.length > 0) {
         const lastMsgId = Math.max(...msgs.map((m) => m.id))
         window.guidegram.markAsRead(accountId, chatId, lastMsgId)
       }
@@ -2023,21 +2063,9 @@ export const App: React.FC = () => {
     }
     setActiveChatId(chatId)
     setInitialScrollMsgId(targetMsgId ?? null)
-    // LRU prune inactive chats in RAM so switching across many chats does not leak heap
+    // Unified LRU prune: retain active + up to 5 recent non-active chats (latest 40 msgs each)
     const msgKey = accId ? chatMessagesKey(accId, chatId) : chatId
-    recentChatOrderRef.current = [msgKey, ...recentChatOrderRef.current.filter((id) => id !== msgKey)].slice(0, 4)
-    const keepSet = new Set(recentChatOrderRef.current)
-    setMessagesByChat((prev) => {
-      const keys = Object.keys(prev)
-      if (keys.length <= 4) return prev
-      const next: Record<string, MessageItem[]> = {}
-      for (const k of keys) {
-        if (keepSet.has(k)) {
-          next[k] = k === msgKey ? prev[k] : prev[k].slice(-40)
-        }
-      }
-      return next
-    })
+    setMessagesByChat((prev) => pruneMessagesByChat(prev, msgKey))
     if (accId) {
       loadMessages(accId, chatId)
     }
@@ -2131,10 +2159,10 @@ export const App: React.FC = () => {
           nextList = [...list, enrichedSent]
         }
         nextList.sort((a, b) => (a.date - b.date) || (a.id - b.id))
-        return {
-          ...prev,
-          [msgKey]: nextList,
+        if (nextList.length > ACTIVE_CHAT_REALTIME_TAIL_LIMIT) {
+          nextList = nextList.slice(-ACTIVE_CHAT_REALTIME_TAIL_LIMIT)
         }
+        return pruneMessagesByChat({ ...prev, [msgKey]: nextList }, msgKey)
       })
 
       setDialogsByAccount((prev) => {
@@ -2234,10 +2262,10 @@ export const App: React.FC = () => {
           nextList = [...list, enrichedSent]
         }
         nextList.sort((a, b) => (a.date - b.date) || (a.id - b.id))
-        return {
-          ...prev,
-          [msgKey]: nextList,
+        if (nextList.length > ACTIVE_CHAT_REALTIME_TAIL_LIMIT) {
+          nextList = nextList.slice(-ACTIVE_CHAT_REALTIME_TAIL_LIMIT)
         }
+        return pruneMessagesByChat({ ...prev, [msgKey]: nextList }, msgKey)
       })
 
       const fileName = (options as any)?.fileName || (filePath ? filePath.split(/[\/\\]/).pop() : '')
@@ -2257,8 +2285,8 @@ export const App: React.FC = () => {
         const list = prev[activeAccountId] || []
         return {
           ...prev,
-          [activeAccountId]: list.map((d: DialogItem): DialogItem =>
-            d.id === activeChatId
+          [activeAccountId]: sortDialogList(list.map((d: DialogItem): DialogItem =>
+            d.id === activeChatId || isPeerMatch(d.id, activeChatId)
               ? {
                   ...d,
                   lastMessageText: mediaLabel,
@@ -2270,7 +2298,7 @@ export const App: React.FC = () => {
                   unreadCount: 0,
                 }
               : d
-          ),
+          )),
         }
       })
     } catch (err) {
@@ -2316,12 +2344,12 @@ export const App: React.FC = () => {
         for (const item of enrichedList) {
           listMap.set(item.id, item)
         }
-        const nextList = Array.from(listMap.values())
+        let nextList = Array.from(listMap.values())
         nextList.sort((a, b) => (a.date - b.date) || (a.id - b.id))
-        return {
-          ...prev,
-          [msgKey]: nextList,
+        if (nextList.length > ACTIVE_CHAT_REALTIME_TAIL_LIMIT) {
+          nextList = nextList.slice(-ACTIVE_CHAT_REALTIME_TAIL_LIMIT)
         }
+        return pruneMessagesByChat({ ...prev, [msgKey]: nextList }, msgKey)
       })
 
       const lastSent = enrichedList[enrichedList.length - 1]
@@ -2332,8 +2360,8 @@ export const App: React.FC = () => {
         const list = prev[activeAccountId] || []
         return {
           ...prev,
-          [activeAccountId]: list.map((d: DialogItem): DialogItem =>
-            d.id === activeChatId
+          [activeAccountId]: sortDialogList(list.map((d: DialogItem): DialogItem =>
+            d.id === activeChatId || isPeerMatch(d.id, activeChatId)
               ? {
                   ...d,
                   lastMessageText: mediaLabel,
@@ -2345,7 +2373,7 @@ export const App: React.FC = () => {
                   unreadCount: 0,
                 }
               : d
-          ),
+          )),
         }
       })
 
@@ -2692,17 +2720,18 @@ export const App: React.FC = () => {
       const msgKey = chatMessagesKey(accountId, chatId)
       setMessagesByChat((prev) => {
         const list = prev[msgKey] || []
-        return {
-          ...prev,
-          [msgKey]: [...list, sent],
+        let nextList = [...list, sent].sort((a, b) => (a.date - b.date) || (a.id - b.id))
+        if (nextList.length > ACTIVE_CHAT_REALTIME_TAIL_LIMIT) {
+          nextList = nextList.slice(-ACTIVE_CHAT_REALTIME_TAIL_LIMIT)
         }
+        return pruneMessagesByChat({ ...prev, [msgKey]: nextList }, msgKey)
       })
       setDialogsByAccount((prev) => {
         const list = prev[accountId] || []
         return {
           ...prev,
-          [accountId]: list.map((d) =>
-            d.id === chatId
+          [accountId]: sortDialogList(list.map((d) =>
+            d.id === chatId || isPeerMatch(d.id, chatId)
               ? {
                   ...d,
                   lastMessageText: text,
@@ -2712,7 +2741,7 @@ export const App: React.FC = () => {
                   unreadCount: 0,
                 }
               : d
-          ),
+          )),
         }
       })
     }
@@ -2724,7 +2753,7 @@ export const App: React.FC = () => {
       const list = prev[accountId] || []
       return {
         ...prev,
-        [accountId]: list.map((d) => (d.id === chatId ? { ...d, unreadCount: 0 } : d)),
+        [accountId]: list.map((d) => (d.id === chatId || isPeerMatch(d.id, chatId) ? { ...d, unreadCount: 0 } : d)),
       }
     })
     setActiveNotifications((prev) => prev.filter((n) => !(n.chatId === chatId && n.accountId === accountId)))

@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import { StickerSetItem, StickerItem } from '../types/telegram'
 import lottie from 'lottie-web'
+import { useModalStack } from '../utils/modalStack'
 
 interface StickerPickerDrawerProps {
   isOpen: boolean
@@ -31,71 +32,150 @@ interface StickerPickerDrawerProps {
   onSelectSticker: (sticker: StickerItem) => void
 }
 
-// Single Sticker Preview with animated Lottie or WebP
+function isValidLottieData(data: unknown): data is Record<string, unknown> {
+  return Boolean(
+    data &&
+      typeof data === 'object' &&
+      Array.isArray((data as { layers?: unknown }).layers) &&
+      (data as { layers: unknown[] }).layers.length > 0
+  )
+}
+
+function cloneLottieData(data: Record<string, unknown>): Record<string, unknown> {
+  try {
+    return typeof structuredClone === 'function'
+      ? structuredClone(data)
+      : JSON.parse(JSON.stringify(data))
+  } catch {
+    return data
+  }
+}
+
+// Single Sticker Preview with animated Lottie, WebM video, or WebP images
 const StickerThumbnail: React.FC<{
   accountId: string
   sticker: StickerItem
   onClick: () => void
 }> = ({ accountId, sticker, onClick }) => {
+  const buttonRef = useRef<HTMLButtonElement | null>(null)
   const containerRef = useRef<HTMLDivElement | null>(null)
-  const [dataUrl, setDataUrl] = useState<string | null>(null)
+  const [isVisible, setIsVisible] = useState(false)
+  const [payload, setPayload] = useState<{ format: 'lottie' | 'video' | 'image'; data?: Record<string, unknown>; url?: string } | null>(null)
+  const [hasError, setHasError] = useState(false)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    let active = true
-    let animItem: any = null
-    const api = (window as any).guidegramAPI || (window as any).guidegram
-    if (!api?.getStickerData) return
+    setPayload(null)
+    setHasError(false)
+    setLoading(true)
+  }, [accountId, sticker.id, sticker.accessHash, sticker.fileReferenceHex])
 
-    let observer: IntersectionObserver | null = null
+  useEffect(() => {
+    if (isVisible) return
+    const el = buttonRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setIsVisible(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setIsVisible(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '120px', threshold: 0.01 }
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [isVisible])
+
+  useEffect(() => {
+    if (!isVisible) return
+    let active = true
+    const api = (window as any).guidegramAPI || (window as any).guidegram
+    if (!api?.getStickerData) {
+      setHasError(true)
+      setLoading(false)
+      return
+    }
+
     api
       .getStickerData(accountId, sticker.id, sticker.accessHash, sticker.fileReferenceHex)
       .then((res: any) => {
-        if (!active || !res) return
+        if (!active) return
+        if (!res) {
+          setHasError(true)
+          return
+        }
         if (typeof res === 'string') {
-          setDataUrl(res)
-        } else if (res.format === 'lottie' && res.data && containerRef.current) {
-          try {
-            const el = containerRef.current
-            el.innerHTML = ''
-            animItem = lottie.loadAnimation({
-              container: el,
-              renderer: 'svg',
-              loop: true,
-              autoplay: true,
-              animationData: res.data,
-            })
-            if (typeof IntersectionObserver !== 'undefined') {
-              observer = new IntersectionObserver(
-                (entries) => {
-                  if (entries[0]?.isIntersecting) animItem?.play()
-                  else animItem?.pause()
-                },
-                { threshold: 0.05 }
-              )
-              observer.observe(el)
-            }
-          } catch (_) {}
+          setPayload({ format: 'image', url: res })
+        } else if (res.format === 'lottie' && isValidLottieData(res.data)) {
+          setPayload({ format: 'lottie', data: res.data })
+        } else if (res.format === 'video' && res.url) {
+          setPayload({ format: 'video', url: res.url })
         } else if (res.url) {
-          setDataUrl(res.url)
+          setPayload({ format: 'image', url: res.url })
+        } else {
+          setHasError(true)
         }
       })
-      .catch(() => {})
+      .catch(() => {
+        if (active) setHasError(true)
+      })
       .finally(() => {
         if (active) setLoading(false)
       })
 
     return () => {
       active = false
-      observer?.disconnect()
-      if (animItem) {
-        animItem.destroy()
-      }
     }
-  }, [accountId, sticker.id, sticker.accessHash])
+  }, [accountId, sticker.id, sticker.accessHash, sticker.fileReferenceHex, isVisible])
+
+  useEffect(() => {
+    if (payload?.format !== 'lottie' || hasError || !containerRef.current) return
+    if (!isValidLottieData(payload.data)) {
+      setHasError(true)
+      return
+    }
+    let animItem: any = null
+    let observer: IntersectionObserver | null = null
+    const el = containerRef.current
+    el.innerHTML = ''
+    try {
+      animItem = lottie.loadAnimation({
+        container: el,
+        renderer: 'svg',
+        loop: true,
+        autoplay: true,
+        animationData: cloneLottieData(payload.data),
+      })
+      if (typeof IntersectionObserver !== 'undefined') {
+        observer = new IntersectionObserver(
+          (entries) => {
+            if (entries[0]?.isIntersecting) animItem?.play()
+            else animItem?.pause()
+          },
+          { threshold: 0.05 }
+        )
+        observer.observe(el)
+      }
+    } catch {
+      setHasError(true)
+    }
+
+    return () => {
+      observer?.disconnect()
+      if (animItem) animItem.destroy()
+    }
+  }, [payload, hasError])
+
+  const previewUrl = payload?.url || sticker.thumbnailUrl || null
+  const isRenderableImg = Boolean(previewUrl && !/\.(tgs|webm|mp4)(?:[?#]|$)/i.test(previewUrl))
 
   return (
     <motion.button
+      ref={buttonRef}
       whileHover={{ scale: 1.15 }}
       whileTap={{ scale: 0.92 }}
       transition={{ type: 'spring', stiffness: 450, damping: 22 }}
@@ -104,18 +184,29 @@ const StickerThumbnail: React.FC<{
       className="w-16 h-16 sm:w-18 sm:h-18 p-1.5 rounded-xl hover:bg-white/10 transition-colors flex items-center justify-center cursor-pointer group relative shrink-0"
       title={sticker.emoticon ? `${sticker.emoticon} (Click to send)` : 'Click to send'}
     >
-      {sticker.isAnimated ? (
+      {payload?.format === 'lottie' && !hasError ? (
         <div ref={containerRef} className="w-full h-full object-contain pointer-events-none" />
-      ) : dataUrl ? (
+      ) : payload?.format === 'video' && payload.url && !hasError ? (
+        <video
+          src={payload.url}
+          autoPlay
+          loop
+          muted
+          playsInline
+          onError={() => setHasError(true)}
+          className="w-full h-full object-contain pointer-events-none rounded-lg"
+        />
+      ) : isRenderableImg && !hasError && previewUrl ? (
         <img
-          src={dataUrl}
+          src={previewUrl}
           alt={sticker.emoticon || 'sticker'}
+          onError={() => setHasError(true)}
           className="w-full h-full object-contain pointer-events-none group-hover:scale-105 transition-transform"
           loading="lazy"
         />
       ) : (
         <div className="w-full h-full flex items-center justify-center text-xl select-none">
-          {loading ? (
+          {loading && !hasError ? (
             <div className="w-4 h-4 rounded-full border-2 border-primary-400 border-t-transparent animate-spin" />
           ) : (
             sticker.emoticon || '⭐'
@@ -183,6 +274,38 @@ export const StickerPickerDrawer: React.FC<StickerPickerDrawerProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [successMsg, setSuccessMsg] = useState<string | null>(null)
   const [lastOpResult, setLastOpResult] = useState<any | null>(null)
+  const [failedPackThumbs, setFailedPackThumbs] = useState<Record<string, boolean>>({})
+  const drawerRef = useRef<HTMLDivElement | null>(null)
+
+  useModalStack(isOpen, onClose)
+
+  useEffect(() => {
+    if (!isOpen) return
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null
+      if (!target) return
+      if (drawerRef.current?.contains(target)) return
+      if (target.closest('[data-media-picker-toggle="true"]')) return
+      onClose()
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => document.removeEventListener('pointerdown', onPointerDown, true)
+  }, [isOpen, onClose])
+
+  const buildInputDocumentRef = (docId: string) => {
+    const cleanId = docId.trim()
+    for (const details of Object.values(cachedSetDetails)) {
+      const found = details?.stickers?.find((s) => s.id === cleanId)
+      if (found) {
+        return {
+          id: BigInt(found.id),
+          ...(found.accessHash ? { accessHash: BigInt(found.accessHash) } : {}),
+          ...(found.fileReferenceHex ? { fileReference: found.fileReferenceHex } : {}),
+        }
+      }
+    }
+    return { id: BigInt(cleanId) }
+  }
 
   const api = (window as any).guidegramAPI || (window as any).guidegram
 
@@ -301,7 +424,7 @@ export const StickerPickerDrawer: React.FC<StickerPickerDrawerProps> = ({
       if (createDocId.trim()) {
         stickersList = [
           {
-            document: { id: BigInt(createDocId.trim()) },
+            document: buildInputDocumentRef(createDocId),
             emoji: createEmoji.trim() || '⭐',
           },
         ]
@@ -341,7 +464,7 @@ export const StickerPickerDrawer: React.FC<StickerPickerDrawerProps> = ({
       const res = await api?.stickersAddStickerToSetRaw?.(accountId, {
         stickerset: activeSetTarget,
         sticker: {
-          document: { id: BigInt(addDocId.trim()) },
+          document: buildInputDocumentRef(addDocId),
           emoji: addEmoji.trim() || '⭐',
           keywords: addKeywords.trim() || undefined,
         },
@@ -374,7 +497,7 @@ export const StickerPickerDrawer: React.FC<StickerPickerDrawerProps> = ({
     setSuccessMsg(null)
     try {
       const res = await api?.stickersChangeStickerRaw?.(accountId, {
-        sticker: { id: BigInt(changeDocId.trim()) },
+        sticker: buildInputDocumentRef(changeDocId),
         emoji: changeEmoji.trim() || undefined,
         keywords: changeKeywords.trim() || undefined,
       })
@@ -399,7 +522,7 @@ export const StickerPickerDrawer: React.FC<StickerPickerDrawerProps> = ({
     setSuccessMsg(null)
     try {
       const res = await api?.stickersChangeStickerPositionRaw?.(accountId, {
-        sticker: { id: BigInt(posDocId.trim()) },
+        sticker: buildInputDocumentRef(posDocId),
         position: Number(posIndex) || 0,
       })
       setLastOpResult(res)
@@ -423,7 +546,7 @@ export const StickerPickerDrawer: React.FC<StickerPickerDrawerProps> = ({
     setSuccessMsg(null)
     try {
       const res = await api?.stickersRemoveStickerFromSetRaw?.(accountId, {
-        sticker: { id: BigInt(removeDocId.trim()) },
+        sticker: buildInputDocumentRef(removeDocId),
       })
       setLastOpResult(res)
       setSuccessMsg('استیکر با موفقیت از پَک حذف شد (stickers.removeStickerFromSet)')
@@ -505,7 +628,7 @@ export const StickerPickerDrawer: React.FC<StickerPickerDrawerProps> = ({
     try {
       const res = await api?.stickersSetStickerSetThumbRaw?.(accountId, {
         stickerset: activeSetTarget,
-        thumb: { id: BigInt(thumbDocId.trim()) },
+        thumb: buildInputDocumentRef(thumbDocId),
       })
       setLastOpResult(res)
       setSuccessMsg('کاور/بندانگشتی پَک استیکر با موفقیت بروز شد (stickers.setStickerSetThumb)')
@@ -530,9 +653,9 @@ export const StickerPickerDrawer: React.FC<StickerPickerDrawerProps> = ({
     setSuccessMsg(null)
     try {
       const res = await api?.stickersReplaceStickerRaw?.(accountId, {
-        sticker: { id: BigInt(replaceOldDocId.trim()) },
+        sticker: buildInputDocumentRef(replaceOldDocId),
         newSticker: {
-          document: { id: BigInt(replaceNewDocId.trim()) },
+          document: buildInputDocumentRef(replaceNewDocId),
           emoji: replaceEmoji.trim() || '⭐',
         },
       })
@@ -562,12 +685,13 @@ export const StickerPickerDrawer: React.FC<StickerPickerDrawerProps> = ({
 
   return (
     <motion.div
+      ref={drawerRef}
       initial={{ opacity: 0, scale: 0.92, y: 16 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
       exit={{ opacity: 0, scale: 0.92, y: 16 }}
       transition={{ type: 'spring', damping: 25, stiffness: 380 }}
       className={`absolute bottom-16 left-4 z-40 rounded-2xl bg-dark-900/95 border border-white/10 shadow-2xl backdrop-blur-md flex flex-col overflow-hidden select-none transition-all duration-200 ${
-        mode === 'studio' ? 'w-88 sm:w-[420px] max-h-[460px]' : 'w-80 sm:w-96 max-h-[380px]'
+        mode === 'studio' ? 'w-88 sm:w-[420px] max-h-[min(460px,calc(100%-5.5rem))]' : 'w-80 sm:w-96 max-h-[min(380px,calc(100%-5.5rem))]'
       }`}
       onClick={(e) => e.stopPropagation()}
     >
@@ -625,7 +749,6 @@ export const StickerPickerDrawer: React.FC<StickerPickerDrawerProps> = ({
                   sticker={stk}
                   onClick={() => {
                     onSelectSticker(stk)
-                    onClose()
                   }}
                 />
               ))
@@ -638,13 +761,16 @@ export const StickerPickerDrawer: React.FC<StickerPickerDrawerProps> = ({
 
           {/* Bottom Tabs for Installed Packs */}
           {sets.length > 0 && (
-            <div className="p-2 border-t border-white/5 bg-dark-950 flex items-center gap-1.5 overflow-x-auto scrollbar-none">
+            <div className="p-2 border-t border-white/5 bg-dark-950 flex items-center gap-1.5 overflow-x-auto scrollbar-none shrink-0">
               {sets.map((set) => {
                 const isSelected = set.id === activeSetId
                 const thumbUrl =
                   set.thumbnailUrl ||
                   cachedSetDetails[set.id]?.thumbnailUrl ||
                   cachedSetDetails[set.id]?.stickers?.[0]?.thumbnailUrl
+                const canRenderThumb = Boolean(
+                  thumbUrl && !failedPackThumbs[set.id] && !/\.(tgs|webm|mp4)(?:[?#]|$)/i.test(thumbUrl)
+                )
                 return (
                   <button
                     key={set.id}
@@ -657,10 +783,11 @@ export const StickerPickerDrawer: React.FC<StickerPickerDrawerProps> = ({
                     }`}
                     title={set.title}
                   >
-                    {thumbUrl ? (
+                    {canRenderThumb && thumbUrl ? (
                       <img
                         src={thumbUrl}
                         alt={set.title}
+                        onError={() => setFailedPackThumbs((prev) => ({ ...prev, [set.id]: true }))}
                         className="w-7 h-7 object-contain rounded"
                         loading="lazy"
                       />

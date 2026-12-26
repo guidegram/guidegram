@@ -58,7 +58,7 @@ export function useModalStack(
  * Returns true if an active modal handled the key event.
  */
 export function handleGlobalModalKeyDown(e: KeyboardEvent): boolean {
-  if (modalStack.length === 0) return false
+  if (e.defaultPrevented || modalStack.length === 0) return false
 
   if (e.key === 'Escape') {
     for (let i = modalStack.length - 1; i >= 0; i--) {
@@ -66,6 +66,7 @@ export function handleGlobalModalKeyDown(e: KeyboardEvent): boolean {
       if (entry.closeOnEscape) {
         e.preventDefault()
         e.stopPropagation()
+        e.stopImmediatePropagation?.()
         entry.onClose()
         return true
       }
@@ -80,6 +81,7 @@ export function handleGlobalModalKeyDown(e: KeyboardEvent): boolean {
       if (entry.closeOnBackspace) {
         e.preventDefault()
         e.stopPropagation()
+        e.stopImmediatePropagation?.()
         entry.onClose()
         return true
       }

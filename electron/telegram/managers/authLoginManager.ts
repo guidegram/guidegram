@@ -13,7 +13,8 @@ export const authLoginMethods = {
     const existing = this.pendingAuthClients.get(phone)
     if (existing) {
       try {
-        await existing.client.disconnect()
+        await existing.client.disconnect().catch(() => {})
+        await existing.client.destroy?.().catch(() => {})
       } catch (_) {}
       this.pendingAuthClients.delete(phone)
     }
@@ -53,7 +54,8 @@ export const authLoginMethods = {
     } catch (err: any) {
       Logger.error(`[AccountManager] startPhoneAuth failed for ${phone}:`, err)
       try {
-        await client.disconnect()
+        await client.disconnect().catch(() => {})
+        await client.destroy?.().catch(() => {})
       } catch (_) {}
       throw err
     }
@@ -270,7 +272,8 @@ export const authLoginMethods = {
     } catch (err: any) {
       Logger.error(`[AccountManager] startBotAuth failed:`, err)
       try {
-        await client.disconnect()
+        await client.disconnect().catch(() => {})
+        await client.destroy?.().catch(() => {})
       } catch (_) {}
       throw err
     }

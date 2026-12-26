@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
+import lottie from 'lottie-web'
 import { Search, Pin, ShieldCheck, ShieldOff, X, Clock, Trash2, Globe, MessageSquare, Radio, Users, User, Archive, RefreshCw, Sparkles, Check, CheckCheck, Plus, Image, Link2, FileText, Music, Mic, Lock, UserCheck, UserX, Calendar, Bot, ExternalLink, Volume2, VolumeX } from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
 import { DialogItem, AccountInfo, MessageItem, CloudFolderItem, ActiveStoryPeer, MessageEntityItem } from '../types/telegram'
@@ -1577,29 +1578,90 @@ export const ChatList = React.memo<ChatListProps>(({
   )
 })
 
-const stickerThumbCache = new Map<string, string>()
+type StickerThumbEntry = {
+  format: 'image' | 'video' | 'lottie'
+  url?: string
+  data?: Record<string, unknown>
+}
+
+const MAX_STICKER_THUMB_CACHE = 120
+const stickerThumbCache = new Map<string, StickerThumbEntry>()
+
+function getStickerThumbCache(key: string): StickerThumbEntry | undefined {
+  const hit = stickerThumbCache.get(key)
+  if (hit !== undefined) {
+    stickerThumbCache.delete(key)
+    stickerThumbCache.set(key, hit)
+  }
+  return hit
+}
+
+function setStickerThumbCache(key: string, value: StickerThumbEntry): void {
+  if (stickerThumbCache.has(key)) {
+    stickerThumbCache.delete(key)
+  }
+  while (stickerThumbCache.size >= MAX_STICKER_THUMB_CACHE) {
+    const oldest = stickerThumbCache.keys().next().value
+    if (oldest === undefined) break
+    stickerThumbCache.delete(oldest)
+  }
+  stickerThumbCache.set(key, value)
+}
+
+function isValidMiniLottieData(data: unknown): data is Record<string, unknown> {
+  return Boolean(
+    data &&
+      typeof data === 'object' &&
+      Array.isArray((data as { layers?: unknown }).layers) &&
+      (data as { layers: unknown[] }).layers.length > 0
+  )
+}
+
+function cloneMiniLottieData(data: Record<string, unknown>): Record<string, unknown> {
+  try {
+    return typeof structuredClone === 'function' ? structuredClone(data) : JSON.parse(JSON.stringify(data))
+  } catch {
+    return data
+  }
+}
+
+if (typeof window !== 'undefined' && (window as any).guidegram?.on) {
+  ;(window as any).guidegram.on('system:memory-trim', () => {
+    stickerThumbCache.clear()
+  })
+}
 
 const StickerMiniThumbnail: React.FC<{ dialog: DialogItem }> = React.memo(({ dialog }) => {
-  const initialThumb =
-    dialog.lastMessageThumb ||
-    (dialog.lastMessageSticker?.id ? stickerThumbCache.get(dialog.lastMessageSticker.id) : undefined)
-  const [thumb, setThumb] = useState<string | undefined>(initialThumb)
+  const st = dialog.lastMessageSticker
+  const cacheKey = st?.id ? `${dialog.accountId}_${st.id}` : ''
+  const initialEntry: StickerThumbEntry | undefined = dialog.lastMessageThumb
+    ? { format: 'image', url: dialog.lastMessageThumb }
+    : cacheKey
+    ? getStickerThumbCache(cacheKey)
+    : undefined
+  const [entry, setEntry] = useState<StickerThumbEntry | undefined>(initialEntry)
+  const [hasError, setHasError] = useState(false)
+  const lottieContainerRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
+    setHasError(false)
     if (dialog.lastMessageThumb) {
-      setThumb(dialog.lastMessageThumb)
-      if (dialog.lastMessageSticker?.id) {
-        stickerThumbCache.set(dialog.lastMessageSticker.id, dialog.lastMessageThumb)
+      const imgEntry: StickerThumbEntry = { format: 'image', url: dialog.lastMessageThumb }
+      setEntry(imgEntry)
+      if (cacheKey) {
+        setStickerThumbCache(cacheKey, imgEntry)
       }
       return
     }
 
-    const st = dialog.lastMessageSticker
-    if (!st?.id || !window.guidegram?.getStickerData) return
+    if (!st?.id || !window.guidegram?.getStickerData) {
+      setEntry(undefined)
+      return
+    }
 
-    const cached = stickerThumbCache.get(st.id)
+    const cached = getStickerThumbCache(cacheKey)
     if (cached) {
-      setThumb(cached)
+      setEntry(cached)
       return
     }
 
@@ -1608,24 +1670,88 @@ const StickerMiniThumbnail: React.FC<{ dialog: DialogItem }> = React.memo(({ dia
       .getStickerData(dialog.accountId, st.id, st.accessHash, st.fileReferenceHex)
       .then((res: any) => {
         if (!isMounted || !res) return
+        if (res.format === 'lottie' && isValidMiniLottieData(res.data)) {
+          const lottieEntry: StickerThumbEntry = { format: 'lottie', data: res.data }
+          setStickerThumbCache(cacheKey, lottieEntry)
+          setEntry(lottieEntry)
+          return
+        }
+        if (res.format === 'video' && res.url) {
+          const videoEntry: StickerThumbEntry = { format: 'video', url: res.url }
+          setStickerThumbCache(cacheKey, videoEntry)
+          setEntry(videoEntry)
+          return
+        }
         const url = res.url || (res.format === 'image' ? res.data : undefined)
         if (url) {
-          stickerThumbCache.set(st.id, url)
-          setThumb(url)
+          const imageEntry: StickerThumbEntry = { format: 'image', url }
+          setStickerThumbCache(cacheKey, imageEntry)
+          setEntry(imageEntry)
         }
       })
-      .catch(() => {})
+      .catch(() => {
+        if (isMounted) setHasError(true)
+      })
 
     return () => {
       isMounted = false
     }
-  }, [dialog.accountId, dialog.lastMessageThumb, dialog.lastMessageSticker?.id])
+  }, [dialog.accountId, dialog.lastMessageThumb, st?.id, st?.accessHash, st?.fileReferenceHex, cacheKey])
 
-  if (thumb) {
+  useEffect(() => {
+    if (entry?.format !== 'lottie' || !entry.data || hasError || !lottieContainerRef.current) return
+    if (!isValidMiniLottieData(entry.data)) {
+      setHasError(true)
+      return
+    }
+    const container = lottieContainerRef.current
+    container.innerHTML = ''
+    try {
+      const anim = lottie.loadAnimation({
+        container,
+        renderer: 'svg',
+        loop: true,
+        autoplay: true,
+        animationData: cloneMiniLottieData(entry.data),
+      })
+      return () => {
+        anim.destroy()
+      }
+    } catch {
+      setHasError(true)
+    }
+  }, [entry, hasError])
+
+  if (!hasError && entry?.format === 'lottie' && entry.data) {
+    return (
+      <div
+        ref={lottieContainerRef}
+        title={dialog.lastMessageText || 'Sticker'}
+        className="w-5 h-5 shrink-0 rounded overflow-hidden transition-transform group-hover:scale-105"
+      />
+    )
+  }
+
+  if (!hasError && entry?.format === 'video' && entry.url) {
+    return (
+      <video
+        src={entry.url}
+        autoPlay
+        loop
+        muted
+        playsInline
+        onError={() => setHasError(true)}
+        className="w-5 h-5 object-contain shrink-0 rounded transition-transform group-hover:scale-105"
+      />
+    )
+  }
+
+  if (!hasError && entry?.url) {
     return (
       <img
-        src={thumb}
+        src={entry.url}
         alt={dialog.lastMessageText || 'Sticker'}
+        onError={() => setHasError(true)}
         className="w-5 h-5 object-contain shrink-0 rounded transition-transform group-hover:scale-105"
       />
     )
