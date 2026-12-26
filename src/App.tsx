@@ -539,6 +539,7 @@ export const App: React.FC = () => {
     let unsubscribeUpdate: (() => void) | undefined
     let unsubscribeAccountUpdated: (() => void) | undefined
     let unsubscribeAccountsLoaded: (() => void) | undefined
+    let unsubscribeDialogMute: (() => void) | undefined
     let unsubscribeMute: (() => void) | undefined
     let unsubscribeReadHistory: (() => void) | undefined
     let unsubscribeUnreadCount: (() => void) | undefined
@@ -1079,7 +1080,7 @@ export const App: React.FC = () => {
       })
 
       // Real-time Dialog Mute Synchronization (Official Telegram Desktop parity)
-      unsubscribeMute = window.guidegram.on('telegram:dialog-mute-updated', (payload: any) => {
+      unsubscribeDialogMute = window.guidegram.on('telegram:dialog-mute-updated', (payload: any) => {
         const { accountId, chatId, isMuted } = payload || {}
         if (!accountId || !chatId) return
         setDialogsByAccount((prev) => {
@@ -1428,7 +1429,9 @@ export const App: React.FC = () => {
         unsubscribeUpdate?.()
         unsubscribeAccountUpdated?.()
         unsubscribeAccountsLoaded?.()
+        unsubscribeDialogMute?.()
         unsubscribeMute?.()
+        unsubscribeVpnDrop?.()
         unsubscribeUpdateInstalled?.()
         unsubscribeReadHistory?.()
         unsubscribeUnreadCount?.()
@@ -1737,7 +1740,8 @@ export const App: React.FC = () => {
     const lastDialog = nonPinned.length > 0 ? nonPinned[nonPinned.length - 1] : currentList[currentList.length - 1]
     if (!lastDialog) return
 
-    const offsetDate = lastDialog?.lastMessageDate ? Math.floor(lastDialog.lastMessageDate / 1000) : undefined
+    const rawOffsetDate = lastDialog?.lastMessageDate || 0
+    const offsetDate = rawOffsetDate > 0 ? Math.floor(rawOffsetDate > 1e11 ? rawOffsetDate / 1000 : rawOffsetDate) : undefined
     const offsetId = lastDialog?.lastMessageId || 0
     const offsetPeerId = lastDialog?.id
 
@@ -1793,7 +1797,8 @@ export const App: React.FC = () => {
     try {
       const nonPinned = currentList.filter((d) => !d.isPinned && (d.lastMessageDate || 0) > 0)
       const lastDialog = nonPinned.length > 0 ? nonPinned[nonPinned.length - 1] : currentList[currentList.length - 1]
-      const offsetDate = lastDialog?.lastMessageDate ? Math.floor(lastDialog.lastMessageDate / 1000) : undefined
+      const rawOffsetDate = lastDialog?.lastMessageDate || 0
+      const offsetDate = rawOffsetDate > 0 ? Math.floor(rawOffsetDate > 1e11 ? rawOffsetDate / 1000 : rawOffsetDate) : undefined
       const offsetId = lastDialog?.lastMessageId || 0
       const offsetPeerId = lastDialog?.id
       const nextBatch = await window.guidegram.getDialogs(activeAccountId, 150, offsetDate, offsetId, offsetPeerId)

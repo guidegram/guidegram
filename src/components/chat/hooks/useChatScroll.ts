@@ -49,7 +49,23 @@ export function useChatScroll({
   const lastMarkedReadIdRef = useRef(0)
   const markAsReadTimerRef = useRef<any>(null)
 
-  useEffect(() => { lastMarkedReadIdRef.current = chat?.readInboxMaxId || 0 }, [chat?.id])
+  useEffect(() => {
+    lastMarkedReadIdRef.current = chat?.readInboxMaxId || 0
+    lastShowScrollBottomRef.current = false
+    lastShowFloatingDateRef.current = false
+    lastFloatingDateDayRef.current = -1
+    lastDateLookupTsRef.current = 0
+    return () => {
+      if (floatingDateTimerRef.current) {
+        clearTimeout(floatingDateTimerRef.current)
+        floatingDateTimerRef.current = null
+      }
+      if (markAsReadTimerRef.current) {
+        clearTimeout(markAsReadTimerRef.current)
+        markAsReadTimerRef.current = null
+      }
+    }
+  }, [chat?.id])
 
   const firstUnreadMessageId = useMemo(() => {
     if (!chat || !chat.unreadCount || chat.unreadCount <= 0 || messages.length === 0) return null
