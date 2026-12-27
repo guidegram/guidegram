@@ -3,7 +3,9 @@ use std::io::{Read, Write};
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
+#[cfg(feature = "napi")]
 use napi::bindgen_prelude::*;
+#[cfg(feature = "napi")]
 use napi_derive::napi;
 
 const MAX_DECOMPRESS_BYTES: usize = 256 * 1024 * 1024;
@@ -31,12 +33,14 @@ pub fn gzip_decompress_impl(input: &[u8]) -> std::result::Result<Vec<u8>, String
     Ok(out)
 }
 
+#[cfg(feature = "napi")]
 #[napi]
 pub fn gzip_compress(input: Buffer) -> Result<Buffer> {
     let out = gzip_compress_impl(&input).map_err(Error::from_reason)?;
     Ok(Buffer::from(out))
 }
 
+#[cfg(feature = "napi")]
 #[napi]
 pub fn gzip_decompress(input: Buffer) -> Result<Buffer> {
     let out = gzip_decompress_impl(&input).map_err(Error::from_reason)?;

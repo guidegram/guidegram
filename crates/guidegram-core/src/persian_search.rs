@@ -1,5 +1,7 @@
+#[cfg(feature = "napi")]
 use napi_derive::napi;
 
+#[cfg(feature = "napi")]
 #[napi(object)]
 pub struct FuzzyMatchResult {
     pub matched: bool,
@@ -237,26 +239,31 @@ pub fn fuzzy_token_match_impl(query: &str, target: &str) -> (bool, f64) {
     (matched, avg_score)
 }
 
+#[cfg(feature = "napi")]
 #[napi]
 pub fn normalize_persian(input: String) -> String {
     normalize_persian_impl(&input)
 }
 
+#[cfg(feature = "napi")]
 #[napi]
 pub fn compact_persian(input: String) -> String {
     compact_persian_impl(&input)
 }
 
+#[cfg(feature = "napi")]
 #[napi]
 pub fn tokenize_persian(input: String) -> Vec<String> {
     tokenize_persian_impl(&input)
 }
 
+#[cfg(feature = "napi")]
 #[napi]
 pub fn levenshtein_distance(a: String, b: String) -> u32 {
     levenshtein_distance_impl(&a, &b)
 }
 
+#[cfg(feature = "napi")]
 #[napi]
 pub fn fuzzy_token_match(query: String, target: String) -> FuzzyMatchResult {
     let (matched, score) = fuzzy_token_match_impl(&query, &target);

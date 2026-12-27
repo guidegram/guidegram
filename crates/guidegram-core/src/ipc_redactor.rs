@@ -1,8 +1,10 @@
 use std::sync::OnceLock;
 
 use aho_corasick::AhoCorasick;
+#[cfg(feature = "napi")]
 use napi_derive::napi;
 
+#[cfg(feature = "napi")]
 #[napi(object)]
 pub struct RedactTextResult {
     pub text: String,
@@ -398,6 +400,7 @@ pub fn redact_text_secrets_impl(input: &str, mask_phone_numbers: bool) -> (Strin
     (cur, redactions)
 }
 
+#[cfg(feature = "napi")]
 #[napi]
 pub fn redact_text_secrets(input: String, mask_phone_numbers: bool) -> RedactTextResult {
     let (text, redactions) = redact_text_secrets_impl(&input, mask_phone_numbers);

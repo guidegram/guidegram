@@ -1,5 +1,4 @@
 import React from 'react'
-import { motion } from 'motion/react'
 import { Check, ChevronRight, Forward, Languages, ShieldCheck, X } from 'lucide-react'
 import { AutoDownloadConfig, ChatDetails, DialogItem, MessageItem, MessageReactionItem, SavedDialogItem, WebPagePreview } from '../../types/telegram'
 import { useI18n } from '../../i18n'
@@ -288,9 +287,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo((p) => {
             {effectiveRx.length > 0 && (
               <div className="flex items-center gap-1 flex-wrap mt-2 pt-1">
                 {effectiveRx.map((rx, rIdx) => (
-                  <motion.button key={rIdx} type="button" whileHover={{ scale: 1.14 }} whileTap={{ scale: 0.86 }} transition={{ type: 'spring', stiffness: 500, damping: 22 }} onClick={(e) => { e.stopPropagation(); if (rx.isPaid || rx.emoji === '⭐️') p.onOpenPaidReaction(msg.id); else p.onToggleReaction(msg, rx.emoji) }} className={`flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-colors select-none cursor-pointer reaction-pill-spring ${rx.isPaid || rx.emoji === '⭐️' ? 'bg-amber-500/20 border-amber-400/50 text-amber-300 shadow-glow' : rx.chosen ? 'bg-primary-500/25 border-primary-400 text-primary-200 reaction-burst-pop' : 'bg-black/30 border-white/10 text-gray-200 hover:bg-black/40'}`} title={`${rx.chosen ? 'Remove reaction' : 'React with'} ${rx.emoji}`}>
+                  <button key={rIdx} type="button" onClick={(e) => { e.stopPropagation(); if (rx.isPaid || rx.emoji === '⭐️') p.onOpenPaidReaction(msg.id); else p.onToggleReaction(msg, rx.emoji) }} className={`flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-transform duration-150 hover:scale-110 active:scale-90 select-none cursor-pointer reaction-pill-spring ${rx.isPaid || rx.emoji === '⭐️' ? 'bg-amber-500/20 border-amber-400/50 text-amber-300 shadow-glow' : rx.chosen ? 'bg-primary-500/25 border-primary-400 text-primary-200 reaction-burst-pop' : 'bg-black/30 border-white/10 text-gray-200 hover:bg-black/40'}`} title={`${rx.chosen ? 'Remove reaction' : 'React with'} ${rx.emoji}`}>
                     <span>{rx.emoji}</span><span className="text-[10px] opacity-80">{rx.count}</span>
-                  </motion.button>
+                  </button>
                 ))}
               </div>
             )}

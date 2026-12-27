@@ -12,11 +12,39 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2.8.1", features = [] }
+grammers-tl-parser = "2.0.0"
 
 [dependencies]
+guidegram-core = { path = "../crates/guidegram-core", default-features = false }
 tauri = { version = "2.13.1", features = ["tray-icon", "image-png"] }
 tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-opener = "2.7.3"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-tokio = { version = "1", features = ["sync", "process", "io-util", "rt-multi-thread", "macros", "time"] }
+tokio = { version = "1", features = ["sync", "process", "io-util", "rt-multi-thread", "macros", "time", "net", "fs"] }
+tokio-socks = "0.5"
+grammers-client = { version = "0.12.0", features = ["fs", "proxy", "parse_invite_link"] }
+grammers-mtsender = { version = "0.12.0", features = ["proxy"] }
+grammers-session = { version = "0.12.0", default-features = false, features = ["serde"] }
+grammers-tl-types = { version = "0.12.0", features = ["impl-serde", "deserializable-functions", "tl-api"] }
+rusqlite = { version = "0.32.1", features = ["bundled", "backup"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "socks"] }
+axum = "0.7"
+base64 = "0.22"
+hex = "0.4"
+rand = "0.8"
+url = "2"
+dirs = "5"
+chrono = "0.4"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+num-bigint = "0.4"
+qrcode = "0.14"
+arboard = "3"
+futures-util = "0.3"
+bytes = "1"
+flate2 = "1.1"
+sha2 = "0.11"
+sha1 = "0.11"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }

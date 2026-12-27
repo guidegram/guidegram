@@ -2,7 +2,9 @@ use std::io::Read;
 use std::sync::OnceLock;
 
 use flate2::read::GzDecoder;
+#[cfg(feature = "napi")]
 use napi::bindgen_prelude::*;
+#[cfg(feature = "napi")]
 use napi_derive::napi;
 use serde::{Deserialize, Serialize};
 
@@ -116,6 +118,7 @@ pub fn get_mtproto_schema_count_impl() -> std::result::Result<u32, String> {
     Ok(index.len() as u32)
 }
 
+#[cfg(feature = "napi")]
 #[napi]
 pub fn search_mtproto_schema(
     query: String,
@@ -125,6 +128,7 @@ pub fn search_mtproto_schema(
     search_mtproto_schema_impl(&query, category.as_deref(), limit).map_err(Error::from_reason)
 }
 
+#[cfg(feature = "napi")]
 #[napi]
 pub fn get_mtproto_schema_count() -> Result<u32> {
     get_mtproto_schema_count_impl().map_err(Error::from_reason)

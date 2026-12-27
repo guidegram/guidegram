@@ -10,6 +10,7 @@ import { isRTL, formatFileSize, formatDuration } from '../utils/textUtils'
 import { CustomEmojiView } from './ChatViewport'
 import { useI18n } from '../i18n'
 import { SmartContextMenu } from './SmartContextMenu'
+import { DIALOG_ROW_HEIGHT, VirtualDialogList, VirtualDialogListHandle } from './virtual/VirtualDialogList'
 
 const StoryViewerModal = React.lazy(() => import('./StoryViewerModal').then((m) => ({ default: m.StoryViewerModal })))
 const StoryComposerModal = React.lazy(() => import('./StoryComposerModal').then((m) => ({ default: m.StoryComposerModal })))
@@ -612,17 +613,12 @@ export const ChatList = React.memo<ChatListProps>(({
     return [...pinnedList.map((p) => p.d), ...unpinnedList]
   }, [filteredDialogs, currentFolder])
 
-  // Incremental rendering to prevent allocating hundreds of DOM elements & React nodes.
-  // Never reset displayLimit on dialogs.length changes — doing so collapses scrollHeight
-  // and snaps the sidebar scrollbar back to the top during pagination / background sync.
-  const [displayLimit, setDisplayLimit] = useState(80)
+  const virtualDialogListRef = useRef<VirtualDialogListHandle | null>(null)
   useEffect(() => {
-    setDisplayLimit(80)
-  }, [activeTab, searchQuery, pvFilter, account?.id])
-
-  const visibleDialogs = React.useMemo(() => {
-    return sortedFilteredDialogs.slice(0, displayLimit)
-  }, [sortedFilteredDialogs, displayLimit])
+    if (activeChatId && !searchQuery.trim()) {
+      virtualDialogListRef.current?.scrollToKey(activeChatId, { align: 'auto' })
+    }
+  }, [activeChatId])
 
   // Seamlessly merge local matching dialogs with server myPeers with Smart Relevance Ranking
   const chatsAndContacts = React.useMemo(() => {
@@ -1255,172 +1251,178 @@ export const ChatList = React.memo<ChatListProps>(({
       )}
 
       {/* Chat List Viewport */}
-      <div
-        role="listbox"
-        aria-label={t('app.all_chats') || 'Chat Conversations'}
-        onScroll={(e) => {
-          const el = e.currentTarget
-          if (el.scrollTop + el.clientHeight >= el.scrollHeight - 240) {
-            const total = sortedFilteredDialogs.length
-            if (displayLimit < total) {
-              setDisplayLimit((prev) => Math.min(prev + 60, total))
-            }
-            if (!searchQuery.trim() && displayLimit + 60 >= total) {
-              onLoadMoreDialogs?.()
-            }
-          }
-        }}
-        className="flex-1 overflow-y-auto min-h-0 focus-visible:outline-none smooth-scroll-physics"
-      >
-        {/* If user is searching and has results */}
-        {searchQuery.trim().length > 0 ? (
-          <div className="space-y-3 p-1.5">
-            {/* 1. Matching Chats & Contacts (Local + Server MyPeers) */}
-            {searchFilter === 'all' && chatsAndContacts.length > 0 && (
-              <div>
-                <div className="px-3 py-1 text-[11px] font-bold text-gray-400 uppercase tracking-wider flex items-center justify-between">
-                  <span className="flex items-center gap-1.5">
-                    <Users className="w-3 h-3 text-primary-400" />
-                    <span>{t('search.my_chats') || t('search.all_chats')}</span>
-                  </span>
-                  <span className="text-[10px] font-normal text-gray-400 font-mono">
-                    {formatNumber(chatsAndContacts.length)}
-                  </span>
-                </div>
-                {chatsAndContacts.slice(0, 40).map((dialog) => (
-                  <DialogListItem
-                    key={dialog.id}
-                    dialog={dialog}
-                    isSelected={activeChatId === dialog.id}
-                    showChatId={showChatId}
-                    formatTime={formatTime}
-                    formatNumber={formatNumber}
-                    t={t}
-                    onSelect={handleSelectDialog}
-                    story={storyPeerMap.get(dialog.id)}
-                    onOpenStory={handleOpenStory}
-                    onContextMenu={handleItemContextMenu}
-                  />
-                ))}
-              </div>
-            )}
-
-            {/* 2. Global Public Channels & Users (Contacts.Search) */}
-            {searchFilter === 'all' && globalPeers.length > 0 && (
-              <div>
-                <div className="px-3 py-1 text-[11px] font-bold text-accent-cyan uppercase tracking-wider flex items-center justify-between">
-                  <span className="flex items-center gap-1.5">
-                    <Globe className="w-3 h-3" />
-                    <span>{t('search.public_chats')}</span>
-                  </span>
-                  <span className="text-[10px] font-normal text-gray-400 font-mono">
-                    {formatNumber(globalPeers.length)}
-                  </span>
-                </div>
-                {globalPeers.slice(0, 30).map((peer) => (
-                  <div
-                    key={`peer-${peer.id}`}
-                    onClick={() => {
-                      saveRecentSearch(searchQuery.trim())
-                      onSelectChat(peer.id, undefined, peer)
-                    }}
-                    className="p-2.5 rounded-xl hover:bg-dark-800/80 cursor-pointer flex items-center gap-3 transition-colors"
-                  >
-                    <Avatar
-                      accountId={account?.id || ''}
-                      peerId={peer.id}
-                      title={peer.title}
-                      initials={peer.avatarInitials}
-                      avatarUrl={peer.avatarUrl}
-                      size="md"
-                      isChannel={peer.isChannel}
-                      isForum={peer.isForum}
+      {searchQuery.trim().length > 0 || (isLoadingDialogs && filteredDialogs.length === 0) || filteredDialogs.length === 0 ? (
+        <div
+          role="listbox"
+          aria-label={t('app.all_chats') || 'Chat Conversations'}
+          className="flex-1 overflow-y-auto min-h-0 focus-visible:outline-none smooth-scroll-physics"
+        >
+          {/* If user is searching and has results */}
+          {searchQuery.trim().length > 0 ? (
+            <div className="space-y-3 p-1.5">
+              {/* 1. Matching Chats & Contacts (Local + Server MyPeers) */}
+              {searchFilter === 'all' && chatsAndContacts.length > 0 && (
+                <div>
+                  <div className="px-3 py-1 text-[11px] font-bold text-gray-400 uppercase tracking-wider flex items-center justify-between">
+                    <span className="flex items-center gap-1.5">
+                      <Users className="w-3 h-3 text-primary-400" />
+                      <span>{t('search.my_chats') || t('search.all_chats')}</span>
+                    </span>
+                    <span className="text-[10px] font-normal text-gray-400 font-mono">
+                      {formatNumber(chatsAndContacts.length)}
+                    </span>
+                  </div>
+                  {chatsAndContacts.slice(0, 40).map((dialog) => (
+                    <DialogListItem
+                      key={dialog.id}
+                      dialog={dialog}
+                      isSelected={activeChatId === dialog.id}
+                      showChatId={showChatId}
+                      formatTime={formatTime}
+                      formatNumber={formatNumber}
+                      t={t}
+                      onSelect={handleSelectDialog}
+                      story={storyPeerMap.get(dialog.id)}
+                      onOpenStory={handleOpenStory}
+                      onContextMenu={handleItemContextMenu}
                     />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-gray-100 truncate">{peer.title}</span>
-                        <span className="text-[10px] text-accent-cyan font-mono bg-accent-cyan/10 px-1.5 py-0.2 rounded">
-                          {peer.isChannel ? 'Channel' : peer.isGroup ? 'Group' : peer.isBot ? 'Bot' : 'User'}
-                        </span>
+                  ))}
+                </div>
+              )}
+
+              {/* 2. Global Public Channels & Users (Contacts.Search) */}
+              {searchFilter === 'all' && globalPeers.length > 0 && (
+                <div>
+                  <div className="px-3 py-1 text-[11px] font-bold text-accent-cyan uppercase tracking-wider flex items-center justify-between">
+                    <span className="flex items-center gap-1.5">
+                      <Globe className="w-3 h-3" />
+                      <span>{t('search.public_chats')}</span>
+                    </span>
+                    <span className="text-[10px] font-normal text-gray-400 font-mono">
+                      {formatNumber(globalPeers.length)}
+                    </span>
+                  </div>
+                  {globalPeers.slice(0, 30).map((peer) => (
+                    <div
+                      key={`peer-${peer.id}`}
+                      onClick={() => {
+                        saveRecentSearch(searchQuery.trim())
+                        onSelectChat(peer.id, undefined, peer)
+                      }}
+                      className="p-2.5 rounded-xl hover:bg-dark-800/80 cursor-pointer flex items-center gap-3 transition-colors"
+                    >
+                      <Avatar
+                        accountId={account?.id || ''}
+                        peerId={peer.id}
+                        title={peer.title}
+                        initials={peer.avatarInitials}
+                        avatarUrl={peer.avatarUrl}
+                        size="md"
+                        isChannel={peer.isChannel}
+                        isForum={peer.isForum}
+                      />
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-gray-100 truncate">{peer.title}</span>
+                          <span className="text-[10px] text-accent-cyan font-mono bg-accent-cyan/10 px-1.5 py-0.2 rounded">
+                            {peer.isChannel ? 'Channel' : peer.isGroup ? 'Group' : peer.isBot ? 'Bot' : 'User'}
+                          </span>
+                        </div>
+                        {peer.username && (
+                          <div className="text-[11px] text-gray-400 font-mono truncate">@{peer.username}</div>
+                        )}
                       </div>
-                      {peer.username && (
-                        <div className="text-[11px] text-gray-400 font-mono truncate">@{peer.username}</div>
-                      )}
                     </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* 3. Global Messages (SearchGlobal) */}
-            {globalMessages.length > 0 && (
-              <div>
-                <div className="px-3 py-1 text-[11px] font-bold text-gray-400 uppercase tracking-wider flex items-center justify-between">
-                  <span className="flex items-center gap-1.5">
-                    <MessageSquare className="w-3 h-3 text-primary-400" />
-                    <span>{t('search.messages_found_title') || t('search.global_results')}</span>
-                  </span>
-                  <span className="text-[10px] font-normal text-gray-400 font-mono">
-                    {t('search.messages_found', { count: formatNumber(globalMessages.length) })}
-                  </span>
+                  ))}
                 </div>
-                {globalMessages.slice(0, 40).map((msg) => (
-                  <GlobalMessageSearchRow
-                    key={`gmsg-${msg.chatId}-${msg.id}`}
-                    accountId={account?.id || ''}
-                    msg={msg}
-                    query={searchQuery.trim()}
-                    formatTime={formatTime}
-                    formatNumber={formatNumber}
-                    highlightSnippet={highlightSnippet}
-                    onSelect={() => {
-                      saveRecentSearch(searchQuery.trim())
-                      onSelectChat(msg.chatId, msg.id)
-                    }}
-                  />
-                ))}
-              </div>
-            )}
+              )}
 
-            {/* Empty State when searching */}
-            {!isSearchingGlobal && chatsAndContacts.length === 0 && globalPeers.length === 0 && globalMessages.length === 0 && (
-              <div className="p-8 text-center text-xs text-gray-400">
-                {t('search.no_results', { query: searchQuery })}
-              </div>
-            )}
-
-            {isSearchingGlobal && (
-              <div className="p-4 text-center text-xs text-gray-400 animate-pulse">
-                {t('app.search_placeholder')}
-              </div>
-            )}
-          </div>
-        ) : isLoadingDialogs && filteredDialogs.length === 0 ? (
-          <div className="flex flex-col space-y-1 p-2">
-            {[1, 2, 3, 4, 5, 6, 7].map((i) => (
-              <div key={i} className="flex items-center gap-3 px-3 py-2.5 rounded-2xl animate-pulse">
-                <div className="w-12 h-12 rounded-full bg-white/5 shrink-0" />
-                <div className="flex-1 space-y-2 py-1">
-                  <div className="flex justify-between items-center">
-                    <div className="h-3.5 bg-white/10 rounded-md w-28" />
-                    <div className="h-2.5 bg-white/5 rounded-md w-10" />
+              {/* 3. Global Messages (SearchGlobal) */}
+              {globalMessages.length > 0 && (
+                <div>
+                  <div className="px-3 py-1 text-[11px] font-bold text-gray-400 uppercase tracking-wider flex items-center justify-between">
+                    <span className="flex items-center gap-1.5">
+                      <MessageSquare className="w-3 h-3 text-primary-400" />
+                      <span>{t('search.messages_found_title') || t('search.global_results')}</span>
+                    </span>
+                    <span className="text-[10px] font-normal text-gray-400 font-mono">
+                      {t('search.messages_found', { count: formatNumber(globalMessages.length) })}
+                    </span>
                   </div>
-                  <div className="h-3 bg-white/5 rounded-md w-44" />
+                  {globalMessages.slice(0, 40).map((msg) => (
+                    <GlobalMessageSearchRow
+                      key={`gmsg-${msg.chatId}-${msg.id}`}
+                      accountId={account?.id || ''}
+                      msg={msg}
+                      query={searchQuery.trim()}
+                      formatTime={formatTime}
+                      formatNumber={formatNumber}
+                      highlightSnippet={highlightSnippet}
+                      onSelect={() => {
+                        saveRecentSearch(searchQuery.trim())
+                        onSelectChat(msg.chatId, msg.id)
+                      }}
+                    />
+                  ))}
                 </div>
-              </div>
-            ))}
-          </div>
-        ) : filteredDialogs.length === 0 ? (
-          <div className="flex flex-col items-center justify-center p-8 text-center text-xs text-gray-400 gap-2 select-none my-auto">
-            <div className="w-12 h-12 rounded-2xl bg-dark-800/80 border border-white/5 flex items-center justify-center text-gray-500 mb-1">
-              <MessageSquare className="w-6 h-6 text-gray-400" />
+              )}
+
+              {/* Empty State when searching */}
+              {!isSearchingGlobal && chatsAndContacts.length === 0 && globalPeers.length === 0 && globalMessages.length === 0 && (
+                <div className="p-8 text-center text-xs text-gray-400">
+                  {t('search.no_results', { query: searchQuery })}
+                </div>
+              )}
+
+              {isSearchingGlobal && (
+                <div className="p-4 text-center text-xs text-gray-400 animate-pulse">
+                  {t('app.search_placeholder')}
+                </div>
+              )}
             </div>
-            <span className="font-medium text-gray-300">{t('app.no_chats')}</span>
-          </div>
-        ) : (
-          visibleDialogs.map((dialog) => (
+          ) : isLoadingDialogs && filteredDialogs.length === 0 ? (
+            <div className="flex flex-col space-y-1 p-2">
+              {[1, 2, 3, 4, 5, 6, 7].map((i) => (
+                <div key={i} className="flex items-center gap-3 px-3 py-2.5 rounded-2xl animate-pulse">
+                  <div className="w-12 h-12 rounded-full bg-white/5 shrink-0" />
+                  <div className="flex-1 space-y-2 py-1">
+                    <div className="flex justify-between items-center">
+                      <div className="h-3.5 bg-white/10 rounded-md w-28" />
+                      <div className="h-2.5 bg-white/5 rounded-md w-10" />
+                    </div>
+                    <div className="h-3 bg-white/5 rounded-md w-44" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="flex flex-col items-center justify-center p-8 text-center text-xs text-gray-400 gap-2 select-none my-auto">
+              <div className="w-12 h-12 rounded-2xl bg-dark-800/80 border border-white/5 flex items-center justify-center text-gray-500 mb-1">
+                <MessageSquare className="w-6 h-6 text-gray-400" />
+              </div>
+              <span className="font-medium text-gray-300">{t('app.no_chats')}</span>
+            </div>
+          )}
+        </div>
+      ) : (
+        <VirtualDialogList
+          ref={virtualDialogListRef}
+          dialogs={sortedFilteredDialogs}
+          activeChatId={activeChatId}
+          ariaLabel={t('app.all_chats') || 'Chat Conversations'}
+          itemHeight={DIALOG_ROW_HEIGHT}
+          overscan={6}
+          onSelectChat={handleSelectDialog}
+          onScroll={(e) => {
+            const el = e.currentTarget
+            if (el.scrollTop + el.clientHeight >= el.scrollHeight - 240) {
+              if (!searchQuery.trim()) {
+                onLoadMoreDialogs?.()
+              }
+            }
+          }}
+          renderItem={(dialog) => (
             <DialogListItem
-              key={dialog.id}
               dialog={dialog}
               isPinnedOverride={currentFolder ? isPinnedInActiveView(dialog) : undefined}
               isSelected={activeChatId === dialog.id}
@@ -1433,16 +1435,17 @@ export const ChatList = React.memo<ChatListProps>(({
               onOpenStory={handleOpenStory}
               onContextMenu={handleItemContextMenu}
             />
-          ))
-        )}
-
-        {isLoadingMoreDialogs && (
-          <div className="flex items-center justify-center gap-2 py-3 text-[11px] text-accent-cyan font-medium animate-in fade-in duration-150">
-            <RefreshCw className="w-3.5 h-3.5 animate-spin text-accent-cyan" />
-            <span>{t('chat.loading_more')}</span>
-          </div>
-        )}
-      </div>
+          )}
+          footer={
+            isLoadingMoreDialogs ? (
+              <div className="flex items-center justify-center gap-2 py-3 text-[11px] text-accent-cyan font-medium animate-in fade-in duration-150">
+                <RefreshCw className="w-3.5 h-3.5 animate-spin text-accent-cyan" />
+                <span>{t('chat.loading_more')}</span>
+              </div>
+            ) : null
+          }
+        />
+      )}
 
       {viewingStoryPeer && account && (
         <React.Suspense fallback={null}>
@@ -1808,7 +1811,7 @@ export const DialogListItem = React.memo<DialogListItemProps>(
             onSelect(dialog.id)
           }
         }}
-        className={`chat-virtual-item mx-1.5 my-0.5 px-2.5 py-2.5 rounded-xl transition-all duration-150 ease-out cursor-pointer border relative group active:scale-[0.988] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan/50 ${
+        className={`chat-virtual-item h-[64px] flex flex-col justify-center mx-1.5 my-[2px] px-2.5 py-1.5 rounded-xl transition-all duration-150 ease-out cursor-pointer border relative group active:scale-[0.988] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan/50 ${
           isSelected
             ? 'bg-primary-500/15 border-primary-500/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
             : 'border-transparent hover:bg-white/[0.045] hover:border-white/[0.06]'

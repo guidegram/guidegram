@@ -1,6 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Open+Sans:ital,wght@0,300..800;1,300..800&family=Vazirmatn:wght@100..900&display=swap');
-
-/* Local Vazirmatn Font Faces with CDN Fallbacks */
+/* Local Vazirmatn Font Faces (non-blocking startup, zero external Google Fonts CSS import) */
 @font-face {
   font-family: 'Vazirmatn';
   src: local('Vazirmatn'),
@@ -456,17 +454,13 @@ html.light ::-webkit-scrollbar-thumb:hover {
   will-change: transform, opacity;
 }
 
-/* Contain layout thrashing for high-frequency chat list & message feed */
+/* Contain layout thrashing for high-frequency virtualized chat list & message feed */
 .chat-virtual-item {
   contain: layout style paint;
-  content-visibility: auto;
-  contain-intrinsic-size: 0 68px;
 }
 
 .message-bubble-contain {
   contain: layout style;
-  content-visibility: auto;
-  contain-intrinsic-size: 0 44px;
 }
 
 /* Suspend all animations & transitions when app is hidden or minimized */

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { MessageItem } from '../../../types/telegram'
 import { copyTextToClipboard } from '../../../utils/clipboard'
 import { useI18n } from '../../../i18n'
+import { getVirtualMessageController } from '../../virtual/VirtualMessageList'
 
 interface UseChatSelectionParams {
   messages: MessageItem[]
@@ -34,6 +35,7 @@ export function useChatSelection({
 
   const isDragSelectingRef = useRef(false)
   const dragStartYRef = useRef<number | null>(null)
+  const dragStartScrollYRef = useRef<number | null>(null)
   const dragStartSelectionRef = useRef<Set<number>>(new Set())
   const hasMovedPastThresholdRef = useRef(false)
 
@@ -66,10 +68,17 @@ export function useChatSelection({
       }
       isDragSelectingRef.current = true
       dragStartYRef.current = e.clientY
+      const container = messagesContainerRef.current
+      if (container) {
+        const rect = container.getBoundingClientRect()
+        dragStartScrollYRef.current = e.clientY - rect.top + container.scrollTop
+      } else {
+        dragStartScrollYRef.current = null
+      }
       hasMovedPastThresholdRef.current = false
       dragStartSelectionRef.current = new Set(selectedMessageIds)
     },
-    [selectedMessageIds]
+    [messagesContainerRef, selectedMessageIds]
   )
 
   useEffect(() => {
@@ -80,18 +89,42 @@ export function useChatSelection({
         window.getSelection()?.removeAllRanges()
       }
       if (hasMovedPastThresholdRef.current) {
-        const topY = Math.min(dragStartYRef.current, e.clientY)
-        const bottomY = Math.max(dragStartYRef.current, e.clientY)
         const container = messagesContainerRef.current
         if (!container) return
         const newlySelected = new Set(dragStartSelectionRef.current)
-        container.querySelectorAll<HTMLElement>('.message-bubble-container').forEach((el) => {
-          const rect = el.getBoundingClientRect()
-          const msgId = Number(el.dataset.messageId || el.id?.replace(/^msg-/, ''))
-          if (msgId && !isNaN(msgId) && rect.bottom >= topY && rect.top <= bottomY) {
-            newlySelected.add(msgId)
+        const controller = getVirtualMessageController(container)
+
+        if (controller && dragStartScrollYRef.current !== null) {
+          const rect = container.getBoundingClientRect()
+          const currentScrollY = e.clientY - rect.top + container.scrollTop
+          const minScrollY = Math.min(dragStartScrollYRef.current, currentScrollY)
+          const maxScrollY = Math.max(dragStartScrollYRef.current, currentScrollY)
+          const rows = controller.getRows()
+          if (rows.length > 0) {
+            const startIdx = Math.max(0, controller.findIndexAtOffset(minScrollY))
+            const endIdx = Math.min(rows.length - 1, controller.findIndexAtOffset(maxScrollY))
+            for (let i = startIdx; i <= endIdx; i++) {
+              const row = rows[i]
+              if (row?.type === 'message') {
+                const rowStart = controller.getItemOffset(i)
+                const rowEnd = rowStart + controller.getItemSize(i)
+                if (rowEnd >= minScrollY && rowStart <= maxScrollY) {
+                  newlySelected.add(row.msg.id)
+                }
+              }
+            }
           }
-        })
+        } else {
+          const topY = Math.min(dragStartYRef.current, e.clientY)
+          const bottomY = Math.max(dragStartYRef.current, e.clientY)
+          container.querySelectorAll<HTMLElement>('.message-bubble-container').forEach((el) => {
+            const rect = el.getBoundingClientRect()
+            const msgId = Number(el.dataset.messageId || el.id?.replace(/^msg-/, ''))
+            if (msgId && !isNaN(msgId) && rect.bottom >= topY && rect.top <= bottomY) {
+              newlySelected.add(msgId)
+            }
+          })
+        }
         setSelectedMessageIds(newlySelected)
       }
     }
@@ -99,6 +132,7 @@ export function useChatSelection({
       if (!isDragSelectingRef.current) return
       isDragSelectingRef.current = false
       dragStartYRef.current = null
+      dragStartScrollYRef.current = null
       hasMovedPastThresholdRef.current = false
     }
     window.addEventListener('mousemove', handleGlobalMouseMove)

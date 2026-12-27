@@ -12,6 +12,7 @@ import { DateNavigatorPopover } from './DateNavigatorPopover'
 import { FormattedText } from './FormattedText'
 import { MessageBubble, MessageBubbleProps } from './MessageBubble'
 import { RichMessageRenderer } from './RichMessageRenderer'
+import { buildVirtualMessageRows, VirtualMessageList, VirtualRow } from '../virtual/VirtualMessageList'
 
 interface MessageListProps extends Omit<MessageBubbleProps, 'msg' | 'isSelected' | 'isPinned' | 'canDelete'> {
   filteredMessages: MessageItem[]
@@ -81,6 +82,163 @@ export const MessageList: React.FC<MessageListProps> = React.memo((p) => {
     return em ? OFFICIAL_CHAT_THEMES.find((x) => x.emoticon === em) || null : null
   }, [chatDetails?.chatTheme, chat?.chatTheme])
 
+  const virtualRows = React.useMemo(
+    () =>
+      buildVirtualMessageRows(
+        filteredMessages,
+        groupedAlbums,
+        p.firstUnreadMessageId,
+        p.streamingDrafts
+      ),
+    [filteredMessages, groupedAlbums, p.firstUnreadMessageId, p.streamingDrafts]
+  )
+
+  const chatScopeKey = `${chat?.accountId || ''}:${chat?.id || ''}`
+
+  const renderVirtualRow = React.useCallback(
+    (row: VirtualRow) => {
+      if (row.type === 'day-divider') {
+        return (
+          <div className="flex items-center justify-center py-0.5 select-none pointer-events-none">
+            <div className="px-3.5 py-1 rounded-full bg-dark-900/95 border border-white/10 text-gray-300 text-[11px] font-semibold shadow-sm pointer-events-auto">
+              {formatDayDivider(row.date, t, isFa)}
+            </div>
+          </div>
+        )
+      }
+
+      if (row.type === 'unread-separator') {
+        return (
+          <div id="unread-separator" className="flex items-center justify-center py-0.5 select-none">
+            <button
+              type="button"
+              onClick={() => {
+                if (chat && p.messages.length > 0) {
+                  const lastMsg = p.messages[p.messages.length - 1]
+                  p.lastMarkedReadIdRef.current = lastMsg.id
+                  if (!p.ghostMode && window.guidegram?.markAsRead) {
+                    window.guidegram.markAsRead(chat.accountId, chat.id, lastMsg.id)
+                  }
+                  p.onUpdateUnreadCount?.(chat.id, 0)
+                }
+              }}
+              title={
+                p.ghostMode
+                  ? t('chat.ghost_mode_notice') || 'Ghost Mode Active (Read receipts not sent)'
+                  : t('chat.mark_all_read') || 'Click to mark as read'
+              }
+              className="px-4 py-1 rounded-full bg-primary-600/35 hover:bg-primary-600/55 text-primary-200 border border-primary-500/40 text-xs font-semibold shadow-sm flex items-center gap-1.5 cursor-pointer group"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-primary-400 animate-pulse" />
+              <span>{t('chat.unread_separator')}</span>
+              {p.ghostMode ? (
+                <Sparkles className="w-3 h-3 text-accent-violet ml-1 animate-pulse" />
+              ) : (
+                <CheckCheck className="w-3 h-3 text-primary-300 ml-1 opacity-70 group-hover:opacity-100" />
+              )}
+            </button>
+          </div>
+        )
+      }
+
+      if (row.type === 'streaming-draft') {
+        const draft = row.draft
+        const draftDir: 'rtl' | 'ltr' | 'auto' = draft.text
+          ? detectTextDirection(draft.text)
+          : typeof draft.richMessage?.rtl === 'boolean'
+          ? draft.richMessage.rtl
+            ? 'rtl'
+            : 'ltr'
+          : 'auto'
+        return (
+          <div className="flex w-full justify-start px-1 py-1 animate-in fade-in duration-150">
+            <div
+              dir={draftDir}
+              className={`max-w-[78%] rounded-2xl bg-dark-800/95 border border-primary-500/35 px-3.5 py-2.5 text-sm text-gray-100 shadow-lg ${
+                draftDir === 'rtl'
+                  ? 'text-right font-persian'
+                  : draftDir === 'ltr'
+                  ? 'text-left font-latin'
+                  : ''
+              }`}
+            >
+              {draft.richMessage && draft.richMessage.blocks?.length > 0 ? (
+                <RichMessageRenderer
+                  rich={draft.richMessage}
+                  accountId={chat?.accountId}
+                  isRtl={draftDir === 'auto' ? undefined : draftDir === 'rtl'}
+                  onSafeOpenUrl={p.onSafeOpenUrl}
+                  onSelectUserOrChat={p.onSelectUserOrChat}
+                />
+              ) : draft.text ? (
+                <div
+                  dir={draftDir}
+                  className={`whitespace-pre-wrap break-words leading-relaxed ${
+                    draftDir === 'rtl'
+                      ? 'text-right font-persian'
+                      : draftDir === 'ltr'
+                      ? 'text-left font-latin'
+                      : ''
+                  }`}
+                >
+                  <FormattedText
+                    text={draft.text}
+                    entities={draft.entities}
+                    accountId={chat?.accountId || ''}
+                    searchQuery={p.searchQuery}
+                    onSafeOpenUrl={p.onSafeOpenUrl}
+                    onSelectUserOrChat={p.onSelectUserOrChat}
+                    onSendCommand={p.onSendMessage}
+                    onShowToast={p.onShowToast}
+                  />
+                  <span className="inline-block w-1.5 h-4 ml-1 align-middle bg-primary-400 animate-pulse rounded-xs" />
+                </div>
+              ) : null}
+              <div className="mt-1 flex items-center gap-1.5 text-[10px] text-primary-300/80 font-medium">
+                <span className="w-1.5 h-1.5 rounded-full bg-primary-400 animate-ping" />
+                <span>Streaming…</span>
+              </div>
+            </div>
+          </div>
+        )
+      }
+
+      const msg = row.msg
+      return (
+        <MessageBubble
+          {...bubbleBaseProps}
+          chat={chat}
+          chatDetails={chatDetails}
+          groupedAlbums={groupedAlbums}
+          msg={msg}
+          isSelected={p.isMessageSelected(msg.id)}
+          isPinned={p.isMessagePinned(msg.id)}
+          canDelete={p.canDeleteMessage(msg)}
+        />
+      )
+    },
+    [
+      bubbleBaseProps,
+      chat,
+      chatDetails,
+      groupedAlbums,
+      isFa,
+      p.canDeleteMessage,
+      p.ghostMode,
+      p.isMessagePinned,
+      p.isMessageSelected,
+      p.lastMarkedReadIdRef,
+      p.messages,
+      p.onSafeOpenUrl,
+      p.onSelectUserOrChat,
+      p.onSendMessage,
+      p.onShowToast,
+      p.onUpdateUnreadCount,
+      p.searchQuery,
+      t,
+    ]
+  )
+
   return (
     <div className={`flex-1 min-h-0 relative flex flex-col overflow-hidden ${activeThemeObj ? `bg-gradient-to-b ${activeThemeObj.gradient}` : ''}`}>
       <div
@@ -100,29 +258,31 @@ export const MessageList: React.FC<MessageListProps> = React.memo((p) => {
         onWheel={() => { p.userHasScrolledRef.current = true }}
         onTouchMove={() => { p.userHasScrolledRef.current = true }}
         onKeyDown={() => { p.userHasScrolledRef.current = true }}
-        className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 relative z-10 overscroll-contain select-none"
+        className="flex-1 min-h-0 overflow-y-auto px-4 relative z-10 overscroll-contain select-none"
         onClick={(e) => {
           if (p.hasMovedPastThresholdRef.current) return
           if (e.target === e.currentTarget && p.isSelectionMode) p.clearSelection()
         }}
       >
         {p.isLoadingOlder && (
-          <div className="flex items-center justify-center gap-2 py-2 text-[11px] text-accent-cyan font-medium animate-in fade-in duration-150">
-            <RefreshCw className="w-3.5 h-3.5 animate-spin text-accent-cyan" />
-            <span>{t('chat.loading_prev')}</span>
+          <div className="sticky top-2 z-20 flex items-center justify-center pointer-events-none">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-dark-900/90 border border-white/10 text-[11px] text-accent-cyan font-medium shadow-md">
+              <RefreshCw className="w-3.5 h-3.5 animate-spin text-accent-cyan" />
+              <span>{t('chat.loading_prev')}</span>
+            </div>
           </div>
         )}
 
         {p.isSavedSearching ? (
-          <div className="flex flex-col items-center justify-center h-full text-xs text-gray-400 gap-3 animate-in fade-in duration-150">
+          <div className="p-4 flex flex-col items-center justify-center h-full text-xs text-gray-400 gap-3 animate-in fade-in duration-150">
             <div className="w-12 h-12 rounded-2xl bg-primary-500/10 border border-primary-500/20 flex items-center justify-center text-primary-400 mb-1 shadow-glow">
               <RefreshCw className="w-5 h-5 animate-spin" />
             </div>
             <div className="text-sm font-semibold text-gray-200">{t('saved_messages.searching_remote') || (isFa ? 'در حال جستجو در میان تمام پیام‌های ذخیره‌شده تلگرام...' : 'Searching remote Telegram Saved Messages...')}</div>
             <div className="text-[11px] text-gray-500 font-mono">MTProto: messages.search</div>
           </div>
-        ) : filteredMessages.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-full text-xs text-gray-400 gap-3">
+        ) : virtualRows.length === 0 ? (
+          <div className="p-4 flex flex-col items-center justify-center h-full text-xs text-gray-400 gap-3">
             {chat?.isSavedMessages && (p.savedSearchQuery || p.savedSourceFilter || p.savedTagFilter || p.savedMediaFilter !== 'all') ? (
               <div className="flex flex-col items-center justify-center p-8 text-center max-w-sm select-none animate-in fade-in zoom-in-95 duration-150">
                 <div className="w-14 h-14 rounded-2xl bg-dark-800/90 border border-white/5 flex items-center justify-center text-gray-500 mb-3 shadow-inner"><Bookmark className="w-7 h-7 text-primary-400/80" /></div>
@@ -144,65 +304,14 @@ export const MessageList: React.FC<MessageListProps> = React.memo((p) => {
             )}
           </div>
         ) : (
-          filteredMessages.map((msg, index) => {
-            const isTrailing = Boolean(msg.groupedId && (groupedAlbums.get(msg.groupedId)?.length ?? 0) > 1 && groupedAlbums.get(msg.groupedId)?.[0]?.id !== msg.id && !msg.text)
-            if (isTrailing) return null
-            const prevMsg = index > 0 ? filteredMessages[index - 1] : null
-            const isNewDay = !prevMsg || !isSameDay(msg.date, prevMsg.date)
-            const isFirstUnread = msg.id === p.firstUnreadMessageId
-
-            return (
-              <React.Fragment key={msg.id}>
-                {isNewDay && (
-                  <div className="flex items-center justify-center my-3 select-none pointer-events-none">
-                    <div className="px-3.5 py-1 rounded-full bg-dark-900/95 border border-white/10 text-gray-300 text-[11px] font-semibold shadow-sm pointer-events-auto">{formatDayDivider(msg.date, t, isFa)}</div>
-                  </div>
-                )}
-                {isFirstUnread && (
-                  <div id="unread-separator" className="flex items-center justify-center my-3 select-none">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (chat && p.messages.length > 0) {
-                          const lastMsg = p.messages[p.messages.length - 1]
-                          p.lastMarkedReadIdRef.current = lastMsg.id
-                          if (!p.ghostMode && window.guidegram?.markAsRead) window.guidegram.markAsRead(chat.accountId, chat.id, lastMsg.id)
-                          p.onUpdateUnreadCount?.(chat.id, 0)
-                        }
-                      }}
-                      title={p.ghostMode ? t('chat.ghost_mode_notice') || 'Ghost Mode Active (Read receipts not sent)' : t('chat.mark_all_read') || 'Click to mark as read'}
-                      className="px-4 py-1 rounded-full bg-primary-600/35 hover:bg-primary-600/55 text-primary-200 border border-primary-500/40 text-xs font-semibold shadow-sm flex items-center gap-1.5 cursor-pointer group"
-                    >
-                      <span className="w-1.5 h-1.5 rounded-full bg-primary-400 animate-pulse" />
-                      <span>{t('chat.unread_separator')}</span>
-                      {p.ghostMode ? <Sparkles className="w-3 h-3 text-accent-violet ml-1 animate-pulse" /> : <CheckCheck className="w-3 h-3 text-primary-300 ml-1 opacity-70 group-hover:opacity-100" />}
-                    </button>
-                  </div>
-                )}
-                <MessageBubble {...bubbleBaseProps} chat={chat} chatDetails={chatDetails} groupedAlbums={groupedAlbums} msg={msg} isSelected={p.isMessageSelected(msg.id)} isPinned={p.isMessagePinned(msg.id)} canDelete={p.canDeleteMessage(msg)} />
-              </React.Fragment>
-            )
-          })
+          <VirtualMessageList
+            chatScopeKey={chatScopeKey}
+            rows={virtualRows}
+            scrollElementRef={p.messagesContainerRef}
+            overscan={6}
+            renderRow={renderVirtualRow}
+          />
         )}
-
-        {p.streamingDrafts.map((draft) => {
-          const draftDir: 'rtl' | 'ltr' | 'auto' = draft.text ? detectTextDirection(draft.text) : typeof draft.richMessage?.rtl === 'boolean' ? (draft.richMessage.rtl ? 'rtl' : 'ltr') : 'auto'
-          return (
-            <div key={`stream-${draft.draftId}`} className="flex w-full justify-start px-1 py-1 animate-in fade-in duration-150">
-              <div dir={draftDir} className={`max-w-[78%] rounded-2xl bg-dark-800/95 border border-primary-500/35 px-3.5 py-2.5 text-sm text-gray-100 shadow-lg ${draftDir === 'rtl' ? 'text-right font-persian' : draftDir === 'ltr' ? 'text-left font-latin' : ''}`}>
-                {draft.richMessage && draft.richMessage.blocks?.length > 0 ? (
-                  <RichMessageRenderer rich={draft.richMessage} accountId={chat?.accountId} isRtl={draftDir === 'auto' ? undefined : draftDir === 'rtl'} onSafeOpenUrl={p.onSafeOpenUrl} onSelectUserOrChat={p.onSelectUserOrChat} />
-                ) : draft.text ? (
-                  <div dir={draftDir} className={`whitespace-pre-wrap break-words leading-relaxed ${draftDir === 'rtl' ? 'text-right font-persian' : draftDir === 'ltr' ? 'text-left font-latin' : ''}`}>
-                    <FormattedText text={draft.text} entities={draft.entities} accountId={chat?.accountId || ''} searchQuery={p.searchQuery} onSafeOpenUrl={p.onSafeOpenUrl} onSelectUserOrChat={p.onSelectUserOrChat} onSendCommand={p.onSendMessage} onShowToast={p.onShowToast} />
-                    <span className="inline-block w-1.5 h-4 ml-1 align-middle bg-primary-400 animate-pulse rounded-xs" />
-                  </div>
-                ) : null}
-                <div className="mt-1 flex items-center gap-1.5 text-[10px] text-primary-300/80 font-medium"><span className="w-1.5 h-1.5 rounded-full bg-primary-400 animate-ping" /><span>Streaming…</span></div>
-              </div>
-            </div>
-          )
-        })}
         <div ref={p.messagesEndRef} />
       </div>
 

@@ -1,12 +1,15 @@
 use aes_gcm::aead::{AeadInOut, KeyInit};
 use aes_gcm::{Aes256Gcm, Key, Nonce, Tag};
+#[cfg(feature = "napi")]
 use napi::bindgen_prelude::*;
+#[cfg(feature = "napi")]
 use napi_derive::napi;
 use pbkdf2::pbkdf2_hmac;
 use sha1::{Digest as Sha1Digest, Sha1};
 use sha2::Sha256;
 use zeroize::Zeroize;
 
+#[cfg(feature = "napi")]
 #[napi(object)]
 pub struct Aes256GcmEncryptResult {
     pub ciphertext: Buffer,
@@ -92,6 +95,21 @@ pub fn pbkdf2_sha256_impl(
     Ok(out)
 }
 
+pub fn sha256_impl(data: &[u8]) -> [u8; 32] {
+    let digest = Sha256::digest(data);
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&digest);
+    out
+}
+
+pub fn sha1_impl(data: &[u8]) -> [u8; 20] {
+    let digest = Sha1::digest(data);
+    let mut out = [0u8; 20];
+    out.copy_from_slice(&digest);
+    out
+}
+
+#[cfg(feature = "napi")]
 #[napi]
 pub fn aes256_gcm_encrypt(
     key: Buffer,
@@ -108,6 +126,7 @@ pub fn aes256_gcm_encrypt(
     })
 }
 
+#[cfg(feature = "napi")]
 #[napi]
 pub fn aes256_gcm_decrypt(
     key: Buffer,
@@ -122,6 +141,7 @@ pub fn aes256_gcm_decrypt(
     Ok(Buffer::from(pt))
 }
 
+#[cfg(feature = "napi")]
 #[napi]
 pub fn pbkdf2_sha256(
     password: Buffer,
@@ -134,12 +154,14 @@ pub fn pbkdf2_sha256(
     Ok(Buffer::from(out))
 }
 
+#[cfg(feature = "napi")]
 #[napi]
 pub fn sha256(data: Buffer) -> Buffer {
     let digest = Sha256::digest(&data);
     Buffer::from(digest.to_vec())
 }
 
+#[cfg(feature = "napi")]
 #[napi]
 pub fn sha1(data: Buffer) -> Buffer {
     let digest = Sha1::digest(&data);

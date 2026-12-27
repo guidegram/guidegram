@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DialogItem, MessageItem } from '../../../types/telegram'
 import { useI18n } from '../../../i18n'
 import { isSameDay } from '../chatDateHelpers'
+import { getVirtualMessageController } from '../../virtual/VirtualMessageList'
 import { useChatScrollPositioning } from './useChatScrollPositioning'
 
 interface UseChatScrollParams {
@@ -78,14 +79,40 @@ export function useChatScroll({
     return incoming[Math.max(0, incoming.length - chat.unreadCount)]?.id || null
   }, [chat?.accountId, chat?.id, chat?.unreadCount, chat?.readInboxMaxId, messages])
 
+  const highlightMessageWhenMounted = useCallback((targetId: number, maxAttempts = 12) => {
+    let attempts = 0
+    const tryHighlight = () => {
+      const targetEl = document.getElementById(`msg-${targetId}`)
+      if (targetEl) {
+        targetEl.classList.add('reply-highlight')
+        setTimeout(() => targetEl.classList.remove('reply-highlight'), 1800)
+        return
+      }
+      if (attempts < maxAttempts) {
+        attempts++
+        requestAnimationFrame(tryHighlight)
+      }
+    }
+    requestAnimationFrame(tryHighlight)
+  }, [])
+
   const handleScrollToReply = useCallback(async (replyId: number) => {
-    const el = document.getElementById(`msg-${replyId}`)
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      el.classList.add('reply-highlight')
-      setTimeout(() => el.classList.remove('reply-highlight'), 1800)
+    const controller = getVirtualMessageController(messagesContainerRef.current)
+    const rowKey = `msg:${replyId}`
+    if (controller?.hasKey(rowKey)) {
+      controller.scrollToKey(rowKey, { align: 'center', behavior: 'smooth' })
+      highlightMessageWhenMounted(replyId)
       return
     }
+
+    const directEl = document.getElementById(`msg-${replyId}`)
+    if (directEl) {
+      directEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      directEl.classList.add('reply-highlight')
+      setTimeout(() => directEl.classList.remove('reply-highlight'), 1800)
+      return
+    }
+
     if (chat && window.guidegram?.getMessages) {
       showToast(`Loading original message #${replyId}...`)
       try {
@@ -94,21 +121,31 @@ export function useChatScroll({
           onMergeHistoricalMessages?.(chunk)
           let attempts = 0
           const checkTarget = () => {
+            const ctrl = getVirtualMessageController(messagesContainerRef.current)
+            if (ctrl?.hasKey(rowKey)) {
+              ctrl.scrollToKey(rowKey, { align: 'center', behavior: 'smooth' })
+              highlightMessageWhenMounted(replyId)
+              return
+            }
             const targetEl = document.getElementById(`msg-${replyId}`)
             if (targetEl) {
               targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
               targetEl.classList.add('reply-highlight')
               setTimeout(() => targetEl.classList.remove('reply-highlight'), 1800)
-            } else if (attempts < 8) { attempts++; setTimeout(checkTarget, 80) }
-            else showToast(`Original message #${replyId} not in loaded history`)
+            } else if (attempts < 10) {
+              attempts++
+              setTimeout(checkTarget, 50)
+            } else {
+              showToast(`Original message #${replyId} not in loaded history`)
+            }
           }
-          setTimeout(checkTarget, 60)
+          setTimeout(checkTarget, 40)
           return
         }
       } catch (err) { console.warn('Failed to load message context:', err) }
     }
     showToast(`Original message #${replyId} not in loaded history`)
-  }, [chat, onMergeHistoricalMessages, showToast])
+  }, [chat, highlightMessageWhenMounted, onMergeHistoricalMessages, showToast])
 
   useChatScrollPositioning({
     chat, messages, initialScrollMsgId, onClearInitialScroll, handleScrollToReply,
@@ -123,7 +160,9 @@ export function useChatScroll({
     requestAnimationFrame(() => {
       const el = messagesContainerRef.current
       if (el) {
-        const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+        const controller = getVirtualMessageController(el)
+        const totalHeight = controller ? Math.max(el.scrollHeight, controller.getTotalSize()) : el.scrollHeight
+        const distanceFromBottom = totalHeight - el.scrollTop - el.clientHeight
         const nextShowBottom = distanceFromBottom > 300
         if (nextShowBottom !== lastShowScrollBottomRef.current) {
           lastShowScrollBottomRef.current = nextShowBottom
@@ -132,18 +171,11 @@ export function useChatScroll({
 
         const nowMs = performance.now()
         if (messages.length > 0 && el.scrollTop > 60 && distanceFromBottom > 150) {
-          // Throttle forced-layout binary search so scrolling stays at 60fps without reflow storms.
-          if (nowMs - lastDateLookupTsRef.current >= 120) {
+          if (nowMs - lastDateLookupTsRef.current >= 90) {
             lastDateLookupTsRef.current = nowMs
-            const targetTop = el.scrollTop + 60
-            let low = 0, high = messages.length - 1, foundMsg: MessageItem | null = null
-            while (low <= high) {
-              const mid = (low + high) >> 1, m = messages[mid], elMsg = document.getElementById(`msg-${m.id}`)
-              if (!elMsg) { low = mid + 1; continue }
-              if (elMsg.offsetTop + elMsg.offsetHeight >= targetTop) { foundMsg = m; high = mid - 1 } else low = mid + 1
-            }
-            if (foundMsg) {
-              const ms = foundMsg.date < 1e11 ? foundMsg.date * 1000 : foundMsg.date
+            const topRow = controller?.getRowAtOffset(el.scrollTop + 60)
+            if (topRow) {
+              const ms = topRow.date < 1e11 ? topRow.date * 1000 : topRow.date
               const dayKey = Math.floor(ms / 86400000)
               if (dayKey !== lastFloatingDateDayRef.current) {
                 lastFloatingDateDayRef.current = dayKey
@@ -179,14 +211,19 @@ export function useChatScroll({
         } else if (unreadScrollCount > 0 || (chat?.unreadCount && chat.unreadCount > 0)) {
           if (markAsReadTimerRef.current) clearTimeout(markAsReadTimerRef.current)
           markAsReadTimerRef.current = setTimeout(() => {
-            const container = messagesContainerRef.current; if (!container) return
-            const containerBottom = container.scrollTop + container.clientHeight
+            const container = messagesContainerRef.current
+            if (!container) return
+            const ctrl = getVirtualMessageController(container)
             let maxVisibleId = 0
-            for (let i = container.children.length - 1; i >= 0; i--) {
-              const child = container.children[i] as HTMLElement
-              if (child.id?.startsWith('msg-') && child.offsetTop <= containerBottom + 40) {
-                const rawId = parseInt(child.id.replace('msg-', ''), 10)
-                if (!isNaN(rawId)) { maxVisibleId = rawId; break }
+            if (ctrl) {
+              const rows = ctrl.getRows()
+              const range = ctrl.getVisibleRange()
+              for (let i = Math.min(range.endIndex, rows.length - 1); i >= Math.max(0, range.startIndex); i--) {
+                const row = rows[i]
+                if (row?.type === 'message') {
+                  maxVisibleId = row.msg.id
+                  break
+                }
               }
             }
             if (maxVisibleId > lastMarkedReadIdRef.current) {
@@ -207,7 +244,15 @@ export function useChatScroll({
                 if (!olderChunk?.length) hasMoreOlderRef.current = false
                 else {
                   onMergeHistoricalMessages?.(olderChunk)
-                  requestAnimationFrame(() => { if (messagesContainerRef.current) messagesContainerRef.current.scrollTop = messagesContainerRef.current.scrollHeight - prevH + prevTop })
+                  // VirtualMessageList anchors prepended rows in useLayoutEffect via key-offset delta;
+                  // fallback only when virtual controller is absent.
+                  if (!getVirtualMessageController(messagesContainerRef.current)) {
+                    requestAnimationFrame(() => {
+                      if (messagesContainerRef.current) {
+                        messagesContainerRef.current.scrollTop = messagesContainerRef.current.scrollHeight - prevH + prevTop
+                      }
+                    })
+                  }
                 }
               })
               .catch((err) => console.warn('[ChatViewport] Failed to fetch older messages:', err))
@@ -220,7 +265,9 @@ export function useChatScroll({
   }, [messages, chat, onMergeHistoricalMessages, ghostMode, onUpdateUnreadCount, unreadScrollCount])
 
   const handleScrollToBottom = useCallback(async () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    const controller = getVirtualMessageController(messagesContainerRef.current)
+    if (controller) controller.scrollToBottom('smooth')
+    else messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
     setShowScrollBottom(false); setUnreadScrollCount(0)
     let latestMsgId = messages.length > 0 ? messages[messages.length - 1].id : 0
     if (chat && window.guidegram?.getMessages) {
@@ -230,7 +277,11 @@ export function useChatScroll({
           const maxId = Math.max(...latest.map((m) => m.id))
           if (maxId > latestMsgId) {
             latestMsgId = maxId; onMergeHistoricalMessages?.(latest)
-            requestAnimationFrame(() => requestAnimationFrame(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })))
+            requestAnimationFrame(() => requestAnimationFrame(() => {
+              const ctrl = getVirtualMessageController(messagesContainerRef.current)
+              if (ctrl) ctrl.scrollToBottom('smooth')
+              else messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+            }))
           }
         }
       } catch {}

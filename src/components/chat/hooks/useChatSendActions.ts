@@ -70,6 +70,10 @@ export function useChatSendActions(p: UseChatSendActionsParams) {
       let filePath = ''
       try { filePath = window.guidegram?.getPathForFile?.(file) || '' } catch {}
       if (!filePath && (file as any).path) filePath = (file as any).path
+      if (!filePath && window.guidegram?.getPathForFile) {
+        await Promise.resolve()
+        try { filePath = window.guidegram.getPathForFile(file) || '' } catch {}
+      }
       if (!filePath && window.guidegram?.saveTempFile) {
         try { filePath = await window.guidegram.saveTempFile({ buffer: await file.arrayBuffer(), filename: file.name }) } catch {}
       }

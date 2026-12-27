@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { DialogItem, MessageItem } from '../../../types/telegram'
+import { getVirtualMessageController } from '../../virtual/VirtualMessageList'
 
 interface UseChatScrollPositioningParams {
   chat: DialogItem | null
@@ -81,22 +82,40 @@ export function useChatScrollPositioning(p: UseChatScrollPositioningParams) {
         const timer = setTimeout(() => {
           const container = p.messagesContainerRef.current
           if (!container) return
-          const targetEl = document.getElementById('unread-separator') || (firstUnread ? document.getElementById(`msg-${firstUnread.id}`) : null)
-          if (targetEl) {
-            container.scrollTop += targetEl.getBoundingClientRect().top - container.getBoundingClientRect().top - 50
+          const controller = getVirtualMessageController(container)
+          if (controller && firstUnread) {
+            const scrolledUnread = controller.scrollToKey(`unread:${firstUnread.id}`, {
+              align: 'start',
+              offset: -50,
+              behavior: 'auto',
+            })
+            if (!scrolledUnread) {
+              const scrolledMsg = controller.scrollToKey(`msg:${firstUnread.id}`, {
+                align: 'start',
+                offset: -50,
+                behavior: 'auto',
+              })
+              if (!scrolledMsg) container.scrollTop = 0
+            }
           } else {
             container.scrollTop = 0
           }
           p.setShowScrollBottom(true)
           p.setUnreadScrollCount(unreadCount)
           p.initialPositionDoneRef.current = chatScopeKey
-        }, 60)
+        }, 40)
         return () => clearTimeout(timer)
       }
 
       const scrollToBottomImmediate = () => {
-        if (p.messagesContainerRef.current) p.messagesContainerRef.current.scrollTop = p.messagesContainerRef.current.scrollHeight
-        p.messagesEndRef.current?.scrollIntoView({ behavior: 'auto' })
+        const container = p.messagesContainerRef.current
+        const controller = getVirtualMessageController(container)
+        if (controller) {
+          controller.scrollToBottom('auto')
+        } else if (container) {
+          container.scrollTop = container.scrollHeight
+          p.messagesEndRef.current?.scrollIntoView({ behavior: 'auto' })
+        }
         p.setShowScrollBottom(false)
         p.setUnreadScrollCount(0)
       }
@@ -116,16 +135,21 @@ export function useChatScrollPositioning(p: UseChatScrollPositioningParams) {
     prevMessagesLengthRef.current = p.messages.length
     if (!lastMsg || prevLastId === null || lastMsg.id <= prevLastId || p.messages.length <= prevLen) return
 
+    const el = p.messagesContainerRef.current
+    const controller = getVirtualMessageController(el)
+    const totalHeight = controller && el ? Math.max(el.scrollHeight, controller.getTotalSize()) : el?.scrollHeight ?? 0
+
     if (lastMsg.isOutgoing) {
-      p.messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+      if (controller) controller.scrollToBottom('smooth')
+      else p.messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
       p.setShowScrollBottom(false)
       p.setUnreadScrollCount(0)
       return
     }
 
-    const el = p.messagesContainerRef.current
-    if (!el || el.scrollHeight - el.scrollTop - el.clientHeight <= 300) {
-      p.messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    if (!el || totalHeight - el.scrollTop - el.clientHeight <= 300) {
+      if (controller) controller.scrollToBottom('smooth')
+      else p.messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
       p.setShowScrollBottom(false)
       p.setUnreadScrollCount(0)
     } else {

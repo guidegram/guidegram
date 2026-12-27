@@ -6,11 +6,14 @@ use blake2::digest::{FixedOutput, Update};
 use blake2::Blake2sMac;
 use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Key, KeyInit, Nonce};
+#[cfg(feature = "napi")]
 use napi::bindgen_prelude::*;
+#[cfg(feature = "napi")]
 use napi_derive::napi;
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroize;
 
+#[cfg(feature = "napi")]
 #[napi(object)]
 pub struct X25519Keypair {
     pub private_key: Buffer,
@@ -148,6 +151,7 @@ pub fn chacha20_poly1305_open_impl(
         .map_err(|_| "ChaCha20-Poly1305 authentication failed".to_string())
 }
 
+#[cfg(feature = "napi")]
 #[napi(js_name = "blake2s")]
 pub fn blake2s(input: Buffer, key: Option<Buffer>, out_len: Option<u32>) -> Result<Buffer> {
     let out_len = out_len.unwrap_or(32) as usize;
@@ -155,6 +159,7 @@ pub fn blake2s(input: Buffer, key: Option<Buffer>, out_len: Option<u32>) -> Resu
     Ok(Buffer::from(res))
 }
 
+#[cfg(feature = "napi")]
 #[napi]
 pub fn x25519_keypair() -> Result<X25519Keypair> {
     let (mut priv_bytes, pub_bytes) = x25519_keypair_impl().map_err(Error::from_reason)?;
@@ -166,6 +171,7 @@ pub fn x25519_keypair() -> Result<X25519Keypair> {
     Ok(out)
 }
 
+#[cfg(feature = "napi")]
 #[napi]
 pub fn x25519_shared_secret(private_key: Buffer, public_key: Buffer) -> Result<Buffer> {
     let mut shared =
@@ -175,6 +181,7 @@ pub fn x25519_shared_secret(private_key: Buffer, public_key: Buffer) -> Result<B
     Ok(buf)
 }
 
+#[cfg(feature = "napi")]
 #[napi]
 pub fn chacha20_poly1305_seal(
     key: Buffer,
@@ -188,6 +195,7 @@ pub fn chacha20_poly1305_seal(
     Ok(Buffer::from(out))
 }
 
+#[cfg(feature = "napi")]
 #[napi]
 pub fn chacha20_poly1305_open(
     key: Buffer,

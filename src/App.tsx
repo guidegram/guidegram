@@ -54,6 +54,15 @@ import { NotificationHistoryDrawer, NotificationHistoryItem } from './components
 import logoImg from './assets/logo.png'
 import { useI18n } from './i18n'
 import { splitTelegramMessage } from './utils/telegramMessageSplitter'
+import { invokeRust, isTauriRuntime } from './platform/transport'
+
+interface BootstrapPayload {
+  accounts?: AccountInfo[]
+  config?: AppConfig | null
+  activeAccountId?: string | null
+  cachedDialogs?: DialogItem[]
+  passcodeStatus?: { isPasscodeSet?: boolean; isLocked?: boolean } | null
+}
 
 export const isPeerMatch = (a?: string | null, b?: string | null): boolean => {
   if (!a || !b) return false
@@ -458,108 +467,171 @@ export const App: React.FC = () => {
       return 0
     }
 
-    const initApp = async () => {
+    const restoreAppearancePreferences = () => {
       try {
-        if (window.guidegram) {
-          const accs = await window.guidegram.getAccounts()
-          setAccounts(accs || [])
+        const savedWp = localStorage.getItem('guidegram_chat_wallpaper')
+        if (savedWp) {
+          document.documentElement.style.setProperty('--chat-wallpaper', savedWp)
+        }
+        const savedTheme = localStorage.getItem('guidegram_theme_mode')
+        if (savedTheme) {
+          document.documentElement.setAttribute('data-chat-theme', savedTheme)
+        }
+        const savedFont = localStorage.getItem('guidegram_font_family')
+        if (savedFont && savedFont !== 'Default') {
+          const fontMap: Record<string, string> = {
+            Vazirmatn: "'Vazirmatn', sans-serif",
+            Inter: "'Inter', sans-serif",
+            Roboto: "'Roboto', sans-serif",
+            'Segoe UI': "'Segoe UI', sans-serif",
+            'Fira Code': "'Fira Code', monospace",
+          }
+          if (fontMap[savedFont]) {
+            document.body.style.fontFamily = fontMap[savedFont]
+          }
+        }
+      } catch (_) {}
+    }
 
-          if (accs && accs.length > 0) {
-            let targetAccount: AccountInfo | undefined = undefined
-            try {
-              const urlParams = new URLSearchParams(window.location.search)
-              const queryAccountId = urlParams.get('accountId')
-              if (queryAccountId) {
-                targetAccount = (accs as AccountInfo[]).find((a) => a.id === queryAccountId)
-              }
-            } catch (_) {}
-
-            const firstConnected = targetAccount || (accs as AccountInfo[]).find((a: AccountInfo) => a.status === 'connected') || accs[0]
-            setActiveAccountId(firstConnected.id)
-
-            // Load active account's cached dialogs immediately for instant 0ms UI, then warm others in background
-            if (window.guidegram?.getCachedDialogs) {
+    const warmSecondaryCachedDialogs = (allAccounts: AccountInfo[], primaryId: string) => {
+      if (!window.guidegram?.getCachedDialogs) return
+      const otherAccounts = allAccounts.filter((a) => a.id !== primaryId)
+      if (otherAccounts.length === 0) return
+      setTimeout(async () => {
+        const warmedMap: Record<string, DialogItem[]> = {}
+        const BATCH = 4
+        for (let i = 0; i < otherAccounts.length; i += BATCH) {
+          const chunk = otherAccounts.slice(i, i + BATCH)
+          await Promise.all(
+            chunk.map(async (acc) => {
               try {
-                const activeCached = await window.guidegram.getCachedDialogs(firstConnected.id)
-                if (activeCached && activeCached.length > 0) {
-                  setDialogsByAccount((prev) => ({ [firstConnected.id]: activeCached, ...prev }))
+                const cached = await window.guidegram.getCachedDialogs(acc.id)
+                if (cached && cached.length > 0) {
+                  warmedMap[acc.id] = cached
                 }
               } catch (_) {}
-
-              const otherAccounts = (accs as AccountInfo[]).filter((a) => a.id !== firstConnected.id)
-              if (otherAccounts.length > 0) {
-                setTimeout(async () => {
-                  const warmedMap: Record<string, DialogItem[]> = {}
-                  const BATCH = 4
-                  for (let i = 0; i < otherAccounts.length; i += BATCH) {
-                    const chunk = otherAccounts.slice(i, i + BATCH)
-                    await Promise.all(
-                      chunk.map(async (acc) => {
-                        try {
-                          const cached = await window.guidegram.getCachedDialogs(acc.id)
-                          if (cached && cached.length > 0) {
-                            warmedMap[acc.id] = cached
-                          }
-                        } catch (_) {}
-                      })
-                    )
-                  }
-                  if (Object.keys(warmedMap).length > 0) {
-                    setDialogsByAccount((prev) => ({ ...prev, ...warmedMap }))
-                  }
-                }, 600)
-              }
-            }
-
-            if (firstConnected.status === 'connected') {
-              loadDialogsForAccount(firstConnected.id)
-            }
-          }
-
-          const cfg = await window.guidegram.getConfig()
-          if (cfg) {
-            setConfig(cfg)
-            const initialGhost = cfg.ghostMode || false
-            ghostModeRef.current = initialGhost
-            setGhostMode(initialGhost)
-          }
-
-          // Check if newly updated to show What's New celebration
-          try {
-            const currentVer = (await window.guidegram.getAppVersion?.()) || '1.8.0'
-            const lastSeenKey = 'guidegram_last_seen_version'
-            const lastSeenVer = localStorage.getItem(lastSeenKey)
-            if (lastSeenVer && compareSemver(currentVer, lastSeenVer) > 0) {
-              setWhatsNewVersion(currentVer)
-            }
-            localStorage.setItem(lastSeenKey, currentVer)
-          } catch (_) {}
-
-          // Restore appearance preferences (Wallpaper, Theme, Font)
-          try {
-            const savedWp = localStorage.getItem('guidegram_chat_wallpaper')
-            if (savedWp) {
-              document.documentElement.style.setProperty('--chat-wallpaper', savedWp)
-            }
-            const savedTheme = localStorage.getItem('guidegram_theme_mode')
-            if (savedTheme) {
-              document.documentElement.setAttribute('data-chat-theme', savedTheme)
-            }
-            const savedFont = localStorage.getItem('guidegram_font_family')
-            if (savedFont && savedFont !== 'Default') {
-              const fontMap: Record<string, string> = {
-                Vazirmatn: "'Vazirmatn', sans-serif",
-                Inter: "'Inter', sans-serif",
-                Roboto: "'Roboto', sans-serif",
-                'Segoe UI': "'Segoe UI', sans-serif",
-                'Fira Code': "'Fira Code', monospace",
-              }
-              if (fontMap[savedFont]) {
-                document.body.style.fontFamily = fontMap[savedFont]
-              }
-            }
-          } catch (_) {}
+            })
+          )
         }
+        if (Object.keys(warmedMap).length > 0) {
+          setDialogsByAccount((prev) => ({ ...prev, ...warmedMap }))
+        }
+      }, 600)
+    }
+
+    const checkWhatsNewVersion = () => {
+      if (!window.guidegram?.getAppVersion) return
+      window.guidegram
+        .getAppVersion()
+        .then((ver) => {
+          const currentVer = ver || '1.8.0'
+          const lastSeenKey = 'guidegram_last_seen_version'
+          const lastSeenVer = localStorage.getItem(lastSeenKey)
+          if (lastSeenVer && compareSemver(currentVer, lastSeenVer) > 0) {
+            setWhatsNewVersion(currentVer)
+          }
+          localStorage.setItem(lastSeenKey, currentVer)
+        })
+        .catch(() => {})
+    }
+
+    const initApp = async () => {
+      restoreAppearancePreferences()
+      try {
+        if (!window.guidegram) {
+          return
+        }
+
+        let queryAccountId: string | null = null
+        try {
+          const urlParams = new URLSearchParams(window.location.search)
+          queryAccountId = urlParams.get('accountId')
+        } catch (_) {}
+
+        let accs: AccountInfo[] = []
+        let cfg: AppConfig | null = null
+        let bootstrapDialogs: DialogItem[] | null = null
+        let bootstrapActiveId: string | null = null
+
+        // Fast-path single IPC roundtrip in Tauri v2 runtime (<10ms from SQLite)
+        let usedBootstrap = false
+        if (isTauriRuntime()) {
+          try {
+            const payload = await invokeRust<BootstrapPayload>('bootstrap_state')
+            if (payload && Array.isArray(payload.accounts)) {
+              usedBootstrap = true
+              accs = payload.accounts
+              cfg = payload.config ?? null
+              bootstrapActiveId = payload.activeAccountId ?? null
+              if (Array.isArray(payload.cachedDialogs) && payload.cachedDialogs.length > 0) {
+                bootstrapDialogs = payload.cachedDialogs
+              }
+              if (payload.passcodeStatus) {
+                setIsPasscodeConfigured(Boolean(payload.passcodeStatus.isPasscodeSet))
+                if (payload.passcodeStatus.isPasscodeSet && payload.passcodeStatus.isLocked) {
+                  setIsAppLocked(true)
+                }
+              }
+            }
+          } catch (_) {
+            // Graceful fallback when bootstrap_state isn't registered yet during parallel builds
+          }
+        }
+
+        if (!usedBootstrap) {
+          const [accsRes, cfgRes] = await Promise.allSettled([
+            window.guidegram.getAccounts(),
+            window.guidegram.getConfig(),
+          ])
+          accs = accsRes.status === 'fulfilled' && Array.isArray(accsRes.value) ? accsRes.value : []
+          cfg = cfgRes.status === 'fulfilled' ? cfgRes.value ?? null : null
+        }
+
+        setAccounts(accs)
+        if (cfg) {
+          setConfig(cfg)
+          const initialGhost = cfg.ghostMode || false
+          ghostModeRef.current = initialGhost
+          setGhostMode(initialGhost)
+        }
+
+        let primaryAccount: AccountInfo | undefined
+        if (accs.length > 0) {
+          const targetByQuery = queryAccountId ? accs.find((a) => a.id === queryAccountId) : undefined
+          const targetByBootstrap = bootstrapActiveId ? accs.find((a) => a.id === bootstrapActiveId) : undefined
+          primaryAccount =
+            targetByQuery ||
+            targetByBootstrap ||
+            accs.find((a) => a.status === 'connected') ||
+            accs[0]
+          setActiveAccountId(primaryAccount.id)
+
+          if (
+            bootstrapDialogs &&
+            bootstrapDialogs.length > 0 &&
+            (!bootstrapActiveId || primaryAccount.id === bootstrapActiveId)
+          ) {
+            setDialogsByAccount((prev) => ({ [primaryAccount!.id]: bootstrapDialogs!, ...prev }))
+          } else if (window.guidegram?.getCachedDialogs) {
+            try {
+              const activeCached = await window.guidegram.getCachedDialogs(primaryAccount.id)
+              if (activeCached && activeCached.length > 0) {
+                setDialogsByAccount((prev) => ({ [primaryAccount!.id]: activeCached, ...prev }))
+              }
+            } catch (_) {}
+          }
+        }
+
+        // Unblock interactive UI immediately — never wait on remote MTProto sync or secondary accounts
+        setIsLoaded(true)
+
+        if (primaryAccount) {
+          warmSecondaryCachedDialogs(accs, primaryAccount.id)
+          if (primaryAccount.status === 'connected') {
+            void loadDialogsForAccount(primaryAccount.id)
+          }
+        }
+        checkWhatsNewVersion()
       } catch (err) {
         console.error('App init error:', err)
       } finally {
@@ -1701,9 +1773,9 @@ export const App: React.FC = () => {
         window.guidegram.getContacts(accountId).catch(() => {})
       }
 
-      let hasCached = false
-      // Instant cache load (<10ms) from local disk
-      if (window.guidegram.getCachedDialogs) {
+      let hasCached = Boolean(dialogsByAccountRef.current[accountId] && dialogsByAccountRef.current[accountId].length > 0)
+      // Instant cache load (<10ms) from local disk when not already hydrated via bootstrap_state
+      if (!hasCached && window.guidegram.getCachedDialogs) {
         try {
           const cached = await window.guidegram.getCachedDialogs(accountId)
           if (cached && cached.length > 0) {
@@ -1724,7 +1796,7 @@ export const App: React.FC = () => {
         }
       }
 
-      if (!hasCached && (!dialogsByAccountRef.current[accountId] || dialogsByAccountRef.current[accountId].length === 0)) {
+      if (!hasCached) {
         setIsLoadingDialogs(true)
       }
 

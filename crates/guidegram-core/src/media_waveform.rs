@@ -1,4 +1,6 @@
+#[cfg(feature = "napi")]
 use napi::bindgen_prelude::*;
+#[cfg(feature = "napi")]
 use napi_derive::napi;
 
 pub fn decode_mtproto_waveform_impl(raw: &[u8]) -> Vec<u32> {
@@ -94,16 +96,19 @@ pub fn normalize_waveform_samples_impl(samples: &[f64], target_bars: usize) -> V
     result
 }
 
+#[cfg(feature = "napi")]
 #[napi]
 pub fn decode_mtproto_waveform(raw: Buffer) -> Vec<u32> {
     decode_mtproto_waveform_impl(&raw)
 }
 
+#[cfg(feature = "napi")]
 #[napi]
 pub fn encode_mtproto_waveform(samples: Vec<f64>) -> Buffer {
     Buffer::from(encode_mtproto_waveform_impl(&samples))
 }
 
+#[cfg(feature = "napi")]
 #[napi]
 pub fn normalize_waveform_samples(samples: Vec<f64>, target_bars: Option<u32>) -> Vec<u32> {
     normalize_waveform_samples_impl(&samples, target_bars.unwrap_or(32) as usize)

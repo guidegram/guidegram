@@ -7,6 +7,7 @@ use flate2::write::GzEncoder;
 use flate2::Compression;
 
 fn main() {
+    #[cfg(feature = "napi")]
     napi_build::setup();
 
     let manifest_dir = PathBuf::from(
