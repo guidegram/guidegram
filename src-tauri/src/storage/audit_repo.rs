@@ -145,6 +145,13 @@ pub fn upsert_audit_items(
         let tx = conn
             .transaction()
             .map_err(|e| format!("Failed starting upsert_audit_items tx: {e}"))?;
+        let mut check_stmt = tx
+            .prepare(
+                "SELECT is_deleted, deleted_at, edit_history_json
+                 FROM audit_messages
+                 WHERE account_id = ?1 AND chat_id = ?2 AND msg_id = ?3",
+            )
+            .map_err(|e| e.to_string())?;
         let mut stmt = tx
             .prepare(
                 "INSERT INTO audit_messages (
@@ -166,6 +173,31 @@ pub fn upsert_audit_items(
             item.account_id = account_id.to_string();
             if !sanitize_audit_item(&mut item) {
                 continue;
+            }
+            let existing: Option<(i32, Option<i64>, Option<String>)> = check_stmt
+                .query_row(params![account_id, item.chat_id, item.id], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .optional()
+                .map_err(|e| e.to_string())?;
+            if let Some((prev_deleted, prev_deleted_at, prev_edit_hist)) = existing {
+                if prev_deleted != 0 {
+                    item.is_deleted_locally = Some(true);
+                    if item.deleted_at.is_none() {
+                        item.deleted_at = prev_deleted_at;
+                    }
+                }
+                if !item.edit_history.as_ref().is_some_and(|h| !h.is_empty()) {
+                    if let Some(hist_json) = prev_edit_hist {
+                        if let Ok(revs) =
+                            serde_json::from_str::<Vec<MessageEditRevision>>(&hist_json)
+                        {
+                            if !revs.is_empty() {
+                                item.edit_history = Some(revs);
+                            }
+                        }
+                    }
+                }
             }
             let is_deleted = item.is_deleted_locally.unwrap_or(false) as i32;
             let is_edited = item
@@ -192,6 +224,7 @@ pub fn upsert_audit_items(
             inserted += 1;
         }
         drop(stmt);
+        drop(check_stmt);
         tx.commit().map_err(|e| e.to_string())?;
         Ok(inserted)
     })
@@ -768,5 +801,59 @@ mod tests {
         assert_eq!(after.len(), 1);
         assert!(after[0].is_deleted_locally.is_none());
         assert_eq!(after[0].edit_history.as_ref().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_upsert_audit_items_preserves_deleted_flag_in_payload_json() {
+        let db = SqliteDb::open_in_memory().unwrap();
+        let deleted_item = MessageItem {
+            id: 77,
+            chat_id: "888".to_string(),
+            account_id: "1".to_string(),
+            text: "Deleted secret".to_string(),
+            date: 1000,
+            is_deleted_locally: Some(true),
+            deleted_at: Some(2000),
+            ..Default::default()
+        };
+        assert_eq!(upsert_audit_items(&db, "1", &[deleted_item]).unwrap(), 1);
+
+        // Re-upsert as edited item WITHOUT is_deleted_locally / deleted_at set
+        let re_upserted_edit = MessageItem {
+            id: 77,
+            chat_id: "888".to_string(),
+            account_id: "1".to_string(),
+            text: "Edited text".to_string(),
+            date: 1000,
+            is_deleted_locally: None,
+            deleted_at: None,
+            edit_history: Some(vec![MessageEditRevision {
+                text: "Deleted secret".to_string(),
+                date: 1000,
+                ..Default::default()
+            }]),
+            ..Default::default()
+        };
+        assert_eq!(upsert_audit_items(&db, "1", &[re_upserted_edit]).unwrap(), 1);
+
+        let log = get_audit_log(&db, "1", "888").unwrap();
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].is_deleted_locally, Some(true));
+        assert_eq!(log[0].deleted_at, Some(2000));
+        assert_eq!(log[0].edit_history.as_ref().unwrap().len(), 1);
+
+        let raw_payload: String = db
+            .with_reader(|conn| {
+                conn.query_row(
+                    "SELECT payload_json FROM audit_messages WHERE account_id = '1' AND chat_id = '888' AND msg_id = 77",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())
+            })
+            .unwrap();
+        let val: serde_json::Value = serde_json::from_str(&raw_payload).unwrap();
+        assert_eq!(val.get("isDeletedLocally").and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(val.get("deletedAt").and_then(|v| v.as_i64()), Some(2000));
     }
 }

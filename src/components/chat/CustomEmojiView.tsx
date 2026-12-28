@@ -1,6 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react'
-import lottie from 'lottie-web'
 import { CustomEmojiPayload } from '../../types/telegram'
+
+type LottieLib = typeof import('lottie-web').default
+let cachedLottiePromise: Promise<LottieLib> | null = null
+const getLottie = (): Promise<LottieLib> =>
+  (cachedLottiePromise ??= import('lottie-web').then(
+    (m) => m.default ?? (m as unknown as LottieLib)
+  ))
 
 const MAX_CUSTOM_EMOJI_CACHE = 100
 export const customEmojiPayloadCache = new Map<string, CustomEmojiPayload>()
@@ -126,34 +132,55 @@ export const CustomEmojiView = React.memo<{
         setHasError(true)
         return
       }
+      const lottieData = payload.data
       const container = animContainerRef.current
       container.innerHTML = ''
-      try {
-        const anim = lottie.loadAnimation({
-          container,
-          renderer: 'svg',
-          loop: true,
-          autoplay: true,
-          animationData: cloneLottieData(payload.data),
+      let cancelled = false
+      let anim: ReturnType<LottieLib['loadAnimation']> | null = null
+      let observer: IntersectionObserver | null = null
+
+      getLottie()
+        .then((lottie) => {
+          if (cancelled || !animContainerRef.current) return
+          try {
+            const loadedAnim = lottie.loadAnimation({
+              container,
+              renderer: 'svg',
+              loop: true,
+              autoplay: true,
+              animationData: cloneLottieData(lottieData),
+            })
+            anim = loadedAnim
+            if (typeof IntersectionObserver !== 'undefined') {
+              observer = new IntersectionObserver(
+                (entries) => {
+                  if (entries[0]?.isIntersecting) loadedAnim.play()
+                  else loadedAnim.pause()
+                },
+                { threshold: 0.05 }
+              )
+              observer.observe(container)
+            }
+          } catch (err) {
+            if (!cancelled) {
+              setHasError(true)
+              console.warn('Lottie render error:', err)
+            }
+          }
         })
-        let observer: IntersectionObserver | null = null
-        if (typeof IntersectionObserver !== 'undefined') {
-          observer = new IntersectionObserver(
-            (entries) => {
-              if (entries[0]?.isIntersecting) anim.play()
-              else anim.pause()
-            },
-            { threshold: 0.05 }
-          )
-          observer.observe(container)
-        }
-        return () => {
-          observer?.disconnect()
-          anim.destroy()
-        }
-      } catch (err) {
-        setHasError(true)
-        console.warn('Lottie render error:', err)
+        .catch((err) => {
+          if (!cancelled) {
+            setHasError(true)
+            console.warn('Lottie load error:', err)
+          }
+        })
+
+      return () => {
+        cancelled = true
+        observer?.disconnect()
+        observer = null
+        anim?.destroy()
+        anim = null
       }
     }
   }, [payload])

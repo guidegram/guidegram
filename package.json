@@ -12,7 +12,7 @@
     "build:rust": "node scripts/build-rust.mjs",
     "build:sidecar": "node scripts/build-sidecar.mjs",
     "build:tauri-map": "node scripts/generate-tauri-channel-map.mjs",
-    "build:tauri-frontend": "node scripts/generate-tauri-channel-map.mjs && node scripts/build-sidecar.mjs && tsc --noEmit && vite build",
+    "build:tauri-frontend": "node -e \"const {execSync}=require('child_process');const env={...process.env,GUIDEGRAM_TAURI:'1'};for(const cmd of ['node scripts/generate-tauri-channel-map.mjs','tsc --noEmit','vite build']){execSync(cmd,{stdio:'inherit',env})}\"",
     "build:tauri": "cargo build --release -p guidegram-tauri",
     "test:rust": "cargo test --workspace",
     "build": "node scripts/build-rust.mjs && tsc && vite build",

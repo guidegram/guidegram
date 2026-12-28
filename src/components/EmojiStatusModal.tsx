@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { motion, AnimatePresence } from 'motion/react'
 import { Check, Clock, Loader2, Sparkles, Trash2, X } from 'lucide-react'
 import { useI18n } from '../i18n'
-import { CustomEmojiView } from './ChatViewport'
+import { CustomEmojiView } from './chat/CustomEmojiView'
 import type {
   EmojiStatusItem,
   EmojiStatusSource,

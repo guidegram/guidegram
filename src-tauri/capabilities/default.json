@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default least-privilege capability for Guidegram main window",
-  "windows": ["main"],
+  "description": "Default least-privilege capability for Guidegram windows",
+  "windows": ["main", "notifications", "account-*", "miniapp-*"],
   "permissions": [
     "core:default",
     "opener:default"

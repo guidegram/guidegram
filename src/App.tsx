@@ -1,18 +1,18 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { TitleBar } from './components/TitleBar'
-import { GlobalTrashVaultModal } from './components/GlobalTrashVaultModal'
-import { PasscodeLockOverlay } from './components/PasscodeLockOverlay'
 import { WelcomeScreen } from './components/WelcomeScreen'
 import { AccountDock } from './components/AccountDock'
 import { ChatTabs, TabCategory } from './components/ChatTabs'
 import { ChatList } from './components/ChatList'
-import { ChatViewport } from './components/ChatViewport'
 import type { DirectForwardPayload } from './components/DirectForwardModal'
 import { UpdateBanner } from './components/UpdateBanner'
 import { useIsMobile } from './utils/useIsMobile'
 import { handleGlobalModalKeyDown } from './utils/modalStack'
 
-// Performance: Code-split heavy modals with React.lazy to reduce initial bundle and startup V8 parse time
+// Performance: Code-split heavy viewports & modals with React.lazy to reduce initial bundle and startup V8 parse time
+const ChatViewport = React.lazy(() => import('./components/ChatViewport').then((m) => ({ default: m.ChatViewport })))
+const GlobalTrashVaultModal = React.lazy(() => import('./components/GlobalTrashVaultModal').then((m) => ({ default: m.GlobalTrashVaultModal })))
+const PasscodeLockOverlay = React.lazy(() => import('./components/PasscodeLockOverlay').then((m) => ({ default: m.PasscodeLockOverlay })))
 const DirectForwardModal = React.lazy(() => import('./components/DirectForwardModal').then((m) => ({ default: m.DirectForwardModal })))
 const AddAccountModal = React.lazy(() => import('./components/AddAccountModal').then((m) => ({ default: m.AddAccountModal })))
 const ProxySettingsModal = React.lazy(() => import('./components/ProxySettingsModal').then((m) => ({ default: m.ProxySettingsModal })))
@@ -452,6 +452,18 @@ export const App: React.FC = () => {
       console.warn('[App] Failed to save ghostMode to config:', err)
     }
   }
+
+  // Defer ChatViewport chunk prefetch past the 0..2s startup + initial ChatList sweep window
+  useEffect(() => {
+    let cancelled = false
+    const timerId = window.setTimeout(() => {
+      if (!cancelled) void import('./components/ChatViewport')
+    }, 2200)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timerId)
+    }
+  }, [])
 
   // Initial Data Load
   useEffect(() => {
@@ -3355,54 +3367,56 @@ export const App: React.FC = () => {
             ) : (
               /* Active Conversation Viewport with Back button to return to chat list */
               <main role="main" aria-label="Active conversation" className="flex-1 flex flex-col h-full min-w-0 overflow-hidden relative w-full">
-                <ChatViewport
-                  chat={currentChat}
-                  messages={currentMessages}
-                  isBotAccount={Boolean(accounts.find((a) => a.id === activeAccountId)?.isBot)}
-                  ghostMode={ghostMode}
-                  onBack={() => setActiveChatId(null)}
-                  showChatId={config?.showChatId ?? true}
-                  showMessageId={config?.showMessageId ?? true}
-                  showSeconds={config?.showSeconds ?? true}
-                  showSenderAvatar={config?.showSenderAvatar ?? true}
-                  quickForwardToSaved={config?.quickForwardToSaved ?? true}
-                  alwaysDeleteBoth={config?.alwaysDeleteBoth ?? true}
-                  copyCallbackData={config?.copyCallbackData ?? true}
-                  disableAnimations={config?.disableAnimations ?? false}
-                  enableThanosDust={config?.enableThanosDust ?? true}
-                  suppressLinkWarning={config?.suppressLinkWarning ?? false}
-                  autoDownload={config?.autoDownload}
-                  chatFontSize={config?.chatFontSize || 14}
-                  bubbleRadius={config?.bubbleRadius ?? 16}
-                  bubblePadding={config?.bubblePadding ?? 10}
-                  onSendMessage={handleSendMessage}
-                  onSendMedia={handleSendMedia}
-                  onSendMediaGroup={handleSendMediaGroup}
-                  onOpenDirectForward={(msg) => {
-                    setForwardMessage(msg)
-                    setForwardMessagesList(null)
-                  }}
-                  onOpenBatchDirectForward={(msgs) => {
-                    setForwardMessagesList(msgs)
-                    setForwardMessage(msgs[0] || null)
-                  }}
-                  onQuickForwardToSaved={handleQuickForwardToSaved}
-                  onDeleteMessage={handleDeleteMessage}
-                  onDeleteMessages={handleDeleteMessages}
-                  onEditMessage={handleEditMessage}
-                  onToggleGhostMode={handleToggleGhostMode}
-                  onSelectUserOrChat={handleSelectUserOrChat}
-                  onOpenUserProfile={handleOpenUserProfile}
-                  initialScrollMsgId={initialScrollMsgId}
-                  onClearInitialScroll={() => setInitialScrollMsgId(null)}
-                  onMergeHistoricalMessages={handleMergeHistoricalMessages}
-                  onPurgeLocalDeletedMessages={handlePurgeLocalDeletedMessages}
-                  onUpdateUnreadCount={handleUpdateUnreadCount}
-                  onOpenProxyModal={(url) => {
-                    if (url) setProxyToImport(url)
-                    setIsProxyModalOpen(true)
-                  }}
-                />
+                <React.Suspense fallback={<div className="flex-1 bg-[var(--bg-primary)]" />}>
+                  <ChatViewport
+                    chat={currentChat}
+                    messages={currentMessages}
+                    isBotAccount={Boolean(accounts.find((a) => a.id === activeAccountId)?.isBot)}
+                    ghostMode={ghostMode}
+                    onBack={() => setActiveChatId(null)}
+                    showChatId={config?.showChatId ?? true}
+                    showMessageId={config?.showMessageId ?? true}
+                    showSeconds={config?.showSeconds ?? true}
+                    showSenderAvatar={config?.showSenderAvatar ?? true}
+                    quickForwardToSaved={config?.quickForwardToSaved ?? true}
+                    alwaysDeleteBoth={config?.alwaysDeleteBoth ?? true}
+                    copyCallbackData={config?.copyCallbackData ?? true}
+                    disableAnimations={config?.disableAnimations ?? false}
+                    enableThanosDust={config?.enableThanosDust ?? true}
+                    suppressLinkWarning={config?.suppressLinkWarning ?? false}
+                    autoDownload={config?.autoDownload}
+                    chatFontSize={config?.chatFontSize || 14}
+                    bubbleRadius={config?.bubbleRadius ?? 16}
+                    bubblePadding={config?.bubblePadding ?? 10}
+                    onSendMessage={handleSendMessage}
+                    onSendMedia={handleSendMedia}
+                    onSendMediaGroup={handleSendMediaGroup}
+                    onOpenDirectForward={(msg) => {
+                      setForwardMessage(msg)
+                      setForwardMessagesList(null)
+                    }}
+                    onOpenBatchDirectForward={(msgs) => {
+                      setForwardMessagesList(msgs)
+                      setForwardMessage(msgs[0] || null)
+                    }}
+                    onQuickForwardToSaved={handleQuickForwardToSaved}
+                    onDeleteMessage={handleDeleteMessage}
+                    onDeleteMessages={handleDeleteMessages}
+                    onEditMessage={handleEditMessage}
+                    onToggleGhostMode={handleToggleGhostMode}
+                    onSelectUserOrChat={handleSelectUserOrChat}
+                    onOpenUserProfile={handleOpenUserProfile}
+                    initialScrollMsgId={initialScrollMsgId}
+                    onClearInitialScroll={() => setInitialScrollMsgId(null)}
+                    onMergeHistoricalMessages={handleMergeHistoricalMessages}
+                    onPurgeLocalDeletedMessages={handlePurgeLocalDeletedMessages}
+                    onUpdateUnreadCount={handleUpdateUnreadCount}
+                    onOpenProxyModal={(url) => {
+                      if (url) setProxyToImport(url)
+                      setIsProxyModalOpen(true)
+                    }}
+                  />
+                </React.Suspense>
               </main>
             )}
           </div>
@@ -3489,53 +3503,55 @@ export const App: React.FC = () => {
 
               {/* Active Conversation Viewport with 64Gram Fork Enhancements */}
               <main role="main" aria-label="Active conversation" className="flex-1 flex flex-col h-full min-w-0 overflow-hidden relative">
-                <ChatViewport
-                  chat={currentChat}
-                  messages={currentMessages}
-                  isBotAccount={Boolean(accounts.find((a) => a.id === activeAccountId)?.isBot)}
-                  ghostMode={ghostMode}
-                  showChatId={config?.showChatId ?? true}
-                  showMessageId={config?.showMessageId ?? true}
-                  showSeconds={config?.showSeconds ?? true}
-                  showSenderAvatar={config?.showSenderAvatar ?? true}
-                  quickForwardToSaved={config?.quickForwardToSaved ?? true}
-                  alwaysDeleteBoth={config?.alwaysDeleteBoth ?? true}
-                  copyCallbackData={config?.copyCallbackData ?? true}
-                  disableAnimations={config?.disableAnimations ?? false}
-                  enableThanosDust={config?.enableThanosDust ?? true}
-                  suppressLinkWarning={config?.suppressLinkWarning ?? false}
-                  autoDownload={config?.autoDownload}
-                  chatFontSize={config?.chatFontSize || 14}
-                  bubbleRadius={config?.bubbleRadius ?? 16}
-                  bubblePadding={config?.bubblePadding ?? 10}
-                  onSendMessage={handleSendMessage}
-                  onSendMedia={handleSendMedia}
-                  onSendMediaGroup={handleSendMediaGroup}
-                  onOpenDirectForward={(msg) => {
-                    setForwardMessage(msg)
-                    setForwardMessagesList(null)
-                  }}
-                  onOpenBatchDirectForward={(msgs) => {
-                    setForwardMessagesList(msgs)
-                    setForwardMessage(msgs[0] || null)
-                  }}
-                  onQuickForwardToSaved={handleQuickForwardToSaved}
-                  onDeleteMessage={handleDeleteMessage}
-                  onDeleteMessages={handleDeleteMessages}
-                  onEditMessage={handleEditMessage}
-                  onToggleGhostMode={handleToggleGhostMode}
-                  onSelectUserOrChat={handleSelectUserOrChat}
-                  onOpenUserProfile={handleOpenUserProfile}
-                  initialScrollMsgId={initialScrollMsgId}
-                  onClearInitialScroll={() => setInitialScrollMsgId(null)}
-                  onMergeHistoricalMessages={handleMergeHistoricalMessages}
-                  onPurgeLocalDeletedMessages={handlePurgeLocalDeletedMessages}
-                  onUpdateUnreadCount={handleUpdateUnreadCount}
-                  onOpenProxyModal={(url) => {
-                    if (url) setProxyToImport(url)
-                    setIsProxyModalOpen(true)
-                  }}
-                />
+                <React.Suspense fallback={<div className="flex-1 bg-[var(--bg-primary)]" />}>
+                  <ChatViewport
+                    chat={currentChat}
+                    messages={currentMessages}
+                    isBotAccount={Boolean(accounts.find((a) => a.id === activeAccountId)?.isBot)}
+                    ghostMode={ghostMode}
+                    showChatId={config?.showChatId ?? true}
+                    showMessageId={config?.showMessageId ?? true}
+                    showSeconds={config?.showSeconds ?? true}
+                    showSenderAvatar={config?.showSenderAvatar ?? true}
+                    quickForwardToSaved={config?.quickForwardToSaved ?? true}
+                    alwaysDeleteBoth={config?.alwaysDeleteBoth ?? true}
+                    copyCallbackData={config?.copyCallbackData ?? true}
+                    disableAnimations={config?.disableAnimations ?? false}
+                    enableThanosDust={config?.enableThanosDust ?? true}
+                    suppressLinkWarning={config?.suppressLinkWarning ?? false}
+                    autoDownload={config?.autoDownload}
+                    chatFontSize={config?.chatFontSize || 14}
+                    bubbleRadius={config?.bubbleRadius ?? 16}
+                    bubblePadding={config?.bubblePadding ?? 10}
+                    onSendMessage={handleSendMessage}
+                    onSendMedia={handleSendMedia}
+                    onSendMediaGroup={handleSendMediaGroup}
+                    onOpenDirectForward={(msg) => {
+                      setForwardMessage(msg)
+                      setForwardMessagesList(null)
+                    }}
+                    onOpenBatchDirectForward={(msgs) => {
+                      setForwardMessagesList(msgs)
+                      setForwardMessage(msgs[0] || null)
+                    }}
+                    onQuickForwardToSaved={handleQuickForwardToSaved}
+                    onDeleteMessage={handleDeleteMessage}
+                    onDeleteMessages={handleDeleteMessages}
+                    onEditMessage={handleEditMessage}
+                    onToggleGhostMode={handleToggleGhostMode}
+                    onSelectUserOrChat={handleSelectUserOrChat}
+                    onOpenUserProfile={handleOpenUserProfile}
+                    initialScrollMsgId={initialScrollMsgId}
+                    onClearInitialScroll={() => setInitialScrollMsgId(null)}
+                    onMergeHistoricalMessages={handleMergeHistoricalMessages}
+                    onPurgeLocalDeletedMessages={handlePurgeLocalDeletedMessages}
+                    onUpdateUnreadCount={handleUpdateUnreadCount}
+                    onOpenProxyModal={(url) => {
+                      if (url) setProxyToImport(url)
+                      setIsProxyModalOpen(true)
+                    }}
+                  />
+                </React.Suspense>
               </main>
             </div>
           </div>
@@ -3897,24 +3913,28 @@ export const App: React.FC = () => {
         />
       )}
 
-      <GlobalTrashVaultModal
-        isOpen={isGlobalTrashVaultOpen}
-        accountId={activeAccountId}
-        dialogs={dialogsByAccount[activeAccountId || ''] || []}
-        isFa={false}
-        onClose={() => setIsGlobalTrashVaultOpen(false)}
-        onOpenChat={(chatId) => handleSelectChat(chatId)}
-        onPurgedChat={(chatId) => handlePurgeLocalDeletedMessages(chatId)}
-        onPurgedAll={() => {
-          setMessagesByChat((prev) => {
-            const next: Record<string, MessageItem[]> = {}
-            for (const [cid, list] of Object.entries(prev)) {
-              next[cid] = list.filter((m) => !m.isDeletedLocally)
-            }
-            return next
-          })
-        }}
-      />
+      {isGlobalTrashVaultOpen && (
+        <React.Suspense fallback={null}>
+          <GlobalTrashVaultModal
+            isOpen={isGlobalTrashVaultOpen}
+            accountId={activeAccountId}
+            dialogs={dialogsByAccount[activeAccountId || ''] || []}
+            isFa={false}
+            onClose={() => setIsGlobalTrashVaultOpen(false)}
+            onOpenChat={(chatId) => handleSelectChat(chatId)}
+            onPurgedChat={(chatId) => handlePurgeLocalDeletedMessages(chatId)}
+            onPurgedAll={() => {
+              setMessagesByChat((prev) => {
+                const next: Record<string, MessageItem[]> = {}
+                for (const [cid, list] of Object.entries(prev)) {
+                  next[cid] = list.filter((m) => !m.isDeletedLocally)
+                }
+                return next
+              })
+            }}
+          />
+        </React.Suspense>
+      )}
 
       {/* Notification History Drawer */}
       <NotificationHistoryDrawer
@@ -3992,9 +4012,11 @@ export const App: React.FC = () => {
 
       {/* Full-Screen Master Passcode Lock Guard */}
       {isAppLocked && (
-        <PasscodeLockOverlay
-          onUnlockSuccess={() => setIsAppLocked(false)}
-        />
+        <React.Suspense fallback={null}>
+          <PasscodeLockOverlay
+            onUnlockSuccess={() => setIsAppLocked(false)}
+          />
+        </React.Suspense>
       )}
     </div>
   )

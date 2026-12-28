@@ -32,12 +32,7 @@ impl SqliteDb {
         Self::apply_writer_pragmas(&writer_conn)?;
         schema::migrate(&mut writer_conn)?;
 
-        let mut pool = Vec::with_capacity(2);
-        for _ in 0..2 {
-            if let Ok(reader) = Self::open_reader_connection(db_path) {
-                pool.push(reader);
-            }
-        }
+        let pool = Vec::with_capacity(2);
 
         Ok(Self {
             db_path: Some(db_path.to_path_buf()),
@@ -66,9 +61,9 @@ impl SqliteDb {
 
     fn apply_writer_pragmas(conn: &Connection) -> Result<(), String> {
         conn.execute_batch(
-            "PRAGMA journal_mode = WAL;
+            "PRAGMA busy_timeout = 5000;
              PRAGMA synchronous = NORMAL;
-             PRAGMA busy_timeout = 5000;
+             PRAGMA journal_mode = WAL;
              PRAGMA cache_size = -64000;
              PRAGMA temp_store = MEMORY;
              PRAGMA mmap_size = 268435456;
@@ -84,8 +79,9 @@ impl SqliteDb {
         )
         .map_err(|e| format!("Failed to open SQLite reader connection: {e}"))?;
         conn.execute_batch(
-            "PRAGMA busy_timeout = 5000;
-             PRAGMA cache_size = -32000;
+            "PRAGMA synchronous = NORMAL;
+             PRAGMA busy_timeout = 5000;
+             PRAGMA cache_size = -64000;
              PRAGMA temp_store = MEMORY;
              PRAGMA mmap_size = 268435456;
              PRAGMA query_only = ON;

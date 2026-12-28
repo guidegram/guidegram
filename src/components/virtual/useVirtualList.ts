@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 export interface VirtualItem {
   index: number
@@ -14,6 +14,7 @@ export interface VirtualScrollToOptions {
 }
 
 export interface UseVirtualListOptions {
+  scopeKey?: string | number
   count: number
   scrollElementRef: React.RefObject<HTMLElement | null>
   estimateSize: (index: number) => number
@@ -49,6 +50,7 @@ function clampIndex(index: number, count: number): number {
 
 export function useVirtualList(options: UseVirtualListOptions): UseVirtualListResult {
   const {
+    scopeKey,
     count,
     scrollElementRef,
     estimateSize,
@@ -70,9 +72,18 @@ export function useVirtualList(options: UseVirtualListOptions): UseVirtualListRe
   const observedElementsRef = useRef<Map<string, HTMLElement>>(new Map())
   const elementKeyRef = useRef<WeakMap<Element, string | number>>(new WeakMap())
   const stringToRealKeyRef = useRef<Map<string, string | number>>(new Map())
+  const prevScopeKeyRef = useRef<string | number | undefined>(scopeKey)
   const scrollTopRef = useRef(0)
   const viewportHeightRef = useRef(640)
   const totalSizeRef = useRef(0)
+  const anchorToBottomRef = useRef(anchorToBottomOnResize)
+  anchorToBottomRef.current = anchorToBottomOnResize
+
+  if (prevScopeKeyRef.current !== scopeKey) {
+    prevScopeKeyRef.current = scopeKey
+    measuredSizesRef.current.clear()
+    stringToRealKeyRef.current.clear()
+  }
 
   // Compute prefix-sum layout geometry (O(1) for fixedSize, O(N) prefix-sum for variableSize)
   const layout = useMemo(() => {
@@ -141,7 +152,7 @@ export function useVirtualList(options: UseVirtualListOptions): UseVirtualListRe
       totalSize,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [count, isFixed, fixedSize, paddingStart, paddingEnd, gap, estimateSize, getItemKey, measureVersion])
+  }, [scopeKey, count, isFixed, fixedSize, paddingStart, paddingEnd, gap, estimateSize, getItemKey, measureVersion])
 
   const layoutRef = useRef(layout)
   layoutRef.current = layout
@@ -267,9 +278,13 @@ export function useVirtualList(options: UseVirtualListOptions): UseVirtualListRe
   }, [scrollElementRef, count === 0])
 
   // Single shared ResizeObserver for variable-height rows + scroll anchoring
+  // Created inside useLayoutEffect (not render) so React.StrictMode double-invocation cleanly re-creates and re-observes.
   const itemResizeObserverRef = useRef<ResizeObserver | null>(null)
-  if (!isFixed && !itemResizeObserverRef.current && typeof ResizeObserver !== 'undefined') {
-    itemResizeObserverRef.current = new ResizeObserver((entries) => {
+
+  useLayoutEffect(() => {
+    if (isFixed || typeof ResizeObserver === 'undefined') return
+
+    const ro = new ResizeObserver((entries) => {
       const l = layoutRef.current
       const measured = measuredSizesRef.current
       const scrollEl = scrollElementRef.current
@@ -277,7 +292,7 @@ export function useVirtualList(options: UseVirtualListOptions): UseVirtualListRe
       const curClientHeight = scrollEl ? scrollEl.clientHeight : viewportHeightRef.current
       const prevTotal = totalSizeRef.current
       const wasPinnedBottom =
-        anchorToBottomOnResize &&
+        anchorToBottomRef.current &&
         scrollEl !== null &&
         prevTotal > 0 &&
         prevTotal - curScrollTop - curClientHeight <= 28
@@ -336,37 +351,50 @@ export function useVirtualList(options: UseVirtualListOptions): UseVirtualListRe
         setMeasureVersion((v) => v + 1)
       }
     })
-  }
 
-  useEffect(() => {
+    itemResizeObserverRef.current = ro
+    for (const [keyAttr, el] of Array.from(observedElementsRef.current.entries())) {
+      if (!el.isConnected) {
+        observedElementsRef.current.delete(keyAttr)
+        continue
+      }
+      const realKey = stringToRealKeyRef.current.get(keyAttr) ?? keyAttr
+      elementKeyRef.current.set(el, realKey)
+      ro.observe(el)
+    }
+
     return () => {
-      if (itemResizeObserverRef.current) {
-        itemResizeObserverRef.current.disconnect()
+      ro.disconnect()
+      if (itemResizeObserverRef.current === ro) {
         itemResizeObserverRef.current = null
       }
-      observedElementsRef.current.clear()
     }
-  }, [])
+  }, [isFixed, scopeKey, scrollElementRef])
 
   const measureElement = useCallback(
     (el: HTMLElement | null) => {
-      if (isFixed || !itemResizeObserverRef.current) return
-      if (!el) return
+      if (isFixed || !el) return
       const keyAttr = el.dataset.virtualKey
       if (keyAttr === undefined) return
       const realKey = stringToRealKeyRef.current.get(keyAttr) ?? keyAttr
       elementKeyRef.current.set(el, realKey)
 
+      if (observedElementsRef.current.size > Math.max(count * 2, 128)) {
+        for (const [k, node] of Array.from(observedElementsRef.current.entries())) {
+          if (!node.isConnected) observedElementsRef.current.delete(k)
+        }
+      }
+
       const prevEl = observedElementsRef.current.get(keyAttr)
       if (prevEl && prevEl !== el) {
-        itemResizeObserverRef.current.unobserve(prevEl)
+        itemResizeObserverRef.current?.unobserve(prevEl)
       }
       if (prevEl !== el) {
         observedElementsRef.current.set(keyAttr, el)
-        itemResizeObserverRef.current.observe(el)
+        itemResizeObserverRef.current?.observe(el)
       }
     },
-    [isFixed]
+    [isFixed, count]
   )
 
   const getVisibleRange = useCallback((): { startIndex: number; endIndex: number } => {
@@ -384,8 +412,10 @@ export function useVirtualList(options: UseVirtualListOptions): UseVirtualListRe
 
   const virtualItems = useMemo<VirtualItem[]>(() => {
     if (count <= 0) return []
-    const visibleStart = findIndexAtOffset(scrollTop)
-    const visibleEnd = findIndexAtOffset(scrollTop + viewportHeight)
+    const maxScroll = Math.max(0, layout.totalSize - viewportHeight)
+    const effectiveScrollTop = Math.max(0, Math.min(scrollTop, maxScroll))
+    const visibleStart = findIndexAtOffset(effectiveScrollTop)
+    const visibleEnd = findIndexAtOffset(effectiveScrollTop + viewportHeight)
     const startIndex = Math.max(0, visibleStart - overscan)
     const endIndex = Math.min(count - 1, visibleEnd + overscan)
 

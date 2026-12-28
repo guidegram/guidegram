@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS accounts (
 );
 
 CREATE TABLE IF NOT EXISTS mtproto_sessions (
-    account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    account_id TEXT PRIMARY KEY,
     home_dc INTEGER NOT NULL,
     dc_options_blob BLOB NOT NULL,
     updates_state_blob BLOB NOT NULL,

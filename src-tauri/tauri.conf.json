@@ -36,10 +36,6 @@
       "../resources/icon.ico",
       "../resources/icon512.png"
     ],
-    "resources": {
-      "../dist-sidecar/": "sidecar/",
-      "../native/": "native/"
-    },
     "windows": {
       "certificateThumbprint": null,
       "digestAlgorithm": "sha256",

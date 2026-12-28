@@ -234,6 +234,76 @@ pub fn decode_mtcute_v3_session(session_str: &str) -> Result<DecodedMtcuteSessio
     })
 }
 
+fn encode_tl_bytes(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let len = data.len();
+    let padding = if len >= 254 {
+        out.push(254);
+        out.push((len & 0xff) as u8);
+        out.push(((len >> 8) & 0xff) as u8);
+        out.push(((len >> 16) & 0xff) as u8);
+        len % 4
+    } else {
+        out.push(len as u8);
+        (len + 1) % 4
+    };
+    out.extend_from_slice(data);
+    if padding > 0 {
+        out.resize(out.len() + (4 - padding), 0u8);
+    }
+    out
+}
+
+fn encode_basic_dc_option(id: u8, ip: &str, port: u16, media_only: bool) -> Vec<u8> {
+    let mut dc_buf = Vec::new();
+    dc_buf.push(2u8); // BasicDcOption version 2
+    dc_buf.push(id);
+    dc_buf.push(if media_only { 2u8 } else { 0u8 });
+    dc_buf.extend(encode_tl_bytes(ip.as_bytes()));
+    dc_buf.extend((port as i32).to_le_bytes());
+    dc_buf
+}
+
+pub fn encode_mtcute_v3_session_from_stored(sess: &StoredMtprotoSession) -> Result<String, String> {
+    let dc = sess
+        .dc_options
+        .iter()
+        .find(|d| d.id == sess.home_dc)
+        .ok_or_else(|| format!("Missing DC option for home DC {}", sess.home_dc))?;
+    let auth_key = dc
+        .auth_key
+        .ok_or_else(|| format!("Missing auth_key for home DC {}", sess.home_dc))?;
+    let dc_id = u8::try_from(dc.id)
+        .map_err(|_| format!("DC id {} out of range for @mtcute v3", dc.id))?;
+
+    let ip_str = dc.ipv4.ip().to_string();
+    let port = dc.ipv4.port();
+    let primary_dc_buf = encode_basic_dc_option(dc_id, &ip_str, port, false);
+    let media_dc_buf = encode_basic_dc_option(dc_id, &ip_str, port, true);
+
+    let has_self = sess.self_user_id.is_some();
+    let flags: i32 = (if has_self { 1 } else { 0 }) | 4; // has_self | has_media
+
+    let mut buf = Vec::with_capacity(384);
+    buf.push(3u8); // @mtcute session version 3
+    buf.extend(flags.to_le_bytes());
+    buf.extend(encode_tl_bytes(&primary_dc_buf));
+    buf.extend(encode_tl_bytes(&media_dc_buf));
+
+    if let Some(uid) = sess.self_user_id {
+        buf.extend(uid.to_le_bytes());
+        let tl_bool: u32 = if sess.is_bot {
+            0x9972_75b5
+        } else {
+            0xbc79_9737
+        };
+        buf.extend(tl_bool.to_le_bytes());
+    }
+
+    buf.extend(encode_tl_bytes(&auth_key));
+    Ok(URL_SAFE_NO_PAD.encode(buf))
+}
+
 pub fn build_grammers_dc_options(decoded: &DecodedMtcuteSession) -> Vec<DcOption> {
     let mut dc_map: HashMap<i32, DcOption> = config_repo::default_dc_options()
         .into_iter()
@@ -283,6 +353,41 @@ fn node_platform_str() -> &'static str {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn win32_dns_hostname() -> Option<String> {
+    use windows_sys::Win32::System::SystemInformation::{
+        ComputerNameDnsHostname, GetComputerNameExW,
+    };
+
+    let mut size: u32 = 0;
+    unsafe {
+        GetComputerNameExW(ComputerNameDnsHostname, std::ptr::null_mut(), &mut size);
+    }
+    if size == 0 {
+        return None;
+    }
+    let mut buf = vec![0u16; size as usize];
+    let ok = unsafe { GetComputerNameExW(ComputerNameDnsHostname, buf.as_mut_ptr(), &mut size) };
+    if ok == 0 {
+        return None;
+    }
+    let n = (size as usize).min(buf.len());
+    let s = String::from_utf16_lossy(&buf[..n])
+        .trim_end_matches('\0')
+        .trim()
+        .to_string();
+    if s.is_empty() {
+        None
+    } else {
+        Some(s)
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn win32_dns_hostname() -> Option<String> {
+    None
+}
+
 fn get_hostname_and_username() -> (String, String) {
     let hostname = std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
@@ -294,18 +399,44 @@ fn get_hostname_and_username() -> (String, String) {
 }
 
 fn candidate_machine_keys() -> Vec<[u8; 32]> {
-    let (hostname, username) = get_hostname_and_username();
+    let (env_hostname, username) = get_hostname_and_username();
     let platform = node_platform_str();
+
+    let mut hostnames = Vec::new();
+    if let Some(dns_host) = win32_dns_hostname() {
+        let dns_lc = dns_host.to_lowercase();
+        hostnames.push(dns_host);
+        if !hostnames.contains(&dns_lc) {
+            hostnames.push(dns_lc);
+        }
+    }
+    if !env_hostname.is_empty() {
+        let env_lc = env_hostname.to_lowercase();
+        if !hostnames.contains(&env_hostname) {
+            hostnames.push(env_hostname);
+        }
+        if !hostnames.contains(&env_lc) {
+            hostnames.push(env_lc);
+        }
+    }
+    if hostnames.is_empty() {
+        hostnames.push(String::new());
+    }
+
+    let mut usernames = vec![username.clone()];
+    let user_lc = username.to_lowercase();
+    if !usernames.contains(&user_lc) {
+        usernames.push(user_lc);
+    }
+
     let mut keys = Vec::new();
-    let seeds = [
-        format!("{hostname}:{platform}:{username}:guidegram-secure-salt"),
-        format!("{}:{platform}:{username}:guidegram-secure-salt", hostname.to_lowercase()),
-        format!("{}:{platform}:{}:guidegram-secure-salt", hostname, username.to_lowercase()),
-    ];
-    for s in seeds {
-        let k = sha256_impl(s.as_bytes());
-        if !keys.contains(&k) {
-            keys.push(k);
+    for h in &hostnames {
+        for u in &usernames {
+            let seed = format!("{h}:{platform}:{u}:guidegram-secure-salt");
+            let k = sha256_impl(seed.as_bytes());
+            if !keys.contains(&k) {
+                keys.push(k);
+            }
         }
     }
     keys
@@ -496,8 +627,17 @@ pub fn migrate_fast_sync(db: &SqliteDb, paths: &DataPaths) -> Result<FastMigrati
         return Ok(FastMigrationReport::default());
     };
 
-    let local_state_path = paths.data_dir.join("Local State");
-    let local_state_opt = local_state_path.exists().then_some(local_state_path.as_path());
+    let local_state_primary = paths.data_dir.join("Local State");
+    let local_state_fallback = paths
+        .safe_backup_dir
+        .parent()
+        .map(|p| p.join("Local State"));
+    let resolved_local_state = if local_state_primary.exists() {
+        Some(local_state_primary)
+    } else {
+        local_state_fallback.filter(|p| p.exists())
+    };
+    let local_state_opt = resolved_local_state.as_deref();
 
     let mut report = FastMigrationReport::default();
     let mut sessions_to_store: Vec<(StoredMtprotoSession, Option<PeerInfo>)> = Vec::new();
@@ -555,14 +695,7 @@ pub fn migrate_fast_sync(db: &SqliteDb, paths: &DataPaths) -> Result<FastMigrati
 
     report.accounts_imported = cfg.accounts.len();
     config_repo::save_config(db, &cfg)?;
-
-    for (sess, self_peer) in sessions_to_store {
-        let acc_id = sess.account_id.clone();
-        config_repo::upsert_mtproto_session(db, &sess)?;
-        if let Some(peer) = self_peer {
-            config_repo::upsert_mtproto_peer(db, &acc_id, &peer)?;
-        }
-    }
+    config_repo::upsert_mtproto_sessions_batch(db, &sessions_to_store)?;
 
     Ok(report)
 }
@@ -837,26 +970,6 @@ mod tests {
     use crate::models::AccountInfo;
     use guidegram_core::vault_crypto::aes256_gcm_encrypt_impl;
 
-    fn encode_tl_bytes(data: &[u8]) -> Vec<u8> {
-        let mut out = Vec::new();
-        let len = data.len();
-        let padding = if len >= 254 {
-            out.push(254);
-            out.push((len & 0xff) as u8);
-            out.push(((len >> 8) & 0xff) as u8);
-            out.push(((len >> 16) & 0xff) as u8);
-            len % 4
-        } else {
-            out.push(len as u8);
-            (len + 1) % 4
-        };
-        out.extend_from_slice(data);
-        if padding > 0 {
-            out.extend(std::iter::repeat_n(0u8, 4 - padding));
-        }
-        out
-    }
-
     fn make_mtcute_v3_session(dc_id: u8, ip: &str, port: i32, self_uid: i64, auth_key: [u8; 256]) -> String {
         let mut dc_buf = vec![2u8, dc_id, 0u8];
         dc_buf.extend(encode_tl_bytes(ip.as_bytes()));
@@ -981,5 +1094,112 @@ mod tests {
 
         drop(db);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_fast_migrate_14_accounts_batch() {
+        let dir = std::env::temp_dir().join(format!("guidegram_migrator_14_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let paths = DataPaths::from_data_dir(dir.clone());
+        fs::create_dir_all(&paths.sessions_dir).unwrap();
+
+        let machine_key = candidate_machine_keys()[0];
+        let mut cfg = AppConfig::default();
+        for idx in 0..14 {
+            let uid = 76_874_100i64 + idx;
+            let acc_id = uid.to_string();
+            let auth_key = [(idx as u8).wrapping_add(1); 256];
+            let plain_session = make_mtcute_v3_session(2, "149.154.167.50", 443, uid, auth_key);
+            let nonce = [(idx as u8).wrapping_add(10); 12];
+            let (ct, tag) = aes256_gcm_encrypt_impl(&machine_key, &nonce, plain_session.as_bytes(), &[]).unwrap();
+            let enc_payload = format!(
+                "ENC:GCM:{}:{}:{}",
+                hex::encode(nonce),
+                hex::encode(tag),
+                STANDARD.encode(ct)
+            );
+            fs::write(paths.sessions_dir.join(format!("session_{acc_id}.txt")), &enc_payload).unwrap();
+            cfg.accounts.push(AccountInfo {
+                id: acc_id,
+                phone: format!("+9891200000{idx:02}"),
+                first_name: format!("User{idx}"),
+                status: AccountStatus::Connected,
+                ..Default::default()
+            });
+        }
+        fs::write(dir.join("config.json"), serde_json::to_string(&cfg).unwrap()).unwrap();
+
+        let db = SqliteDb::open(&paths.db_path).unwrap();
+        let report = migrate_fast_sync(&db, &paths).unwrap();
+        assert_eq!(report.accounts_imported, 14);
+        assert_eq!(report.sessions_migrated, 14);
+        assert_eq!(report.sessions_needs_auth, 0);
+
+        for idx in 0..14 {
+            let uid = 76_874_100i64 + idx;
+            let acc_id = uid.to_string();
+            let sess = config_repo::get_mtproto_session(&db, &acc_id).unwrap().unwrap();
+            assert_eq!(sess.home_dc, 2);
+            assert_eq!(sess.self_user_id, Some(uid));
+            let peer = config_repo::get_mtproto_peer(&db, &acc_id, PeerId::user_unchecked(uid))
+                .unwrap()
+                .unwrap();
+            match peer {
+                PeerInfo::User { id, is_self, .. } => {
+                    assert_eq!(id, uid);
+                    assert_eq!(is_self, Some(true));
+                }
+                other => panic!("Unexpected peer variant: {other:?}"),
+            }
+        }
+
+        drop(db);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_encode_mtcute_v3_session_from_stored_roundtrip() {
+        let user_key = [0x3Cu8; 256];
+        let mut user_dcs = config_repo::default_dc_options();
+        if let Some(dc2) = user_dcs.iter_mut().find(|d| d.id == 2) {
+            dc2.auth_key = Some(user_key);
+        }
+        let user_sess = StoredMtprotoSession {
+            account_id: "76874126".to_string(),
+            home_dc: 2,
+            dc_options: user_dcs,
+            updates_state: UpdatesState::default(),
+            self_user_id: Some(76874126),
+            is_bot: false,
+        };
+        let encoded = encode_mtcute_v3_session_from_stored(&user_sess).expect("encode user v3");
+        let decoded = decode_mtcute_v3_session(&encoded).expect("decode user v3");
+        assert_eq!(decoded.version, 3);
+        assert_eq!(decoded.primary_dc.id, 2);
+        assert_eq!(decoded.media_dc.id, 2);
+        assert!(decoded.media_dc.media_only);
+        assert_eq!(decoded.self_user_id, Some(76874126));
+        assert!(!decoded.is_bot);
+        assert_eq!(decoded.auth_key, user_key);
+
+        let bot_key = [0x9Au8; 256];
+        let mut bot_dcs = config_repo::default_dc_options();
+        if let Some(dc4) = bot_dcs.iter_mut().find(|d| d.id == 4) {
+            dc4.auth_key = Some(bot_key);
+        }
+        let bot_sess = StoredMtprotoSession {
+            account_id: "9001".to_string(),
+            home_dc: 4,
+            dc_options: bot_dcs,
+            updates_state: UpdatesState::default(),
+            self_user_id: Some(9001),
+            is_bot: true,
+        };
+        let bot_encoded = encode_mtcute_v3_session_from_stored(&bot_sess).expect("encode bot v3");
+        let bot_decoded = decode_mtcute_v3_session(&bot_encoded).expect("decode bot v3");
+        assert_eq!(bot_decoded.primary_dc.id, 4);
+        assert_eq!(bot_decoded.self_user_id, Some(9001));
+        assert!(bot_decoded.is_bot);
+        assert_eq!(bot_decoded.auth_key, bot_key);
     }
 }

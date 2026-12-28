@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChatDetails, DialogItem, MessageEntityItem, MessageItem, SendMediaOptions, StickerItem } from '../../../types/telegram'
 import { useI18n } from '../../../i18n'
 import { partitionMediaIntoTelegramAlbums } from '../../../utils/telegramMediaGroupEngine'
@@ -49,6 +49,65 @@ export function useChatSendActions(p: UseChatSendActionsParams) {
   const [sendMediaModalState, setSendMediaModalState] = useState<{ items: StagedAttachment[]; initialCaption?: string } | null>(null)
   const dragDepthRef = useRef(0)
   const [isDraggingOver, setIsDraggingOver] = useState(false)
+  const inputTextRef = useRef(p.inputText)
+  inputTextRef.current = p.inputText
+  const chatIdRef = useRef(p.chat?.id ?? null)
+  chatIdRef.current = p.chat?.id ?? null
+  const showToastRef = useRef(p.showToast)
+  showToastRef.current = p.showToast
+
+  useEffect(() => {
+    const handleTauriDrag = (e: Event) => {
+      const detail = (e as CustomEvent<{ type?: string; paths?: string[] }>).detail
+      if (!detail?.type) return
+
+      if (detail.type === 'enter') {
+        if (!chatIdRef.current) return
+        dragDepthRef.current = 1
+        setIsDraggingOver(true)
+        return
+      }
+
+      if (detail.type === 'leave') {
+        dragDepthRef.current = 0
+        setIsDraggingOver(false)
+        return
+      }
+
+      if (detail.type === 'drop') {
+        dragDepthRef.current = 0
+        setIsDraggingOver(false)
+        if (!chatIdRef.current) return
+        const paths = Array.isArray(detail.paths)
+          ? detail.paths.filter((raw): raw is string => typeof raw === 'string' && raw.trim().length > 0)
+          : []
+        if (!paths.length) return
+
+        const next: StagedAttachment[] = paths.map((nativePath) => {
+          const name = nativePath.split(/[\\/]/).pop() || nativePath
+          return {
+            path: nativePath,
+            name,
+            size: 0,
+            type: classifyDroppedFile({ name, type: '' } as File),
+          }
+        })
+
+        if (next.some((a) => a.type === 'media')) {
+          setSendMediaModalState({ items: next, initialCaption: inputTextRef.current.trim() })
+        } else {
+          setStagedAttachments((prev) => [...prev, ...next])
+          showToastRef.current(`Added ${next.length} file(s) to send tray`)
+          setTimeout(() => p.textareaRef.current?.focus(), 50)
+        }
+      }
+    }
+
+    window.addEventListener('guidegram:tauri-drag', handleTauriDrag)
+    return () => {
+      window.removeEventListener('guidegram:tauri-drag', handleTauriDrag)
+    }
+  }, [p.textareaRef])
 
   const handleDragEnter = (e: React.DragEvent) => {
     e.preventDefault(); e.stopPropagation()

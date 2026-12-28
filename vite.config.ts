@@ -8,6 +8,7 @@ import { createRequire } from 'module'
 const require = createRequire(import.meta.url)
 const viteEsbuild = require(require.resolve('esbuild', { paths: [path.dirname(require.resolve('vite'))] }))
 const pkg = JSON.parse(readFileSync('./package.json', 'utf-8'))
+const isTauriBuild = Boolean(process.env.TAURI_ENV_PLATFORM) || process.env.GUIDEGRAM_TAURI === '1'
 
 function fullMinifyEsbuild(format: 'esm' | 'cjs') {
   return {
@@ -35,52 +36,56 @@ export default defineConfig({
   },
   plugins: [
     react(),
-    electron([
-      {
-        entry: 'electron/main.ts',
-        vite: {
-          plugins: [fullMinifyEsbuild('esm')],
-          esbuild: {
-            keepNames: true,
-          },
-          build: {
-            outDir: 'dist-electron',
-            minify: 'esbuild',
-            rollupOptions: {
-              external: [/^telegram(\/.*)?$/, 'socks', 'electron']
-            }
-          }
-        }
-      },
-      {
-        entry: 'electron/preload.ts',
-        onstart(options) {
-          options.reload()
-        },
-        vite: {
-          esbuild: {
-            keepNames: true,
-          },
-          build: {
-            outDir: 'dist-electron',
-            minify: 'esbuild',
-            lib: {
-              entry: 'electron/preload.ts',
-              formats: ['cjs'],
-              fileName: () => 'preload.cjs',
+    ...(isTauriBuild
+      ? []
+      : [
+          electron([
+            {
+              entry: 'electron/main.ts',
+              vite: {
+                plugins: [fullMinifyEsbuild('esm')],
+                esbuild: {
+                  keepNames: true,
+                },
+                build: {
+                  outDir: 'dist-electron',
+                  minify: 'esbuild',
+                  rollupOptions: {
+                    external: [/^telegram(\/.*)?$/, 'socks', 'electron']
+                  }
+                }
+              }
             },
-            rollupOptions: {
-              external: ['electron'],
-              output: {
-                format: 'cjs',
-                entryFileNames: 'preload.cjs',
-                exports: 'auto',
+            {
+              entry: 'electron/preload.ts',
+              onstart(options) {
+                options.reload()
+              },
+              vite: {
+                esbuild: {
+                  keepNames: true,
+                },
+                build: {
+                  outDir: 'dist-electron',
+                  minify: 'esbuild',
+                  lib: {
+                    entry: 'electron/preload.ts',
+                    formats: ['cjs'],
+                    fileName: () => 'preload.cjs',
+                  },
+                  rollupOptions: {
+                    external: ['electron'],
+                    output: {
+                      format: 'cjs',
+                      entryFileNames: 'preload.cjs',
+                      exports: 'auto',
+                    },
+                  },
+                },
               },
             },
-          },
-        },
-      },
-    ])
+          ]),
+        ]),
   ],
   resolve: {
     alias: {
@@ -110,9 +115,6 @@ export default defineConfig({
           }
           if (normId.includes('/src/i18n/locales/')) {
             return 'i18n-locales'
-          }
-          if (normId.includes('/src/components/chat/')) {
-            return 'chat-viewport'
           }
         },
       },

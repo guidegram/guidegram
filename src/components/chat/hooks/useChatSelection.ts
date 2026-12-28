@@ -38,6 +38,7 @@ export function useChatSelection({
   const dragStartScrollYRef = useRef<number | null>(null)
   const dragStartSelectionRef = useRef<Set<number>>(new Set())
   const hasMovedPastThresholdRef = useRef(false)
+  const resetThresholdRafRef = useRef<number>(0)
 
   const toggleSelectMessage = useCallback((msgId: number) => {
     setSelectedMessageIds((prev) => {
@@ -74,6 +75,10 @@ export function useChatSelection({
         dragStartScrollYRef.current = e.clientY - rect.top + container.scrollTop
       } else {
         dragStartScrollYRef.current = null
+      }
+      if (resetThresholdRafRef.current) {
+        cancelAnimationFrame(resetThresholdRafRef.current)
+        resetThresholdRafRef.current = 0
       }
       hasMovedPastThresholdRef.current = false
       dragStartSelectionRef.current = new Set(selectedMessageIds)
@@ -133,13 +138,25 @@ export function useChatSelection({
       isDragSelectingRef.current = false
       dragStartYRef.current = null
       dragStartScrollYRef.current = null
-      hasMovedPastThresholdRef.current = false
+      if (hasMovedPastThresholdRef.current) {
+        if (resetThresholdRafRef.current) {
+          cancelAnimationFrame(resetThresholdRafRef.current)
+        }
+        resetThresholdRafRef.current = requestAnimationFrame(() => {
+          resetThresholdRafRef.current = 0
+          hasMovedPastThresholdRef.current = false
+        })
+      }
     }
     window.addEventListener('mousemove', handleGlobalMouseMove)
     window.addEventListener('mouseup', handleGlobalMouseUp)
     return () => {
       window.removeEventListener('mousemove', handleGlobalMouseMove)
       window.removeEventListener('mouseup', handleGlobalMouseUp)
+      if (resetThresholdRafRef.current) {
+        cancelAnimationFrame(resetThresholdRafRef.current)
+        resetThresholdRafRef.current = 0
+      }
     }
   }, [messagesContainerRef])
 

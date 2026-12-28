@@ -19,22 +19,48 @@ pub fn ensure_safe_backup_dirs(safe_backup_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn write_atomic(target: &Path, data: &[u8]) -> Result<(), String> {
+    let parent = target
+        .parent()
+        .ok_or_else(|| format!("Invalid target path without parent: {}", target.display()))?;
+    let file_name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("backup");
+    let nanos = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+    let tmp = parent.join(format!(".{file_name}.{}.{nanos}.tmp", std::process::id()));
+
+    if let Err(e) = fs::write(&tmp, data) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Failed writing temp backup {}: {e}", tmp.display()));
+    }
+
+    if let Err(rename_err) = fs::rename(&tmp, target) {
+        let _ = fs::remove_file(target);
+        if let Err(retry_err) = fs::rename(&tmp, target) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!(
+                "Failed committing atomic backup {} ({rename_err}; {retry_err})",
+                target.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn mirror_config(safe_backup_dir: &Path, config: &AppConfig) -> Result<(), String> {
     if config.accounts.is_empty() {
         return Ok(());
     }
     ensure_safe_backup_dirs(safe_backup_dir)?;
+    let mut sanitized = config.clone();
+    for acc in &mut sanitized.accounts {
+        acc.session_string = None;
+    }
     let target = safe_backup_dir.join("config.json");
-    let tmp = safe_backup_dir.join(format!(".config.json.{}.tmp", std::process::id()));
-    let json = serde_json::to_string(config)
+    let json = serde_json::to_string(&sanitized)
         .map_err(|e| format!("Failed to serialize backup config: {e}"))?;
-    fs::write(&tmp, json.as_bytes())
-        .map_err(|e| format!("Failed to write safe_backup config tmp: {e}"))?;
-    fs::rename(&tmp, &target).or_else(|_| {
-        let _ = fs::remove_file(&tmp);
-        fs::write(&target, json.as_bytes())
-    }).map_err(|e| format!("Failed to commit safe_backup config: {e}"))?;
-    Ok(())
+    write_atomic(&target, json.as_bytes())
 }
 
 pub fn read_backup_config(safe_backup_dir: &Path) -> Option<AppConfig> {
@@ -48,13 +74,16 @@ pub fn mirror_session_string(
     account_id: &str,
     payload: &str,
 ) -> Result<(), String> {
+    let trimmed = payload.trim();
+    if trimmed.is_empty() {
+        return Err(format!("Refusing to mirror empty session for {account_id}"));
+    }
     let safe_id = sanitize_account_id(account_id)?;
     ensure_safe_backup_dirs(safe_backup_dir)?;
     let target = safe_backup_dir
         .join("sessions")
         .join(format!("session_{safe_id}.txt"));
-    fs::write(&target, payload.as_bytes())
-        .map_err(|e| format!("Failed to mirror session {safe_id}: {e}"))
+    write_atomic(&target, trimmed.as_bytes())
 }
 
 pub fn read_backup_session_string(safe_backup_dir: &Path, account_id: &str) -> Option<String> {
@@ -76,11 +105,11 @@ pub fn remove_mirrored_session(safe_backup_dir: &Path, account_id: &str) -> Resu
     let target = safe_backup_dir
         .join("sessions")
         .join(format!("session_{safe_id}.txt"));
-    if target.exists() {
-        fs::remove_file(&target)
-            .map_err(|e| format!("Failed to remove mirrored session {safe_id}: {e}"))?;
+    match fs::remove_file(&target) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("Failed to remove mirrored session {safe_id}: {e}")),
     }
-    Ok(())
 }
 
 pub fn mirror_audit_snapshot(
@@ -93,11 +122,9 @@ pub fn mirror_audit_snapshot(
     let audit_dir = safe_backup_dir.join("audit_logs");
     let json_path = audit_dir.join(format!("audit_{safe_id}.json"));
     let gz_path = audit_dir.join(format!("audit_{safe_id}.json.gz"));
-    fs::write(&json_path, audit_json.as_bytes())
-        .map_err(|e| format!("Failed to mirror audit JSON {safe_id}: {e}"))?;
+    write_atomic(&json_path, audit_json.as_bytes())?;
     let gz_bytes = gzip_compress_impl(audit_json.as_bytes())?;
-    fs::write(&gz_path, gz_bytes)
-        .map_err(|e| format!("Failed to mirror audit gz {safe_id}: {e}"))?;
+    write_atomic(&gz_path, &gz_bytes)?;
     Ok(())
 }
 
@@ -117,29 +144,36 @@ pub fn read_audit_file_text(path: &Path) -> Result<String, String> {
 pub fn backup_database_snapshot(db: &SqliteDb, safe_backup_dir: &Path) -> Result<(), String> {
     ensure_safe_backup_dirs(safe_backup_dir)?;
     let dest = safe_backup_dir.join("guidegram.db.bak");
-    let tmp = safe_backup_dir.join(format!("guidegram.db.bak.{}.tmp", std::process::id()));
+    let nanos = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+    let tmp = safe_backup_dir.join(format!(
+        "guidegram.db.bak.{}.{nanos}.tmp",
+        std::process::id()
+    ));
     let _ = fs::remove_file(&tmp);
 
-    db.with_writer(|conn| {
+    if let Err(err) = db.with_writer(|conn| {
         let mut dst_conn = rusqlite::Connection::open(&tmp)
             .map_err(|e| format!("Failed to open backup destination DB: {e}"))?;
-        {
-            let backup = rusqlite::backup::Backup::new(conn, &mut dst_conn)
-                .map_err(|e| format!("Failed to init SQLite backup: {e}"))?;
-            backup
-                .run_to_completion(100, std::time::Duration::from_millis(5), None)
-                .map_err(|e| format!("Failed running SQLite backup: {e}"))?;
-        }
+        let backup = rusqlite::backup::Backup::new(conn, &mut dst_conn)
+            .map_err(|e| format!("Failed to init SQLite backup: {e}"))?;
+        backup
+            .run_to_completion(100, std::time::Duration::from_millis(5), None)
+            .map_err(|e| format!("Failed running SQLite backup: {e}"))?;
         Ok(())
-    })?;
-
-    fs::rename(&tmp, &dest).or_else(|_| {
-        let _ = fs::remove_file(&dest);
-        fs::rename(&tmp, &dest)
-    }).map_err(|e| {
+    }) {
         let _ = fs::remove_file(&tmp);
-        format!("Failed committing SQLite backup snapshot: {e}")
-    })?;
+        return Err(err);
+    }
+
+    fs::rename(&tmp, &dest)
+        .or_else(|_| {
+            let _ = fs::remove_file(&dest);
+            fs::rename(&tmp, &dest)
+        })
+        .map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            format!("Failed committing SQLite backup snapshot: {e}")
+        })?;
     Ok(())
 }
 
@@ -152,9 +186,21 @@ pub fn restore_database_if_missing(db_path: &Path, safe_backup_dir: &Path) -> bo
         return false;
     }
     if let Some(parent) = db_path.parent() {
-        let _ = fs::create_dir_all(parent);
+        if fs::create_dir_all(parent).is_err() {
+            return false;
+        }
     }
-    fs::copy(&bak, db_path).is_ok()
+    let tmp = db_path.with_extension(format!("restore.{}.tmp", std::process::id()));
+    let _ = fs::remove_file(&tmp);
+    if fs::copy(&bak, &tmp).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return false;
+    }
+    if fs::rename(&tmp, db_path).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return false;
+    }
+    true
 }
 
 #[cfg(test)]

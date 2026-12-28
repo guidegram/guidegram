@@ -82,10 +82,28 @@ pub fn system_guidegram_config_dir() -> PathBuf {
 /// Resolves the portable data directory with exact Electron parity:
 /// 1. `GUIDEGRAM_DATA_DIR` environment variable
 /// 2. Dev `<repo>/data` (when debug_assertions and `<cwd>/data` or `../data` exists)
-///    or packaged `<exe_dir>/data`
+///    or packaged `<exe_dir>/data` (when `<exe_dir>/data` exists & is writable, or `<exe_dir>` is writable)
 /// 3. `%APPDATA%/Guidegram/portable_locator.json` (`dataPath`)
-/// 4. Tauri `app_data_dir` fallback (or system config dir)
+/// 4. Tauri `app_data_dir` fallback (or system config dir / `<exe_dir>/data`)
 pub fn resolve_data_dir(app_data_dir: Option<&Path>) -> PathBuf {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    let locator_path = system_guidegram_config_dir().join("portable_locator.json");
+    resolve_data_dir_with_context(
+        cfg!(debug_assertions),
+        exe_dir.as_deref(),
+        &locator_path,
+        app_data_dir,
+    )
+}
+
+fn resolve_data_dir_with_context(
+    is_debug: bool,
+    exe_dir: Option<&Path>,
+    locator_path: &Path,
+    app_data_dir: Option<&Path>,
+) -> PathBuf {
     if let Ok(env_dir) = std::env::var("GUIDEGRAM_DATA_DIR") {
         let trimmed = env_dir.trim();
         if !trimmed.is_empty() {
@@ -94,7 +112,7 @@ pub fn resolve_data_dir(app_data_dir: Option<&Path>) -> PathBuf {
         }
     }
 
-    if cfg!(debug_assertions) {
+    if is_debug {
         if let Ok(cwd) = std::env::current_dir() {
             let direct = cwd.join("data");
             if direct.exists() {
@@ -107,24 +125,32 @@ pub fn resolve_data_dir(app_data_dir: Option<&Path>) -> PathBuf {
                 }
             }
         }
-    }
-
-    if let Ok(exe_path) = std::env::current_exe() {
-        if let Some(exe_dir) = exe_path.parent() {
-            let portable = exe_dir.join("data");
-            if !cfg!(debug_assertions) {
-                return portable;
-            }
+        if let Some(dir) = exe_dir {
+            let portable = dir.join("data");
             if portable.exists() {
                 return portable;
             }
         }
+    } else if let Some(dir) = exe_dir {
+        let portable = dir.join("data");
+        if portable.exists() && is_dir_writable(&portable) {
+            return portable;
+        }
     }
 
-    if let Some(locator) = read_portable_locator_at(&system_guidegram_config_dir().join("portable_locator.json")) {
+    if let Some(locator) = read_portable_locator_at(locator_path) {
         let candidate = PathBuf::from(locator.data_path.trim());
-        if !locator.data_path.trim().is_empty() && candidate.exists() {
+        if !locator.data_path.trim().is_empty() && candidate.exists() && is_dir_writable(&candidate) {
             return candidate;
+        }
+    }
+
+    if !is_debug {
+        if let Some(dir) = exe_dir {
+            let portable = dir.join("data");
+            if !portable.exists() && is_dir_writable(dir) {
+                return portable;
+            }
         }
     }
 
@@ -132,7 +158,38 @@ pub fn resolve_data_dir(app_data_dir: Option<&Path>) -> PathBuf {
         return app_dir.to_path_buf();
     }
 
+    if !is_debug {
+        if let Some(dir) = exe_dir {
+            if is_dir_writable(dir) {
+                return dir.join("data");
+            }
+        }
+    }
+
     system_guidegram_config_dir().join("data")
+}
+
+fn is_dir_writable(dir: &Path) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    let nanos = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+    let probe = dir.join(format!(
+        ".guidegram_write_probe_{}_{}",
+        std::process::id(),
+        nanos
+    ));
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
 }
 
 fn absolutize_path(p: &Path) -> PathBuf {
@@ -222,5 +279,59 @@ mod tests {
         assert!(sanitize_account_id("../etc").is_err());
         assert!(sanitize_account_id("a/b").is_err());
         assert!(sanitize_account_id("   ").is_err());
+    }
+
+    #[test]
+    fn test_release_resolve_data_dir_portable_and_fallback() {
+        let _guard = ENV_LOCK.lock().expect("env lock");
+        std::env::remove_var("GUIDEGRAM_DATA_DIR");
+
+        let root = std::env::temp_dir().join(format!("guidegram_rel_loc_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let exe_dir = root.join("portable_app");
+        let exe_data = exe_dir.join("data");
+        fs::create_dir_all(&exe_data).unwrap();
+        let locator_path = root.join("portable_locator.json");
+        let app_data = root.join("app_data");
+
+        // 1. Existing writable <exe_dir>/data wins
+        let resolved = resolve_data_dir_with_context(
+            false,
+            Some(&exe_dir),
+            &locator_path,
+            Some(&app_data),
+        );
+        assert_eq!(resolved, exe_data);
+
+        // 2. Non-existent exe_dir falls back to portable_locator.json if present & writable
+        let located_data = root.join("located_data");
+        fs::create_dir_all(&located_data).unwrap();
+        let loc_info = PortableLocatorInfo {
+            executable_path: String::new(),
+            data_path: located_data.to_string_lossy().to_string(),
+            version: "3.0.0".to_string(),
+            last_seen: 0,
+        };
+        fs::write(&locator_path, serde_json::to_string(&loc_info).unwrap()).unwrap();
+        let missing_exe_dir = root.join("non_existent_program_files");
+        let resolved_loc = resolve_data_dir_with_context(
+            false,
+            Some(&missing_exe_dir),
+            &locator_path,
+            Some(&app_data),
+        );
+        assert_eq!(resolved_loc, located_data);
+
+        // 3. No locator & non-writable/non-existent exe_dir falls back to app_data_dir
+        let _ = fs::remove_file(&locator_path);
+        let resolved_app = resolve_data_dir_with_context(
+            false,
+            Some(&missing_exe_dir),
+            &locator_path,
+            Some(&app_data),
+        );
+        assert_eq!(resolved_app, app_data);
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

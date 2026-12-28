@@ -36,6 +36,8 @@ pub struct UserSnapshot {
     pub updated_at: i64,
 }
 
+const MAX_TRACKED_CLOCK_ENTRIES: usize = 4096;
+
 #[derive(Default)]
 pub struct ClockExclusionTracker {
     counts: Mutex<HashMap<(String, String), u32>>,
@@ -66,15 +68,22 @@ impl ClockExclusionTracker {
                 .counts
                 .lock()
                 .map_err(|_| "Clock tracker mutex poisoned".to_string())?;
-            let entry = map
-                .entry((account_id.to_string(), user_id.to_string()))
-                .or_insert(0);
-            *entry += 1;
+            let key = (account_id.to_string(), user_id.to_string());
+            if !map.contains_key(&key) && map.len() >= MAX_TRACKED_CLOCK_ENTRIES {
+                map.retain(|_, v| *v >= 5);
+                if map.len() >= MAX_TRACKED_CLOCK_ENTRIES {
+                    map.clear();
+                }
+            }
+            let entry = map.entry(key).or_insert(0);
+            *entry = entry.saturating_add(1);
             *entry
         };
 
         if count >= 5 {
-            purge_clock_name_changes(db, account_id, user_id)?;
+            if count % 5 == 0 {
+                purge_clock_name_changes(db, account_id, user_id)?;
+            }
             return Ok(true);
         }
         Ok(false)
@@ -333,6 +342,20 @@ pub fn record_contact_change(
     })
 }
 
+fn escape_like_pattern(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '\\' | '%' | '_' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 pub fn get_contact_changes(
     db: &SqliteDb,
     account_id: &str,
@@ -340,36 +363,33 @@ pub fn get_contact_changes(
     query: Option<&str>,
     limit: usize,
 ) -> Result<Vec<ContactChangeEvent>, String> {
-    let lim = limit.clamp(1, 500) as i64;
+    let lim = limit.clamp(1, 500);
     let q_lc = query.map(|q| q.trim().to_lowercase()).filter(|q| !q.is_empty());
     let ct_filter = change_type.filter(|c| *c != "all" && !c.is_empty());
 
     db.with_reader(|conn| {
-        let mut stmt = conn
-            .prepare(
-                "SELECT payload_json, user_id, change_type, old_value, new_value, detected_at
-                 FROM contact_changes
-                 WHERE account_id = ?1
-                 ORDER BY detected_at DESC, id DESC
-                 LIMIT ?2",
-            )
-            .map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map(params![account_id, lim], |r| {
-                Ok((
-                    r.get::<_, Option<String>>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                    r.get::<_, Option<String>>(4)?,
-                    r.get::<_, i64>(5)?,
-                ))
-            })
-            .map_err(|e| e.to_string())?;
-
         let mut out = Vec::new();
-        for row in rows {
-            let (payload_opt, user_id, ct, old_v, new_v, ts) = row.map_err(|e| e.to_string())?;
+        let decode_row = |r: &rusqlite::Row<'_>| {
+            Ok((
+                r.get::<_, Option<String>>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, i64>(5)?,
+            ))
+        };
+
+        let mut push_if_matches = |row_res: rusqlite::Result<(
+            Option<String>,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            i64,
+        )>| -> Result<bool, String> {
+            let (payload_opt, user_id, ct, old_v, new_v, ts) =
+                row_res.map_err(|e| e.to_string())?;
             let ev = if let Some(json) = payload_opt {
                 serde_json::from_str::<ContactChangeEvent>(&json).unwrap_or(ContactChangeEvent {
                     id: format!("change_{ts}_{user_id}"),
@@ -395,11 +415,6 @@ pub fn get_contact_changes(
                     ..Default::default()
                 }
             };
-            if let Some(ct_req) = ct_filter {
-                if ev.change_type != ct_req {
-                    continue;
-                }
-            }
             if let Some(ref q) = q_lc {
                 let matches = ev
                     .user_name
@@ -417,13 +432,61 @@ pub fn get_contact_changes(
                         .new_value
                         .as_deref()
                         .is_some_and(|s| s.to_lowercase().contains(q))
-                    || ev.user_id.contains(q);
+                    || ev.user_id.to_lowercase().contains(q);
                 if !matches {
-                    continue;
+                    return Ok(false);
                 }
             }
             out.push(ev);
+            Ok(out.len() >= lim)
+        };
+
+        if let Some(ref q) = q_lc {
+            let pattern = format!("%{}%", escape_like_pattern(q));
+            let mut stmt = conn
+                .prepare(
+                    "SELECT payload_json, user_id, change_type, old_value, new_value, detected_at
+                     FROM contact_changes
+                     WHERE account_id = ?1
+                       AND (?2 IS NULL OR change_type = ?2)
+                       AND (
+                           LOWER(user_id) LIKE ?3 ESCAPE '\\'
+                           OR LOWER(COALESCE(old_value, '')) LIKE ?3 ESCAPE '\\'
+                           OR LOWER(COALESCE(new_value, '')) LIKE ?3 ESCAPE '\\'
+                           OR LOWER(COALESCE(payload_json, '')) LIKE ?3 ESCAPE '\\'
+                       )
+                     ORDER BY detected_at DESC, id DESC",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![account_id, ct_filter, pattern], decode_row)
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                if push_if_matches(row)? {
+                    break;
+                }
+            }
+        } else {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT payload_json, user_id, change_type, old_value, new_value, detected_at
+                     FROM contact_changes
+                     WHERE account_id = ?1
+                       AND (?2 IS NULL OR change_type = ?2)
+                     ORDER BY detected_at DESC, id DESC
+                     LIMIT ?3",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![account_id, ct_filter, lim as i64], decode_row)
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                if push_if_matches(row)? {
+                    break;
+                }
+            }
         }
+
         Ok(out)
     })
 }
@@ -628,9 +691,14 @@ pub fn get_account_online_timeline(
     let rows = db.with_reader(|conn| {
         let mut stmt = conn
             .prepare(
-                "SELECT id, user_id, started_at, ended_at FROM activity_sessions
-                 WHERE account_id = ?1 AND status = 'online' AND started_at >= ?2 AND started_at <= ?3
-                 ORDER BY started_at DESC LIMIT 1000",
+                "SELECT a.id, a.user_id, a.started_at, a.ended_at, u.payload_json
+                 FROM activity_sessions a
+                 LEFT JOIN user_snapshots u
+                   ON u.account_id = a.account_id AND u.user_id = a.user_id
+                 WHERE a.account_id = ?1 AND a.status = 'online'
+                   AND a.started_at >= ?2 AND a.started_at <= ?3
+                 ORDER BY a.started_at DESC
+                 LIMIT 1000",
             )
             .map_err(|e| e.to_string())?;
         let mapped = stmt
@@ -640,6 +708,7 @@ pub fn get_account_online_timeline(
                     r.get::<_, String>(1)?,
                     r.get::<_, i64>(2)?,
                     r.get::<_, Option<i64>>(3)?,
+                    r.get::<_, Option<String>>(4)?,
                 ))
             })
             .map_err(|e| e.to_string())?;
@@ -652,11 +721,20 @@ pub fn get_account_online_timeline(
 
     let mut sessions = Vec::new();
     let mut user_agg: HashMap<String, AccountOnlineTimelineUser> = HashMap::new();
+    let mut snapshot_cache: HashMap<String, UserSnapshot> = HashMap::new();
 
-    for (id, user_id, s, e_opt) in rows {
+    for (id, user_id, s, e_opt, snap_json_opt) in rows {
         let end = e_opt.unwrap_or(now);
         let dur = (end - s).max(0);
-        let snap = get_user_snapshot(db, account_id, &user_id)?.unwrap_or_default();
+        let snap = snapshot_cache
+            .entry(user_id.clone())
+            .or_insert_with(|| {
+                snap_json_opt
+                    .as_deref()
+                    .and_then(|raw| serde_json::from_str::<UserSnapshot>(raw).ok())
+                    .unwrap_or_default()
+            })
+            .clone();
         let uname = if snap.name.is_empty() {
             user_id.clone()
         } else {
@@ -782,5 +860,84 @@ mod tests {
 
         let remaining = get_contact_changes(&db, "1", None, None, 50).unwrap();
         assert!(remaining.is_empty());
+    }
+
+    #[test]
+    fn test_contact_changes_sql_filter_does_not_drop_older_matches_and_timeline_join() {
+        let db = SqliteDb::open_in_memory().unwrap();
+
+        // Older matching event (timestamp 100)
+        record_contact_change(
+            &db,
+            "1",
+            &ContactChangeEvent {
+                id: "old_match".to_string(),
+                account_id: "1".to_string(),
+                user_id: "42".to_string(),
+                timestamp: 100,
+                change_type: "username_change".to_string(),
+                title: "Username Changed".to_string(),
+                old_value: Some("old_ali".to_string()),
+                new_value: Some("dr_ershad_100%".to_string()),
+                user_name: Some("Dr Ershad".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        // Insert 10 newer non-matching events
+        for i in 0..10 {
+            record_contact_change(
+                &db,
+                "1",
+                &ContactChangeEvent {
+                    id: format!("newer_{i}"),
+                    account_id: "1".to_string(),
+                    user_id: format!("{}", 500 + i),
+                    timestamp: 200 + i * 20,
+                    change_type: "name_change".to_string(),
+                    title: "Name Changed".to_string(),
+                    old_value: Some("A".to_string()),
+                    new_value: Some("B".to_string()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        }
+
+        // With limit=1 and filter, the older matching event must still be returned!
+        let by_type = get_contact_changes(&db, "1", Some("username_change"), None, 1).unwrap();
+        assert_eq!(by_type.len(), 1);
+        assert_eq!(by_type[0].user_id, "42");
+
+        // Query with literal '%' must not match everything
+        let by_query = get_contact_changes(&db, "1", None, Some("100%"), 1).unwrap();
+        assert_eq!(by_query.len(), 1);
+        assert_eq!(by_query[0].user_id, "42");
+
+        // Timeline JOIN with user_snapshots
+        upsert_user_snapshot(
+            &db,
+            "1",
+            &UserSnapshot {
+                id: "42".to_string(),
+                name: "Dr Ershad".to_string(),
+                username: Some("dr_ershad".to_string()),
+                is_contact: Some(true),
+                updated_at: 1000,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        record_status_transition(&db, "1", "42", "online", 1000).unwrap();
+        record_status_transition(&db, "1", "42", "offline", 1060).unwrap();
+
+        let timeline = get_account_online_timeline(&db, "1", 900, 1100).unwrap();
+        assert_eq!(timeline.sessions.len(), 1);
+        assert_eq!(timeline.sessions[0].user_name, "Dr Ershad");
+        assert_eq!(timeline.sessions[0].user_username.as_deref(), Some("dr_ershad"));
+        assert_eq!(timeline.sessions[0].duration_seconds, 60);
+        assert_eq!(timeline.users.len(), 1);
+        assert_eq!(timeline.users[0].total_online_today, 60);
     }
 }

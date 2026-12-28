@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { NotificationHUD, ActiveNotificationItem } from './NotificationHUD'
+import { invokeRust, isTauriRuntime } from '../platform/transport'
 
 export const DesktopNotificationOverlay: React.FC = () => {
   const [notifications, setNotifications] = useState<ActiveNotificationItem[]>([])
@@ -19,6 +20,7 @@ export const DesktopNotificationOverlay: React.FC = () => {
     }
 
     if (window.guidegram?.on) {
+      let cancelled = false
       const unsub = window.guidegram.on('notifications:render', (payload: any) => {
         if (!payload) return
         if (Array.isArray(payload.notifications)) {
@@ -30,7 +32,13 @@ export const DesktopNotificationOverlay: React.FC = () => {
           setQuickReplyEnabled(payload.quickReplyEnabled)
         }
       })
+      Promise.resolve().then(() => {
+        if (!cancelled && isTauriRuntime()) {
+          void invokeRust('ipc_invoke', { channel: 'notifications:ready', args: [] }).catch(() => {})
+        }
+      })
       return () => {
+        cancelled = true
         unsub()
       }
     }

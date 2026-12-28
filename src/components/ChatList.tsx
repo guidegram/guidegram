@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
-import lottie from 'lottie-web'
 import { Search, Pin, ShieldCheck, ShieldOff, X, Clock, Trash2, Globe, MessageSquare, Radio, Users, User, Archive, RefreshCw, Sparkles, Check, CheckCheck, Plus, Image, Link2, FileText, Music, Mic, Lock, UserCheck, UserX, Calendar, Bot, ExternalLink, Volume2, VolumeX } from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
 import { DialogItem, AccountInfo, MessageItem, CloudFolderItem, ActiveStoryPeer, MessageEntityItem } from '../types/telegram'
@@ -7,7 +6,7 @@ import { TabCategory } from './ChatTabs'
 import { Avatar } from './Avatar'
 import { GlobalMessageSearchRow } from './GlobalMessageSearchRow'
 import { isRTL, formatFileSize, formatDuration } from '../utils/textUtils'
-import { CustomEmojiView } from './ChatViewport'
+import { CustomEmojiView } from './chat/CustomEmojiView'
 import { useI18n } from '../i18n'
 import { SmartContextMenu } from './SmartContextMenu'
 import { DIALOG_ROW_HEIGHT, VirtualDialogList, VirtualDialogListHandle } from './virtual/VirtualDialogList'
@@ -1587,6 +1586,13 @@ type StickerThumbEntry = {
   data?: Record<string, unknown>
 }
 
+type LottieLib = typeof import('lottie-web').default
+let cachedLottiePromise: Promise<LottieLib> | null = null
+const getLottie = (): Promise<LottieLib> =>
+  (cachedLottiePromise ??= import('lottie-web').then(
+    (m) => m.default ?? (m as unknown as LottieLib)
+  ))
+
 const MAX_STICKER_THUMB_CACHE = 120
 const stickerThumbCache = new Map<string, StickerThumbEntry>()
 
@@ -1707,21 +1713,35 @@ const StickerMiniThumbnail: React.FC<{ dialog: DialogItem }> = React.memo(({ dia
       setHasError(true)
       return
     }
+    const lottieData = entry.data
     const container = lottieContainerRef.current
     container.innerHTML = ''
-    try {
-      const anim = lottie.loadAnimation({
-        container,
-        renderer: 'svg',
-        loop: true,
-        autoplay: true,
-        animationData: cloneMiniLottieData(entry.data),
+    let cancelled = false
+    let anim: ReturnType<LottieLib['loadAnimation']> | null = null
+
+    getLottie()
+      .then((lottie) => {
+        if (cancelled || !lottieContainerRef.current) return
+        try {
+          anim = lottie.loadAnimation({
+            container,
+            renderer: 'svg',
+            loop: true,
+            autoplay: true,
+            animationData: cloneMiniLottieData(lottieData),
+          })
+        } catch {
+          if (!cancelled) setHasError(true)
+        }
       })
-      return () => {
-        anim.destroy()
-      }
-    } catch {
-      setHasError(true)
+      .catch(() => {
+        if (!cancelled) setHasError(true)
+      })
+
+    return () => {
+      cancelled = true
+      anim?.destroy()
+      anim = null
     }
   }, [entry, hasError])
 

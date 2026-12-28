@@ -182,6 +182,20 @@ pub fn delete_messages(
     })
 }
 
+fn escape_like_pattern(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '\\' | '%' | '_' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 pub fn search_cached_messages(
     db: &SqliteDb,
     account_id: &str,
@@ -193,7 +207,7 @@ pub fn search_cached_messages(
     if q.is_empty() {
         return Ok(Vec::new());
     }
-    let pattern = format!("%{q}%");
+    let pattern = format!("%{}%", escape_like_pattern(q));
     let lim = limit.clamp(1, 200) as i64;
     db.with_reader(|conn| {
         let mut out = Vec::new();
@@ -201,7 +215,7 @@ pub fn search_cached_messages(
             let mut stmt = conn
                 .prepare(
                     "SELECT payload_json FROM messages_cache
-                     WHERE account_id = ?1 AND chat_id = ?2 AND text LIKE ?3 COLLATE NOCASE
+                     WHERE account_id = ?1 AND chat_id = ?2 AND text LIKE ?3 ESCAPE '\\' COLLATE NOCASE
                      ORDER BY msg_id DESC LIMIT ?4",
                 )
                 .map_err(|e| e.to_string())?;
@@ -219,7 +233,7 @@ pub fn search_cached_messages(
             let mut stmt = conn
                 .prepare(
                     "SELECT payload_json FROM messages_cache
-                     WHERE account_id = ?1 AND text LIKE ?2 COLLATE NOCASE
+                     WHERE account_id = ?1 AND text LIKE ?2 ESCAPE '\\' COLLATE NOCASE
                      ORDER BY date DESC LIMIT ?3",
                 )
                 .map_err(|e| e.to_string())?;
@@ -294,5 +308,27 @@ mod tests {
             find_non_channel_chat_for_message(&db, "1", 10).unwrap().as_deref(),
             Some("555")
         );
+
+        let m3 = MessageItem {
+            id: 12,
+            chat_id: "555".to_string(),
+            account_id: "1".to_string(),
+            text: "100% pure_test\\path".to_string(),
+            date: 1010,
+            ..Default::default()
+        };
+        upsert_messages(&db, "1", "555", &[m3]).unwrap();
+
+        let pct = search_cached_messages(&db, "1", Some("555"), "100%", 10).unwrap();
+        assert_eq!(pct.len(), 1);
+        assert_eq!(pct[0].id, 12);
+
+        let underscore = search_cached_messages(&db, "1", None, "pure_test", 10).unwrap();
+        assert_eq!(underscore.len(), 1);
+        assert_eq!(underscore[0].id, 12);
+
+        let slash = search_cached_messages(&db, "1", None, "test\\path", 10).unwrap();
+        assert_eq!(slash.len(), 1);
+        assert_eq!(slash[0].id, 12);
     }
 }
