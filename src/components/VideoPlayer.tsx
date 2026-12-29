@@ -51,6 +51,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [showControls, setShowControls] = useState(true)
   const [hasError, setHasError] = useState(false)
+  const [isBuffering, setIsBuffering] = useState(true)
   const [hoverTime, setHoverTime] = useState<number | null>(null)
   const [hoverPos, setHoverPos] = useState<number>(0)
   const controlsTimeoutRef = useRef<NodeJS.Timeout | null>(null)
@@ -158,10 +159,26 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
     }
 
     const handleError = () => {
+      setIsBuffering(false)
       setHasError(true)
     }
 
+    const handleWaiting = () => {
+      setIsBuffering(true)
+    }
+
+    const handleReady = () => {
+      setIsBuffering(false)
+      setHasError(false)
+    }
+
     video.addEventListener('loadedmetadata', handleLoadedMetadata)
+    video.addEventListener('loadeddata', handleReady)
+    video.addEventListener('canplay', handleReady)
+    video.addEventListener('playing', handleReady)
+    video.addEventListener('waiting', handleWaiting)
+    video.addEventListener('seeking', handleWaiting)
+    video.addEventListener('seeked', handleReady)
     video.addEventListener('timeupdate', handleTimeUpdate)
     video.addEventListener('ended', handleEnded)
     video.addEventListener('error', handleError)
@@ -220,6 +237,12 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
     return () => {
       video.removeEventListener('loadedmetadata', handleLoadedMetadata)
+      video.removeEventListener('loadeddata', handleReady)
+      video.removeEventListener('canplay', handleReady)
+      video.removeEventListener('playing', handleReady)
+      video.removeEventListener('waiting', handleWaiting)
+      video.removeEventListener('seeking', handleWaiting)
+      video.removeEventListener('seeked', handleReady)
       video.removeEventListener('timeupdate', handleTimeUpdate)
       video.removeEventListener('ended', handleEnded)
       video.removeEventListener('error', handleError)
@@ -384,6 +407,15 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({
             </motion.button>
           </div>
         </motion.div>
+      )}
+
+      {/* Buffering spinner overlay during progressive stream load or seek */}
+      {isBuffering && !hasError && (
+        <div className="absolute inset-0 flex items-center justify-center bg-black/25 pointer-events-none z-15">
+          <div className="w-12 h-12 rounded-full bg-black/60 backdrop-blur-md border border-white/15 flex items-center justify-center shadow-xl">
+            <div className="w-6 h-6 border-2 border-white border-t-transparent rounded-full animate-spin" />
+          </div>
+        </div>
       )}
 
       {/* Center Play/Pause indicator overlay when paused */}

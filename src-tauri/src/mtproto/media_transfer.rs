@@ -148,7 +148,7 @@ struct DownloadTarget {
     dc_id: i32,
 }
 
-async fn ensure_dc_authorized(client: &Client, target_dc: i32) -> Result<(), String> {
+pub(crate) async fn ensure_dc_authorized(client: &Client, target_dc: i32) -> Result<(), String> {
     let exported = client
         .invoke(&tl::functions::auth::ExportAuthorization { dc_id: target_dc })
         .await
@@ -683,7 +683,7 @@ fn to_media_scheme_url(path: &Path) -> String {
     format!("guidegram-media://local/{encoded}")
 }
 
-async fn fetch_single_message(
+pub(crate) async fn fetch_single_message(
     pool: &MtprotoPool,
     client: &Client,
     account_id: &str,
@@ -725,6 +725,39 @@ async fn fetch_single_message(
     Ok(msg)
 }
 
+pub(crate) fn find_cached_media_file(
+    cache_dir: &Path,
+    account_id: &str,
+    chat_id: &str,
+    message_id: i32,
+    thumb: bool,
+) -> Option<PathBuf> {
+    let prefixes = [
+        format!(
+            "media_{account_id}_{chat_id}_{message_id}{}",
+            if thumb { "_thumb" } else { "" }
+        ),
+        format!(
+            "{account_id}_{chat_id}_{message_id}{}",
+            if thumb { "_thumb" } else { "" }
+        ),
+    ];
+    let exts = [
+        ".jpg", ".png", ".webp", ".tgs", ".mp4", ".mp3", ".ogg", ".pdf", ".webm", ".gif", ".bin", "",
+    ];
+    for prefix in &prefixes {
+        for ext in &exts {
+            let candidate = cache_dir.join(format!("{prefix}{ext}"));
+            if let Ok(meta) = std::fs::metadata(&candidate) {
+                if meta.is_file() && meta.len() > 0 {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    None
+}
+
 pub async fn download_media(
     pool: &MtprotoPool,
     account_id: &str,
@@ -733,20 +766,14 @@ pub async fn download_media(
     thumb: bool,
 ) -> Result<Option<String>, String> {
     // Check existing cached file on disk before deduplicating
-    let prefixes = [
-        format!("media_{account_id}_{chat_id}_{message_id}{}", if thumb { "_thumb" } else { "" }),
-        format!("{account_id}_{chat_id}_{message_id}{}", if thumb { "_thumb" } else { "" }),
-    ];
-    let exts = [".jpg", ".png", ".webp", ".tgs", ".mp4", ".mp3", ".ogg", ".pdf", ".webm", ".gif", ".bin", ""];
-    for prefix in &prefixes {
-        for ext in &exts {
-            let candidate = pool.paths.media_cache_dir.join(format!("{prefix}{ext}"));
-            if let Ok(meta) = std::fs::metadata(&candidate) {
-                if meta.is_file() && meta.len() > 0 {
-                    return Ok(Some(to_media_scheme_url(&candidate)));
-                }
-            }
-        }
+    if let Some(candidate) = find_cached_media_file(
+        &pool.paths.media_cache_dir,
+        account_id,
+        chat_id,
+        message_id,
+        thumb,
+    ) {
+        return Ok(Some(to_media_scheme_url(&candidate)));
     }
 
     let base_key = format!("{account_id}_{chat_id}_{message_id}");

@@ -31,6 +31,13 @@ export const VideoMediaCard: React.FC<VideoMediaCardProps> = ({
   const fullVideoUrl =
     (downloadedMedia[`${msg.id}`] ? toPlatformMediaUrl(downloadedMedia[`${msg.id}`]) : null) ||
     (msg.mediaFilePath ? toPlatformMediaUrl(msg.mediaFilePath) : null)
+  const targetAccountId = chat?.accountId || msg.accountId
+  const targetChatId = chat?.id || msg.chatId
+  const streamVideoUrl =
+    targetAccountId && targetChatId
+      ? toPlatformMediaUrl(`guidegram-media://stream/${encodeURIComponent(targetAccountId)}/${encodeURIComponent(targetChatId)}/${msg.id}`)
+      : null
+  const activeVideoSrc = fullVideoUrl || streamVideoUrl
   const highResThumb = downloadedMedia[`${msg.id}_thumb`]
   const thumbUrl = highResThumb || msg.mediaUrl || msg.strippedThumb
 
@@ -61,10 +68,10 @@ export const VideoMediaCard: React.FC<VideoMediaCardProps> = ({
     setTimeout(() => void onRequestMediaDownload(msg, false), 100)
   }
 
-  if (activeVideoId === msg.id && fullVideoUrl) {
+  if (activeVideoId === msg.id && activeVideoSrc) {
     return (
       <div className="mb-2 w-full max-w-[420px]">
-        <VideoPlayer src={fullVideoUrl} poster={thumbUrl} fileName={msg.mediaFileName} duration={msg.mediaDuration} onClose={() => setActiveVideoId(null)} onShowToast={onShowToast} onDownload={() => void onSaveMedia(msg)} />
+        <VideoPlayer src={activeVideoSrc} poster={thumbUrl} fileName={msg.mediaFileName} duration={msg.mediaDuration} onClose={() => setActiveVideoId(null)} onShowToast={onShowToast} onDownload={() => void onSaveMedia(msg)} />
       </div>
     )
   }
@@ -77,14 +84,15 @@ export const VideoMediaCard: React.FC<VideoMediaCardProps> = ({
   return (
     <div
       onClick={async () => {
-        if (isDownloading) return
-        if (fullVideoUrl) setActiveVideoId(msg.id)
-        else {
-          onShowToast(t('chat.buffering_video'))
-          const url = await onRequestMediaDownload(msg, false, true)
-          if (url) setActiveVideoId(msg.id)
-          else onShowToast(t('chat.video_stream_error'), 'error')
+        if (activeVideoSrc) {
+          setActiveVideoId(msg.id)
+          return
         }
+        if (isDownloading) return
+        onShowToast(t('chat.buffering_video'))
+        const url = await onRequestMediaDownload(msg, false, true)
+        if (url) setActiveVideoId(msg.id)
+        else onShowToast(t('chat.video_stream_error'), 'error')
       }}
       style={videoBoxStyle}
       className={`relative mb-2 w-full ${!clampedAspect ? 'max-w-[420px] aspect-video min-h-[190px] max-h-[360px]' : ''} rounded-2xl overflow-hidden bg-dark-950/80 border border-white/10 shadow-lg group/video cursor-pointer select-none transition-all duration-200 hover:border-white/20`}

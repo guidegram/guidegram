@@ -549,6 +549,94 @@ pub fn handle_guidegram_media_request(
     build_media_file_response(&decoded_path, range_header)
 }
 
+pub async fn handle_guidegram_stream_request(
+    request: &Request<Vec<u8>>,
+    guardrails: &StorageGuardrails,
+    pool: Option<&Arc<MtprotoPool>>,
+) -> Response<Vec<u8>> {
+    if request.method() == Method::OPTIONS {
+        return cors_preflight_response();
+    }
+    MEDIA_TOTAL_REQUESTS.fetch_add(1, Ordering::Relaxed);
+    let _stream_guard = ActiveStreamGuard::enter();
+
+    let url_str = request.uri().to_string();
+    let Some(target) = crate::mtproto::media_stream::parse_stream_url(&url_str) else {
+        return simple_text_response(StatusCode::BAD_REQUEST, "Invalid stream URL");
+    };
+    let Some(pool) = pool else {
+        return simple_text_response(StatusCode::SERVICE_UNAVAILABLE, "MTProto runtime unavailable");
+    };
+
+    let range_header = request
+        .headers()
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok());
+
+    match crate::mtproto::media_stream::resolve_media_stream_range(pool, &target, range_header).await
+    {
+        crate::mtproto::media_stream::StreamResolveOutcome::CachedFile(local_path) => {
+            if !guardrails.is_path_within_authorized_bounds(&local_path) {
+                return simple_text_response(StatusCode::FORBIDDEN, "Access Denied");
+            }
+            build_media_file_response(&local_path, range_header)
+        }
+        crate::mtproto::media_stream::StreamResolveOutcome::RangeNotSatisfiable { total_size } => {
+            MEDIA_UNSATISFIABLE_RANGES.fetch_add(1, Ordering::Relaxed);
+            with_cors_headers(
+                Response::builder()
+                    .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                    .header(header::CONTENT_RANGE, format!("bytes */{total_size}"))
+                    .header(header::ACCEPT_RANGES, "bytes"),
+            )
+            .body(b"Requested Range Not Satisfiable".to_vec())
+            .unwrap_or_else(|_| Response::new(Vec::new()))
+        }
+        crate::mtproto::media_stream::StreamResolveOutcome::RangeSlice {
+            bytes,
+            start,
+            end,
+            total_size,
+            mime_type,
+            is_partial,
+        } => {
+            if is_partial {
+                MEDIA_RANGE_REQUESTS.fetch_add(1, Ordering::Relaxed);
+            } else {
+                MEDIA_FULL_REQUESTS.fetch_add(1, Ordering::Relaxed);
+            }
+            let status = if is_partial {
+                StatusCode::PARTIAL_CONTENT
+            } else {
+                StatusCode::OK
+            };
+            let mut builder = with_cors_headers(
+                Response::builder()
+                    .status(status)
+                    .header(header::CONTENT_TYPE, mime_type)
+                    .header(header::ACCEPT_RANGES, "bytes")
+                    .header(header::CONTENT_LENGTH, bytes.len().to_string())
+                    .header(header::CACHE_CONTROL, "private, max-age=3600"),
+            );
+            if is_partial {
+                builder = builder.header(
+                    header::CONTENT_RANGE,
+                    format!("bytes {start}-{end}/{total_size}"),
+                );
+            }
+            builder
+                .body(bytes)
+                .unwrap_or_else(|_| Response::new(Vec::new()))
+        }
+        crate::mtproto::media_stream::StreamResolveOutcome::NotFound(msg) => {
+            simple_text_response(StatusCode::NOT_FOUND, &msg)
+        }
+        crate::mtproto::media_stream::StreamResolveOutcome::Error(msg) => {
+            simple_text_response(StatusCode::BAD_GATEWAY, &msg)
+        }
+    }
+}
+
 pub fn resolve_telegram_photo_path(photo_id: &str, paths: &DataPaths) -> Option<PathBuf> {
     let clean_id = StorageGuardrails::sanitize_filename(photo_id, "");
     if clean_id.is_empty() {

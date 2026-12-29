@@ -9,6 +9,7 @@ pub mod dialogs;
 pub mod drafts;
 pub mod folders;
 pub mod mappers;
+pub mod media_stream;
 pub mod media_transfer;
 pub mod messaging;
 pub mod payments;

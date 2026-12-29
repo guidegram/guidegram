@@ -518,19 +518,45 @@ pub fn run() {
             }
         })
         .register_asynchronous_uri_scheme_protocol("guidegram-media", move |ctx, request, responder| {
-            let guardrails = ctx
+            let (guardrails, pool) = ctx
                 .app_handle()
                 .try_state::<Arc<AppRuntime>>()
-                .and_then(|rt| rt.storage_guardrails.read().ok().map(|g| g.clone()))
+                .map(|rt| {
+                    let g = rt
+                        .storage_guardrails
+                        .read()
+                        .map(|g| g.clone())
+                        .unwrap_or_else(|_| StorageGuardrails::from_data_paths(&rt.paths));
+                    (g, Some(Arc::clone(&rt.mtproto_pool)))
+                })
                 .unwrap_or_else(|| {
                     let app_dir = ctx.app_handle().path().app_data_dir().ok();
                     let data_dir = locator::resolve_data_dir(app_dir.as_deref());
-                    StorageGuardrails::from_data_paths(&locator::DataPaths::from_data_dir(data_dir))
+                    (
+                        StorageGuardrails::from_data_paths(&locator::DataPaths::from_data_dir(
+                            data_dir,
+                        )),
+                        None,
+                    )
                 });
-            tauri::async_runtime::spawn_blocking(move || {
-                let resp = media::protocol::handle_guidegram_media_request(&request, &guardrails);
-                responder.respond(resp);
-            });
+            let url_str = request.uri().to_string();
+            if mtproto::media_stream::parse_stream_url(&url_str).is_some() {
+                tauri::async_runtime::spawn(async move {
+                    let resp = media::protocol::handle_guidegram_stream_request(
+                        &request,
+                        &guardrails,
+                        pool.as_ref(),
+                    )
+                    .await;
+                    responder.respond(resp);
+                });
+            } else {
+                tauri::async_runtime::spawn_blocking(move || {
+                    let resp =
+                        media::protocol::handle_guidegram_media_request(&request, &guardrails);
+                    responder.respond(resp);
+                });
+            }
         })
         .register_asynchronous_uri_scheme_protocol("telegram-photo", move |ctx, request, responder| {
             let (paths, guardrails, pool) = ctx
