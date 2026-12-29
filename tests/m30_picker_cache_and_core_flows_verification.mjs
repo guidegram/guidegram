@@ -1,18 +1,7 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
-import zlib from 'node:zlib'
 import { fileURLToPath } from 'node:url'
-import { MediaCacheManager } from '../electron/mediaCacheManager.ts'
-import {
-  detectStickerMediaFromBuffer,
-  isValidLottieJson,
-  recordStickerDocMeta,
-  stickersEditSendManagerPart2Methods,
-  validateCachedStickerFile,
-} from '../electron/telegram/managers/stickersEditSendManagerPart2.ts'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -26,239 +15,115 @@ const hasAll = (src, needles, label) => {
 }
 
 console.log('====================================================')
-console.log('Running Milestone 30: Picker Cache, Corrupt Media Recovery & Core Flows Verification')
+console.log('Running Milestone 30: Native Rust Picker Cache, Media Recovery & Core Flows Verification')
 console.log('====================================================\n')
 
 // =========================================================================
-// SUITE 1 (Runtime): Corrupt/Poisoned Sticker & Media Cache Recovery
+// SUITE 1 (Native Rust Media): Sticker/Lottie Validation, Poisoned Cache Cleanup & Media Quota
 // =========================================================================
-console.log('[SUITE 1] Runtime: Sticker/Lottie Validation, Poisoned Cache Cleanup & Media Quota')
+console.log('[SUITE 1] Native Rust Media: Sticker/Lottie Validation, Poisoned Cache Cleanup & Quota')
 
-assert.equal(isValidLottieJson({ layers: [{ ty: 0 }] }), true, 'valid Lottie JSON accepted')
-assert.equal(isValidLottieJson({ layers: [] }), false, 'empty layers Lottie JSON rejected')
-assert.equal(isValidLottieJson(null), false, 'null Lottie JSON rejected')
-
-const validLottieStr = JSON.stringify({ v: '5.7.0', layers: [{ ty: 0, nm: 'test' }] })
-const validTgsBuf = zlib.gzipSync(Buffer.from(validLottieStr, 'utf8'))
-const validWebpBuf = Buffer.concat([Buffer.from('RIFF\x20\x00\x00\x00WEBP', 'binary'), Buffer.alloc(16, 0x11)])
-const validMp4Buf = Buffer.concat([Buffer.from('\x00\x00\x00\x18ftypmp42', 'binary'), Buffer.alloc(16, 0x22)])
-const validGifBuf = Buffer.concat([Buffer.from('GIF89a', 'ascii'), Buffer.alloc(16, 0x33)])
-const validPngBuf = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(16)])
-const validJpgBuf = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(16)])
-const validWebmBuf = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(16)])
-
-const magicCases = [
-  ['.tgs', validTgsBuf, 'lottie', '.json'],
-  ['.webp', validWebpBuf, 'image', '.webp'],
-  ['.mp4', validMp4Buf, 'video', '.mp4'],
-  ['.gif', validGifBuf, 'image', '.gif'],
-  ['.png', validPngBuf, 'image', '.png'],
-  ['.jpg', validJpgBuf, 'image', '.jpg'],
-  ['.webm', validWebmBuf, 'video', '.webm'],
-]
-for (const [label, buf, expectedKind, expectedExt] of magicCases) {
-  const detected = detectStickerMediaFromBuffer(buf)
-  assert.ok(detected, `detectStickerMediaFromBuffer detects ${label}`)
-  assert.equal(detected.kind, expectedKind, `${label} kind`)
-  assert.equal(detected.ext, expectedExt, `${label} ext`)
-}
-
-for (const badBuf of [
-  Buffer.alloc(0),
-  Buffer.from('<html>502 Bad Gateway</html>', 'utf8'),
-  zlib.gzipSync(Buffer.from('{"layers":[]}', 'utf8')),
-  Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0xff, 0xff]),
-]) {
-  assert.equal(detectStickerMediaFromBuffer(badBuf), null, 'corrupt/poisoned buffer rejected')
-}
-
-const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guidegram_m30_'))
-try {
-  // 1A: Poisoned files on disk must be unlinked by validateCachedStickerFile
-  const poisonedWebp = path.join(tmpDir, 'sticker_poison.webp')
-  fs.writeFileSync(poisonedWebp, '<html>corrupt webp</html>', 'utf8')
-  assert.equal(validateCachedStickerFile(poisonedWebp, '.webp').valid, false)
-  assert.equal(fs.existsSync(poisonedWebp), false, 'poisoned .webp must be unlinked')
-
-  const gzippedDisguisedAsWebp = path.join(tmpDir, 'sticker_disguised.webp')
-  fs.writeFileSync(gzippedDisguisedAsWebp, validTgsBuf)
-  assert.equal(validateCachedStickerFile(gzippedDisguisedAsWebp, '.webp').valid, false)
-  assert.equal(fs.existsSync(gzippedDisguisedAsWebp), false, 'mismatched .tgs in .webp must be unlinked')
-
-  const poisonedJson = path.join(tmpDir, 'sticker_bad.json')
-  fs.writeFileSync(poisonedJson, '{"layers":[]}', 'utf8')
-  assert.equal(validateCachedStickerFile(poisonedJson, '.json').valid, false)
-  assert.equal(fs.existsSync(poisonedJson), false, 'empty-layers .json must be unlinked')
-
-  const emptyFile = path.join(tmpDir, 'sticker_empty.tgs')
-  fs.writeFileSync(emptyFile, Buffer.alloc(0))
-  assert.equal(validateCachedStickerFile(emptyFile, '.tgs').valid, false)
-  assert.equal(fs.existsSync(emptyFile), false, 'zero-byte .tgs must be unlinked')
-
-  // 1B: Valid cached files pass validation and stay on disk
-  const goodTgs = path.join(tmpDir, 'sticker_good.tgs')
-  fs.writeFileSync(goodTgs, validTgsBuf)
-  const tgsRes = validateCachedStickerFile(goodTgs, '.tgs')
-  assert.equal(tgsRes.valid, true)
-  assert.equal(tgsRes.format, 'lottie')
-  assert.ok(fs.existsSync(goodTgs), 'valid .tgs preserved')
-
-  const goodMp4 = path.join(tmpDir, 'sticker_good.mp4')
-  fs.writeFileSync(goodMp4, validMp4Buf)
-  const mp4Res = validateCachedStickerFile(goodMp4, '.mp4')
-  assert.equal(mp4Res.valid, true)
-  assert.equal(mp4Res.format, 'video')
-
-  // 1C: processDownloadedSticker must never poison .webp on corrupt .bin
-  const mockCtx = {
-    mediaDir: tmpDir,
-    stickerDocMetaCache: new Map(),
-    trimMapToLimit: (map, _max, keep) => {
-      while (map.size > keep) {
-        const k = map.keys().next().value
-        if (k === undefined) break
-        map.delete(k)
-      }
-    },
-  }
-  const corruptBin = path.join(tmpDir, 'sticker_9001.bin')
-  fs.writeFileSync(corruptBin, Buffer.from([0x1f, 0x8b, 0x08, 0xde, 0xad, 0xbe, 0xef]))
-  const corruptProcessed = stickersEditSendManagerPart2Methods.processDownloadedSticker.call(mockCtx, '9001', corruptBin)
-  assert.equal(corruptProcessed, null, 'corrupt .bin returns null')
-  assert.equal(fs.existsSync(corruptBin), false, 'corrupt .bin unlinked')
-  assert.equal(
-    fs.existsSync(path.join(tmpDir, 'sticker_9001.webp')),
-    false,
-    'corrupt .bin must NOT fall through into poisoned .webp'
-  )
-
-  const tgsBin = path.join(tmpDir, 'sticker_9002.bin')
-  fs.writeFileSync(tgsBin, validTgsBuf)
-  const tgsProcessed = stickersEditSendManagerPart2Methods.processDownloadedSticker.call(mockCtx, '9002', tgsBin)
-  assert.equal(tgsProcessed?.format, 'lottie')
-  assert.ok(fs.existsSync(path.join(tmpDir, 'sticker_9002.json')), 'valid .tgs writes .json cache')
-  assert.equal(fs.existsSync(tgsBin), false, 'raw .bin removed after .json write')
-
-  const mp4Bin = path.join(tmpDir, 'sticker_9003.bin')
-  fs.writeFileSync(mp4Bin, validMp4Buf)
-  const mp4Processed = stickersEditSendManagerPart2Methods.processDownloadedSticker.call(mockCtx, '9003', mp4Bin)
-  assert.equal(mp4Processed?.format, 'video')
-  assert.ok(mp4Processed?.url?.endsWith('/sticker_9003.mp4'), 'valid .mp4 returns guidegram-media:// .mp4 URL')
-
-  // 1D: recordStickerDocMeta retains dcId & set metadata across partial updates
-  recordStickerDocMeta(mockCtx, 'acc1', { id: '555', dcId: 4, mimeType: 'application/x-tgsticker', accessHash: '777' }, '10', '20')
-  recordStickerDocMeta(mockCtx, 'acc1', { id: '555' })
-  const savedMeta = mockCtx.stickerDocMetaCache.get('acc1_555')
-  assert.equal(savedMeta?.dcId, 4, 'recordStickerDocMeta preserves dcId')
-  assert.equal(savedMeta?.setId, '10', 'recordStickerDocMeta preserves setId')
-
-  // 1E: MediaCacheManager.enforceQuota on media_cache directory
-  const mediaCacheDir = path.join(tmpDir, 'media_cache')
-  fs.mkdirSync(mediaCacheDir, { recursive: true })
-  const oldFile = path.join(mediaCacheDir, 'old.webp')
-  const newFile = path.join(mediaCacheDir, 'new.webp')
-  fs.writeFileSync(oldFile, Buffer.alloc(1200, 0xaa))
-  fs.writeFileSync(newFile, Buffer.alloc(1200, 0xbb))
-  const nowSec = Date.now() / 1000
-  fs.utimesSync(oldFile, nowSec - 600, nowSec - 600)
-  fs.utimesSync(newFile, nowSec - 10, nowSec - 10)
-  const quotaRes = MediaCacheManager.enforceQuota(mediaCacheDir, 1500)
-  assert.equal(quotaRes.evictedFiles, 1, 'media_cache oldest file evicted under quota')
-  assert.equal(fs.existsSync(oldFile), false)
-  assert.equal(fs.existsSync(newFile), true)
-} finally {
-  try {
-    fs.rmSync(tmpDir, { recursive: true, force: true })
-  } catch {}
-}
-console.log('  [PASS] Suite 1 runtime checks passed')
-
-// =========================================================================
-// SUITE 2 (R1): telegram-mtproto-api Skill & Coverage Integrity
-// =========================================================================
-console.log('[SUITE 2] R1: telegram-mtproto-api Skill & analyze_coverage.py Integrity')
-const skillDir = path.join(os.homedir(), '.gemini', 'config', 'skills', 'telegram-mtproto-api')
-if (fs.existsSync(skillDir)) {
-  const skillMd = fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8')
-  hasAll(
-    skillMd,
-    ['@mtcute/core', '@mtcute/node', '29 namespaces', '913 functions', '1,792 constructors', 'dcId', 'telegram_discover_methods'],
-    'SKILL.md'
-  )
-  assert.ok(!skillMd.includes('Api.messages.GetCustomEmojiDocuments'), 'SKILL.md removed GramJS examples')
-
-  const nsJson = JSON.parse(fs.readFileSync(path.join(skillDir, 'references', 'mtproto_namespaces.json'), 'utf8'))
-  assert.equal(nsJson.total_namespaces, 29, 'mtproto_namespaces.json total_namespaces === 29')
-  assert.equal(nsJson.total_functions, 913, 'mtproto_namespaces.json total_functions === 913')
-  assert.equal(nsJson.total_constructors, 1792, 'mtproto_namespaces.json total_constructors === 1792')
-  assert.equal(Object.keys(nsJson.namespaces || {}).length, 29, 'mtproto_namespaces.json has 29 namespace keys')
-
-  const covRun = spawnSync('python', [path.join(skillDir, 'scripts', 'analyze_coverage.py'), '--workspace', rootDir, '--json'], {
-    encoding: 'utf8',
-    timeout: 20000,
-  })
-  assert.equal(covRun.status, 0, `analyze_coverage.py exited cleanly (${covRun.stderr || ''})`)
-  const cov = JSON.parse(covRun.stdout)
-  assert.equal(cov.total_namespaces, 29)
-  assert.equal(cov.total_functions, 913)
-  assert.equal(cov.total_constructors, 1792)
-  assert.ok(cov.tier1a_feature_call_sites > 0 && cov.tier1a_feature_call_sites < cov.total_functions, 'tier1a call-sites non-inflated')
-  assert.ok(cov.tier3_ipc_exposed > 0 && cov.tier3_ui_call_sites > 0, 'tier3 IPC/UI telemetry present')
-  console.log(`  [PASS] Suite 2 skill + coverage passed (Tier1A=${cov.tier1a_feature_call_sites}/${cov.total_functions})`)
-} else {
-  console.log('  [SKIP] Suite 2 skipped (global skill directory not present in this environment)')
-}
-
-// =========================================================================
-// SUITE 3 (R2 Backend): Deduplication, dcId, File Validation & media_cache Quota
-// =========================================================================
-console.log('[SUITE 3] R2 Backend: Dedup, dcId Propagation, Retry & SessionStore media_cache')
-
-const stickerPart1 = read('electron/telegram/managers/stickersEditSendManagerPart1.ts')
+const stickersRs = read('src-tauri/src/media/stickers.rs')
 hasAll(
-  stickerPart1,
+  stickersRs,
   [
-    'this.inFlightStickerDownloads.get(stickerId)',
-    'this.stickerDataCache.get(stickerId)',
-    "'.mp4'",
-    "'.gif'",
-    'validateCachedStickerFile(',
-    'this.stickerDocMetaCache.get',
-    'parseHexRef',
-    "errMsg.includes('FILE_REFERENCE')",
-    "errMsg.includes('FILE_MIGRATE')",
-    'extractStrippedThumb',
+    'pub fn is_valid_lottie_json(',
+    'pub fn detect_sticker_media_from_buffer(',
+    'pub fn validate_cached_sticker_file(',
+    'pub fn process_downloaded_sticker(',
+    'b"ftyp"',
+    'b"RIFF"',
+    'b"WEBP"',
+    'b"GIF89a"',
+    '0x1f',
+    '0x8b',
+    'fs::remove_file(file_path)',
+    'guidegram-media://',
+    'fn test_sticker_magic_byte_validation_and_unlink(',
   ],
-  'stickersEditSendManagerPart1.ts'
+  'src-tauri/src/media/stickers.rs'
 )
 
-const botEmojiMgr = read('electron/telegram/managers/botInfoEmojiManager.ts')
+const mediaCacheRs = read('src-tauri/src/media/cache.rs')
 hasAll(
-  botEmojiMgr,
+  mediaCacheRs,
   [
-    'this.inFlightCustomEmojiDownloads.get(documentId)',
-    'fs.existsSync(localPath)',
-    'validateCachedStickerFile(filePath, expectedExt)',
-    'isValidLottieJson(',
-    'extractStrippedThumb(doc)',
+    'pub struct MediaCacheManager;',
+    'pub fn get_cache_stats(',
+    'pub fn clear_cache(',
+    'pub fn enforce_media_quota(',
+    'data_dir.join("media")',
+    'data_dir.join("media_cache")',
+    'data_dir.join("temp")',
+    'fn test_media_cache_stats_lru_eviction_and_clear(',
   ],
-  'botInfoEmojiManager.ts'
-)
-assert.ok(
-  botEmojiMgr.includes("localPath.endsWith('.tgs') && cached.format !== 'lottie'"),
-  'botInfoEmojiManager.ts rejects corrupt .tgs cached as non-lottie'
+  'src-tauri/src/media/cache.rs'
 )
 
-const mediaMgr = read('electron/telegram/managers/mediaManager.ts')
-hasAll(mediaMgr, ['fs.existsSync(localPath)', 'this.mediaCache.delete(cacheKey)'], 'mediaManager.ts')
+const parityRs = read('src-tauri/tests/runtime_parity_m1_m30.rs')
+hasAll(
+  parityRs,
+  [
+    'fn test_media_protocol_and_sticker_magic_byte_recovery_m20_m30(',
+    'detect_sticker_media_from_buffer',
+    'validate_cached_sticker_file',
+    'process_downloaded_sticker',
+  ],
+  'src-tauri/tests/runtime_parity_m1_m30.rs'
+)
+console.log('  [PASS] Suite 1 native Rust sticker validation & media cache quota verified')
 
-const mediaDlHelpers = read('electron/telegram/managers/mediaDownloadHelpers.ts')
-assert.ok(mediaDlHelpers.includes("mime === 'application/x-tgsticker'"), 'mediaDownloadHelpers maps application/x-tgsticker to .tgs')
+// =========================================================================
+// SUITE 2 (TL Layer 233 & Native MTProto Coverage)
+// =========================================================================
+console.log('[SUITE 2] Layer 233 TL Schema & Native Rust MTProto Parity')
+const apiTl = read('src-tauri/tl/api.tl')
+assert.ok(apiTl.includes('---functions---'), 'src-tauri/tl/api.tl must define ---functions---')
+const rawRpcRs = read('src-tauri/src/mtproto/raw_rpc.rs')
+hasAll(
+  rawRpcRs,
+  ['get_all_mtproto_methods', 'lookup_function_meta', 'invoke_mtproto_rpc'],
+  'src-tauri/src/mtproto/raw_rpc.rs'
+)
+console.log('  [PASS] Suite 2 Layer 233 TL & native MTProto dispatch verified')
 
-const sessionStore = read('electron/telegram/sessionStore.ts')
-const mediaCacheOccurrences = sessionStore.match(/path\.join\(this\.dataDir,\s*'media_cache'\)/g) || []
-assert.ok(mediaCacheOccurrences.length >= 2, 'sessionStore.ts scans media_cache in getCacheStats and enforceMediaQuota')
-console.log('  [PASS] Suite 3 R2 backend contracts passed')
+// =========================================================================
+// SUITE 3 (R2 Backend Native Rust): Deduplication, dcId, File Validation & Cache
+// =========================================================================
+console.log('[SUITE 3] R2 Backend (Native Rust): Dedup, dcId Propagation, Retry & Media Cache')
+
+const mediaTransferRs = read('src-tauri/src/mtproto/media_transfer.rs')
+hasAll(
+  mediaTransferRs,
+  [
+    'in_flight_downloads',
+    'check_cached_sticker_variants',
+    'validate_cached_sticker_file',
+    'get_sticker_doc_meta',
+    'record_sticker_doc_meta',
+    'FILE_REFERENCE_',
+    'ensure_dc_authorized',
+    'pub async fn get_custom_emoji_data(',
+    'pub async fn get_sticker_data(',
+    'pub async fn download_avatar(',
+  ],
+  'src-tauri/src/mtproto/media_transfer.rs'
+)
+
+const clientPoolRs = read('src-tauri/src/mtproto/client_pool.rs')
+hasAll(
+  clientPoolRs,
+  ['pub fn record_sticker_doc_meta(', 'pub fn get_sticker_doc_meta('],
+  'src-tauri/src/mtproto/client_pool.rs'
+)
+
+const mtprotoStickersRs = read('src-tauri/src/mtproto/stickers.rs')
+hasAll(
+  mtprotoStickersRs,
+  ['extract_stripped_thumb_from_document', 'record_sticker_doc_meta'],
+  'src-tauri/src/mtproto/stickers.rs'
+)
+console.log('  [PASS] Suite 3 R2 native Rust backend contracts passed')
 
 // =========================================================================
 // SUITE 4 (R2 Frontend): MediaPickerDrawer, StickerPickerDrawer, CustomEmoji, Composer & Modals
@@ -349,7 +214,7 @@ assert.ok(viewportController.includes('useChatComposerEffects('), 'useChatViewpo
 console.log('  [PASS] Suite 4 R2 frontend contracts passed')
 
 // =========================================================================
-// SUITE 5 (R3 Core Flows): App.tsx, ChatList, Scroll/Media Hooks & Auth/Msg Managers
+// SUITE 5 (R3 Core Flows): App.tsx, ChatList, Scroll/Media Hooks & Native Rust MTProto
 // =========================================================================
 console.log('[SUITE 5] R3 Core Flows: Stale Closures, Ghost Mode, Cache Isolation & Reconnect')
 
@@ -360,7 +225,7 @@ hasAll(
     'accountsRef.current.find',
     'activeChatIdRef.current',
     'isPeerMatch(String(chatId), String(activeChatIdRef.current))',
-    '!ghostModeRef.current && !ghostMode && unreadCount === 0',
+    '!ghostModeRef.current && unreadCount === 0',
     'ACTIVE_CHAT_REALTIME_TAIL_LIMIT',
     'pruneMessagesByChat',
   ],
@@ -400,36 +265,44 @@ const chatScrollPos = read('src/components/chat/hooks/useChatScrollPositioning.t
 assert.ok(chatScroll.includes('[chat?.accountId, chat?.id]'), 'useChatScroll resets on accountId or chat id change')
 assert.ok(chatScrollPos.includes('[p.chat?.accountId, p.chat?.id]'), 'useChatScrollPositioning resets on accountId or chat id change')
 
-const msgMapper = read('electron/telegram/managers/messageItemMapper.ts')
-assert.ok(msgMapper.includes("senderId = chStr.startsWith('-100') ? chStr : `-100${chStr}`"), 'messageItemMapper formats peerChannel senderId with -100 prefix')
-
-const msgQuery = read('electron/telegram/managers/messageQueryManager.ts')
-hasAll(msgQuery, ['let topRaw: any = null', 'mDateMs > topRawDateMs'], 'messageQueryManager selects max (date, id) message')
-
-const msgMediaSend = read('electron/telegram/managers/messageMediaSendManager.ts')
-hasAll(msgMediaSend, ['formatMtprotoEntities(rawEntities)', 'this.store.saveDialogsCache(accountId, cached)'], 'messageMediaSendManager forwards caption entities and updates dialogsCache')
-
-const authSession = read('electron/telegram/managers/authSessionManager.ts')
-hasAll(authSession, ["existing?.info?.status === 'connecting'", 'oldClient.destroy?.()'], 'authSessionManager guards reconnectAccount')
-
-const eventConn = read('electron/telegram/managers/eventConnectionHandlers.ts')
-assert.ok(eventConn.includes("existing.info?.status === 'connecting'"), 'eventConnectionHandlers ignores offline while connecting')
-
-const authQr = read('electron/telegram/managers/authQrManager.ts')
+const mappersRs = read('src-tauri/src/mtproto/mappers.rs')
 hasAll(
-  authQr,
-  ['settleInitialSuccess', 'settleInitialError', 'qrAuthSeqMap', 'QR_AUTH_CANCELLED'],
-  'authQrManager settles initialPayloadPromise on error/cancel with monotonic sequence and QR_AUTH_CANCELLED'
+  mappersRs,
+  [
+    'tl::enums::Peer::Channel(ch) => format!("-100{}", ch.channel_id)',
+    'pub fn is_peer_match(',
+  ],
+  'src-tauri/src/mtproto/mappers.rs'
 )
 
-const authLogin = read('electron/telegram/managers/authLoginManager.ts')
-assert.ok(authLogin.includes('existing.client.destroy?.()'), 'authLoginManager destroys replaced pendingAuthClients')
+const messagingRs = read('src-tauri/src/mtproto/messaging.rs')
+hasAll(
+  messagingRs,
+  [
+    'dialogs_repo::upsert_dialogs',
+    'pub async fn mark_as_read(',
+    'pub async fn pin_message(',
+  ],
+  'src-tauri/src/mtproto/messaging.rs'
+)
 
-const eventMsgLifecycle = read('electron/telegram/managers/eventMessageLifecycleHandlers.ts')
-assert.ok(eventMsgLifecycle.includes('isPeerMatch(d.id, peerId)'), 'eventMessageLifecycleHandlers uses isPeerMatch')
+const authRs = read('src-tauri/src/mtproto/auth.rs')
+hasAll(
+  authRs,
+  [
+    'pub async fn cancel_qr_login(',
+    'pub async fn start_qr_login(',
+    'pub async fn poll_qr_login(',
+  ],
+  'src-tauri/src/mtproto/auth.rs'
+)
+assert.ok(
+  clientPoolRs.includes('pub async fn connect_saved_account('),
+  'src-tauri/src/mtproto/client_pool.rs: missing connect_saved_account'
+)
 
-const msgPinRead = read('electron/telegram/managers/messagePinReadManager.ts')
-assert.ok(msgPinRead.includes('isPeerMatch(d.id, chatId)'), 'messagePinReadManager uses isPeerMatch')
+const updatesRs = read('src-tauri/src/mtproto/updates.rs')
+assert.ok(updatesRs.includes('mappers::is_peer_match('), 'updates.rs uses is_peer_match')
 
 console.log('  [PASS] Suite 5 R3 core flow contracts passed')
 console.log('\n====================================================')

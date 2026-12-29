@@ -243,11 +243,101 @@ export function isTauriRuntime(): boolean {
   return getTauriGlobal() !== null
 }
 
-export function getRuntimeShell(): 'tauri' | 'electron' | 'web' {
-  if (isTauriRuntime()) return 'tauri'
-  if (typeof window !== 'undefined' && (window as unknown as { guidegram?: unknown }).guidegram) {
-    return 'electron'
+function isWindowsPlatform(): boolean {
+  if (typeof navigator === 'undefined') return false
+  const uaData = (navigator as { userAgentData?: { platform?: string } }).userAgentData
+  if (uaData?.platform) {
+    return uaData.platform.toLowerCase().includes('win')
   }
+  return /windows/i.test(navigator.userAgent || '')
+}
+
+function shouldRewriteCustomMediaUrls(): boolean {
+  return isTauriRuntime() && isWindowsPlatform()
+}
+
+export function isPlatformMediaUrl(url?: string | null): boolean {
+  if (!url || typeof url !== 'string') return false
+  return (
+    url.startsWith('guidegram-media://') ||
+    url.startsWith('telegram-photo://') ||
+    url.startsWith('http://guidegram-media.localhost/') ||
+    url.startsWith('https://guidegram-media.localhost/') ||
+    url.startsWith('http://telegram-photo.localhost/') ||
+    url.startsWith('https://telegram-photo.localhost/')
+  )
+}
+
+export function toPlatformMediaUrl(urlOrPath?: string | null): string {
+  if (!urlOrPath || typeof urlOrPath !== 'string') return ''
+  const trimmed = urlOrPath.trim()
+  if (!trimmed) return ''
+  if (trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
+    return trimmed
+  }
+
+  let customUrl = trimmed
+  if (
+    !trimmed.startsWith('guidegram-media://') &&
+    !trimmed.startsWith('telegram-photo://') &&
+    !trimmed.startsWith('http://') &&
+    !trimmed.startsWith('https://')
+  ) {
+    customUrl = `guidegram-media://local/${encodeURIComponent(trimmed)}`
+  }
+
+  if (shouldRewriteCustomMediaUrls()) {
+    if (customUrl.startsWith('guidegram-media://')) {
+      return `http://guidegram-media.localhost/${customUrl.slice('guidegram-media://'.length)}`
+    }
+    if (customUrl.startsWith('telegram-photo://')) {
+      return `http://telegram-photo.localhost/${customUrl.slice('telegram-photo://'.length)}`
+    }
+  }
+
+  return customUrl
+}
+
+function normalizePlatformMediaInValue<T>(val: T, depth = 0): T {
+  if (val === null || val === undefined || depth > MAX_IPC_ARG_DEPTH) return val
+  if (typeof val === 'string') {
+    if (val.startsWith('guidegram-media://') || val.startsWith('telegram-photo://')) {
+      return toPlatformMediaUrl(val) as unknown as T
+    }
+    return val
+  }
+  if (typeof val !== 'object') return val
+
+  if (Array.isArray(val)) {
+    for (let i = 0; i < val.length; i++) {
+      const item = val[i]
+      if (typeof item === 'string') {
+        if (item.startsWith('guidegram-media://') || item.startsWith('telegram-photo://')) {
+          val[i] = toPlatformMediaUrl(item)
+        }
+      } else if (item && typeof item === 'object') {
+        normalizePlatformMediaInValue(item, depth + 1)
+      }
+    }
+    return val
+  }
+
+  const record = val as Record<string, unknown>
+  for (const key of Object.keys(record)) {
+    const child = record[key]
+    if (typeof child === 'string') {
+      if (child.startsWith('guidegram-media://') || child.startsWith('telegram-photo://')) {
+        record[key] = toPlatformMediaUrl(child)
+      }
+    } else if (child && typeof child === 'object') {
+      normalizePlatformMediaInValue(child, depth + 1)
+    }
+  }
+  return val
+}
+
+export function getRuntimeShell(): 'tauri' | 'web' {
+  if (isTauriRuntime()) return 'tauri'
   return 'web'
 }
 
@@ -325,7 +415,14 @@ export async function invokeRust<T = unknown>(
     command === 'ipc_invoke'
       ? (normalizeIpcArg(args) as Record<string, unknown>)
       : args
-  return tauri.core.invoke<T>(command, normalizedArgs)
+  const result = await tauri.core.invoke<T>(command, normalizedArgs)
+  if (
+    (command === 'ipc_invoke' || command === 'bootstrap_state') &&
+    shouldRewriteCustomMediaUrls()
+  ) {
+    return normalizePlatformMediaInValue(result)
+  }
+  return result
 }
 
 export const rustCoreApi = {
@@ -355,7 +452,10 @@ function createTauriEventSubscription(
   tauri.event
     .listen<unknown>(channel, (evt) => {
       if (disposed) return
-      callback(evt.payload)
+      const payload = shouldRewriteCustomMediaUrls()
+        ? normalizePlatformMediaInValue(evt.payload)
+        : evt.payload
+      callback(payload)
     })
     .then((fn) => {
       if (disposed) {
@@ -379,7 +479,7 @@ function createTauriEventSubscription(
 
 /**
  * Installs the Tauri v2 transport proxy on window.guidegram when running inside WebView2/Tauri.
- * Complete no-op inside Electron or Capacitor/Android.
+ * Complete no-op on Android / Web.
  */
 export function initTauriTransport(): boolean {
   if (!isTauriRuntime()) return false

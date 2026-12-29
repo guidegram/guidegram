@@ -1,4 +1,4 @@
-import React, { useImperativeHandle, useRef } from 'react'
+import React, { useCallback, useImperativeHandle, useRef } from 'react'
 import { DialogItem } from '../../types/telegram'
 import { useVirtualList, VirtualScrollToOptions } from './useVirtualList'
 
@@ -28,7 +28,7 @@ export const VirtualDialogList = React.forwardRef<VirtualDialogListHandle, Virtu
       activeChatId,
       ariaLabel,
       itemHeight = DIALOG_ROW_HEIGHT,
-      overscan = 6,
+      overscan = 5,
       onScroll,
       onSelectChat,
       renderItem,
@@ -37,14 +37,16 @@ export const VirtualDialogList = React.forwardRef<VirtualDialogListHandle, Virtu
     ref
   ) => {
     const scrollContainerRef = useRef<HTMLDivElement | null>(null)
+    const estimateSize = useCallback(() => itemHeight, [itemHeight])
+    const getItemKey = useCallback((index: number) => dialogs[index]?.id ?? index, [dialogs])
 
     const virtualizer = useVirtualList({
       count: dialogs.length,
       scrollElementRef: scrollContainerRef,
-      estimateSize: () => itemHeight,
+      estimateSize,
       fixedSize: itemHeight,
       overscan,
-      getItemKey: (index) => dialogs[index]?.id ?? index,
+      getItemKey,
     })
 
     useImperativeHandle(
@@ -80,6 +82,9 @@ export const VirtualDialogList = React.forwardRef<VirtualDialogListHandle, Virtu
       const nextDialog = dialogs[nextIdx]
       if (!nextDialog) return
       virtualizer.scrollToIndex(nextIdx, { align: 'auto' })
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.dataset.keyboardNavUntil = String(Date.now() + 300)
+      }
       onSelectChat?.(nextDialog.id)
       requestAnimationFrame(() => {
         const optionEl = scrollContainerRef.current?.querySelector<HTMLElement>(
@@ -103,6 +108,7 @@ export const VirtualDialogList = React.forwardRef<VirtualDialogListHandle, Virtu
             position: 'relative',
             width: '100%',
             height: `${virtualizer.totalSize}px`,
+            contain: 'layout style',
           }}
         >
           {virtualizer.virtualItems.map((vItem) => {
@@ -118,7 +124,8 @@ export const VirtualDialogList = React.forwardRef<VirtualDialogListHandle, Virtu
                   left: 0,
                   right: 0,
                   height: `${vItem.size}px`,
-                  transform: `translateY(${vItem.start}px)`,
+                  transform: `translate3d(0, ${vItem.start}px, 0)`,
+                  contain: 'layout style paint',
                 }}
               >
                 {renderItem(dialog, vItem.index)}

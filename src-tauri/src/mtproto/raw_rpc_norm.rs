@@ -108,6 +108,13 @@ fn grammers_variant_name(ctor_name: &str, return_type: &str) -> String {
     };
 
     let resolved = match variant {
+        "" => {
+            &name[name
+                .as_bytes()
+                .iter()
+                .rposition(|c| c.is_ascii_uppercase())
+                .unwrap_or(0)..]
+        }
         "Self" => {
             &name[name
                 .as_bytes()
@@ -912,6 +919,593 @@ fn param_kind_to_schema_kind(kind: TlParamKind) -> SchemaFieldKind {
     }
 }
 
+fn unpack_options_into_map(input_obj: &mut Map<String, Value>) {
+    if let Some(Value::Object(opts)) = input_obj.remove("options") {
+        for (k, v) in opts {
+            let snake = camel_to_snake(&k);
+            let exists_non_null = input_obj
+                .get(&k)
+                .or_else(|| input_obj.get(&snake))
+                .is_some_and(|existing| !existing.is_null());
+            if !exists_non_null && !v.is_null() {
+                input_obj.insert(k, v);
+            }
+        }
+    }
+}
+
+fn coerce_i64_or_zero(val: Option<&Value>) -> Result<i64, String> {
+    match val {
+        None | Some(Value::Null) => Ok(0),
+        Some(v) => {
+            let coerced = coerce_i64_value(v)?;
+            Ok(coerced.as_i64().unwrap_or(0))
+        }
+    }
+}
+
+fn build_input_document_value(val: &Value) -> Result<Value, String> {
+    match val {
+        Value::Null => Ok(Value::String("Empty".to_string())),
+        Value::String(s) => {
+            let t = s.trim();
+            if t.is_empty() || t.eq_ignore_ascii_case("empty") || t == "inputDocumentEmpty" {
+                return Ok(Value::String("Empty".to_string()));
+            }
+            let id = t
+                .parse::<i64>()
+                .map_err(|_| format!("Invalid InputDocument id '{t}'"))?;
+            Ok(json!({
+                "Document": {
+                    "id": id,
+                    "access_hash": 0_i64,
+                    "file_reference": [],
+                }
+            }))
+        }
+        Value::Number(n) => {
+            let id = coerce_i64_or_zero(Some(&Value::Number(n.clone())))?;
+            Ok(json!({
+                "Document": {
+                    "id": id,
+                    "access_hash": 0_i64,
+                    "file_reference": [],
+                }
+            }))
+        }
+        Value::Object(obj) => {
+            if obj.contains_key("Document") {
+                return Ok(Value::Object(obj.clone()));
+            }
+            if let Some(Value::String(ctor)) = obj.get("_") {
+                if ctor == "inputDocumentEmpty" {
+                    return Ok(Value::String("Empty".to_string()));
+                }
+                if ctor == "inputDocument" {
+                    return normalize_mtcute_object_sync(None, ctor, {
+                        let mut m = obj.clone();
+                        m.remove("_");
+                        m
+                    });
+                }
+            }
+            let id_val = obj
+                .get("docId")
+                .or_else(|| obj.get("doc_id"))
+                .or_else(|| obj.get("documentId"))
+                .or_else(|| obj.get("document_id"))
+                .or_else(|| obj.get("id"));
+            let id = coerce_i64_or_zero(id_val)?;
+            let access_hash = coerce_i64_or_zero(
+                obj.get("accessHash").or_else(|| obj.get("access_hash")),
+            )?;
+            let file_ref = match obj
+                .get("fileReferenceHex")
+                .or_else(|| obj.get("file_reference_hex"))
+                .or_else(|| obj.get("fileReference"))
+                .or_else(|| obj.get("file_reference"))
+            {
+                Some(v) if !v.is_null() => decode_bytes_value(v)?,
+                _ => Vec::new(),
+            };
+            Ok(json!({
+                "Document": {
+                    "id": id,
+                    "access_hash": access_hash,
+                    "file_reference": file_ref,
+                }
+            }))
+        }
+        other => Err(format!("Unsupported InputDocument value: {other}")),
+    }
+}
+
+fn build_input_sticker_set_value(val: &Value) -> Result<Value, String> {
+    match val {
+        Value::Null => Ok(Value::String("Empty".to_string())),
+        Value::String(s) => {
+            let t = s.trim();
+            if t.is_empty() || t == "Empty" || t == "inputStickerSetEmpty" {
+                Ok(Value::String("Empty".to_string()))
+            } else {
+                Ok(json!({ "ShortName": { "short_name": t } }))
+            }
+        }
+        Value::Object(obj) => {
+            if obj.contains_key("Id") || obj.contains_key("ShortName") {
+                return Ok(Value::Object(obj.clone()));
+            }
+            if let Some(Value::String(ctor)) = obj.get("_") {
+                return normalize_mtcute_object_sync(None, ctor, {
+                    let mut m = obj.clone();
+                    m.remove("_");
+                    m
+                });
+            }
+            if let Some(sn) = obj
+                .get("shortName")
+                .or_else(|| obj.get("short_name"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return Ok(json!({ "ShortName": { "short_name": sn } }));
+            }
+            let id_val = obj
+                .get("setId")
+                .or_else(|| obj.get("set_id"))
+                .or_else(|| obj.get("id"));
+            let id = coerce_i64_or_zero(id_val)?;
+            let access_hash = coerce_i64_or_zero(
+                obj.get("accessHash").or_else(|| obj.get("access_hash")),
+            )?;
+            Ok(json!({
+                "Id": {
+                    "id": id,
+                    "access_hash": access_hash,
+                }
+            }))
+        }
+        other => Err(format!("Unsupported InputStickerSet value: {other}")),
+    }
+}
+
+fn build_input_sticker_set_item_value(val: &Value) -> Result<Value, String> {
+    let Value::Object(obj) = val else {
+        return Err(format!("InputStickerSetItem must be an object, got {val}"));
+    };
+    if let Some(Value::Object(inner)) = obj.get("Item") {
+        let mut out = inner.clone();
+        if let Some(doc) = out.get("document").cloned() {
+            out.insert("document".to_string(), build_input_document_value(&doc)?);
+        }
+        if !out.contains_key("mask_coords") {
+            out.insert("mask_coords".to_string(), Value::Null);
+        }
+        if !out.contains_key("keywords") {
+            out.insert("keywords".to_string(), Value::Null);
+        }
+        return Ok(json!({ "Item": Value::Object(out) }));
+    }
+    let doc_source = obj.get("document").unwrap_or(val);
+    let document = build_input_document_value(doc_source)?;
+    let emoji = obj
+        .get("emoji")
+        .or_else(|| obj.get("emoticon"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let mask_coords = match obj.get("maskCoords").or_else(|| obj.get("mask_coords")) {
+        Some(v) if !v.is_null() => normalize_nested_value_sync(None, v.clone(), None, false)?,
+        _ => Value::Null,
+    };
+    let keywords = match obj.get("keywords") {
+        Some(Value::String(s)) => Value::String(s.clone()),
+        _ => Value::Null,
+    };
+    Ok(json!({
+        "Item": {
+            "document": document,
+            "emoji": emoji,
+            "mask_coords": mask_coords,
+            "keywords": keywords,
+        }
+    }))
+}
+
+fn build_input_collectible_value(val: &Value, kind_hint: Option<&str>) -> Result<Value, String> {
+    match val {
+        Value::Object(obj) => {
+            if obj.contains_key("Username") || obj.contains_key("Phone") {
+                return Ok(Value::Object(obj.clone()));
+            }
+            if let Some(Value::String(ctor)) = obj.get("_") {
+                return normalize_mtcute_object_sync(None, ctor, {
+                    let mut m = obj.clone();
+                    m.remove("_");
+                    m
+                });
+            }
+            let kind = obj
+                .get("type")
+                .and_then(|v| v.as_str())
+                .or(kind_hint)
+                .unwrap_or("username");
+            if kind.eq_ignore_ascii_case("phone") || obj.contains_key("phone") {
+                let phone = obj
+                    .get("phone")
+                    .or_else(|| obj.get("query"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                return Ok(json!({ "Phone": { "phone": phone } }));
+            }
+            let username = obj
+                .get("username")
+                .or_else(|| obj.get("query"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .trim_start_matches('@')
+                .to_string();
+            Ok(json!({ "Username": { "username": username } }))
+        }
+        Value::String(s) => {
+            let trimmed = s.trim();
+            if kind_hint.is_some_and(|k| k.eq_ignore_ascii_case("phone")) {
+                Ok(json!({ "Phone": { "phone": trimmed } }))
+            } else {
+                Ok(json!({ "Username": { "username": trimmed.trim_start_matches('@') } }))
+            }
+        }
+        other => Err(format!("Unsupported InputCollectible value: {other}")),
+    }
+}
+
+fn build_input_notify_peer_value(
+    session: Option<&GuidegramSqliteSession>,
+    val: &Value,
+) -> Result<Value, String> {
+    match val {
+        Value::Null => Ok(Value::String("InputNotifyUsers".to_string())),
+        Value::String(s) => {
+            let t = s.trim();
+            match t.to_ascii_lowercase().as_str() {
+                "" | "default" | "users" | "inputnotifyusers" => {
+                    Ok(Value::String("InputNotifyUsers".to_string()))
+                }
+                "chats" | "groups" | "inputnotifychats" => {
+                    Ok(Value::String("InputNotifyChats".to_string()))
+                }
+                "broadcasts" | "channels" | "inputnotifybroadcasts" => {
+                    Ok(Value::String("InputNotifyBroadcasts".to_string()))
+                }
+                _ => {
+                    let peer = resolve_peer_value_sync(session, val, PeerTargetKind::Peer)?;
+                    Ok(json!({ "Peer": { "peer": peer } }))
+                }
+            }
+        }
+        Value::Number(_) => {
+            let peer = resolve_peer_value_sync(session, val, PeerTargetKind::Peer)?;
+            Ok(json!({ "Peer": { "peer": peer } }))
+        }
+        Value::Object(obj) => {
+            if obj.contains_key("Peer")
+                || obj.contains_key("NotifyForumTopic")
+                || obj.contains_key("NotifyCommunity")
+            {
+                return Ok(Value::Object(obj.clone()));
+            }
+            if let Some(Value::String(ctor)) = obj.get("_") {
+                return normalize_mtcute_object_sync(session, ctor, {
+                    let mut m = obj.clone();
+                    m.remove("_");
+                    m
+                });
+            }
+            if let Some(inner) = obj
+                .get("peer")
+                .or_else(|| obj.get("peerId"))
+                .or_else(|| obj.get("peer_id"))
+            {
+                return build_input_notify_peer_value(session, inner);
+            }
+            let peer = resolve_peer_value_sync(session, val, PeerTargetKind::Peer)?;
+            Ok(json!({ "Peer": { "peer": peer } }))
+        }
+        other => Err(format!("Unsupported InputNotifyPeer value: {other}")),
+    }
+}
+
+fn build_input_check_password_srp_value(val: &Value) -> Result<Value, String> {
+    match val {
+        Value::Null => Ok(Value::String("InputCheckPasswordEmpty".to_string())),
+        Value::String(s) => {
+            let t = s.trim();
+            if t.is_empty() || t == "InputCheckPasswordEmpty" || t == "inputCheckPasswordEmpty" {
+                Ok(Value::String("InputCheckPasswordEmpty".to_string()))
+            } else {
+                Err(format!("Unsupported InputCheckPasswordSRP string '{t}'"))
+            }
+        }
+        Value::Object(obj) => {
+            if obj.contains_key("Srp") {
+                return Ok(Value::Object(obj.clone()));
+            }
+            if let Some(Value::String(ctor)) = obj.get("_") {
+                if ctor == "inputCheckPasswordEmpty" {
+                    return Ok(Value::String("InputCheckPasswordEmpty".to_string()));
+                }
+                if ctor == "inputCheckPasswordSRP" {
+                    return normalize_mtcute_object_sync(None, ctor, {
+                        let mut m = obj.clone();
+                        m.remove("_");
+                        m
+                    });
+                }
+            }
+            if obj.is_empty() {
+                return Ok(Value::String("InputCheckPasswordEmpty".to_string()));
+            }
+            let srp_id = coerce_i64_or_zero(obj.get("srpId").or_else(|| obj.get("srp_id")))?;
+            let a = match obj.get("a").or_else(|| obj.get("A")) {
+                Some(v) => decode_bytes_value(v)?,
+                None => Vec::new(),
+            };
+            let m1 = match obj.get("m1").or_else(|| obj.get("M1")) {
+                Some(v) => decode_bytes_value(v)?,
+                None => Vec::new(),
+            };
+            Ok(json!({
+                "Srp": {
+                    "srp_id": srp_id,
+                    "a": a,
+                    "m1": m1,
+                }
+            }))
+        }
+        other => Err(format!("Unsupported InputCheckPasswordSRP value: {other}")),
+    }
+}
+
+fn build_messages_filter_value(val: &Value) -> Result<Value, String> {
+    match val {
+        Value::Null => Ok(Value::String("InputMessagesFilterEmpty".to_string())),
+        Value::String(s) => {
+            let t = s.trim();
+            if t.starts_with("InputMessagesFilter") && t != "InputMessagesFilterPhoneCalls" {
+                return Ok(Value::String(t.to_string()));
+            }
+            let mapped = match t.to_ascii_lowercase().as_str() {
+                "" | "all" | "empty" | "inputmessagesfilterempty" => {
+                    json!("InputMessagesFilterEmpty")
+                }
+                "photo" | "photos" | "inputmessagesfilterphotos" => {
+                    json!("InputMessagesFilterPhotos")
+                }
+                "video" | "videos" | "inputmessagesfiltervideo" => {
+                    json!("InputMessagesFilterVideo")
+                }
+                "media" | "photo_video" | "photos_videos" | "inputmessagesfilterphotovideo" => {
+                    json!("InputMessagesFilterPhotoVideo")
+                }
+                "file" | "files" | "document" | "documents" | "inputmessagesfilterdocument" => {
+                    json!("InputMessagesFilterDocument")
+                }
+                "url" | "link" | "links" | "inputmessagesfilterurl" => {
+                    json!("InputMessagesFilterUrl")
+                }
+                "gif" | "gifs" | "inputmessagesfiltergif" => json!("InputMessagesFilterGif"),
+                "voice" | "inputmessagesfiltervoice" => json!("InputMessagesFilterVoice"),
+                "audio" | "music" | "inputmessagesfiltermusic" => {
+                    json!("InputMessagesFilterMusic")
+                }
+                "chat_photos" | "inputmessagesfilterchatphotos" => {
+                    json!("InputMessagesFilterChatPhotos")
+                }
+                "phone_calls" | "calls" | "inputmessagesfilterphonecalls" => {
+                    json!({ "InputMessagesFilterPhoneCalls": { "missed": false } })
+                }
+                "missed_calls" => {
+                    json!({ "InputMessagesFilterPhoneCalls": { "missed": true } })
+                }
+                "round" | "round_voice" | "inputmessagesfilterroundvoice" => {
+                    json!("InputMessagesFilterRoundVoice")
+                }
+                "round_video" | "inputmessagesfilterroundvideo" => {
+                    json!("InputMessagesFilterRoundVideo")
+                }
+                "mentions" | "my_mentions" | "inputmessagesfiltermymentions" => {
+                    json!("InputMessagesFilterMyMentions")
+                }
+                "geo" | "location" | "inputmessagesfiltergeo" => {
+                    json!("InputMessagesFilterGeo")
+                }
+                "contacts" | "inputmessagesfiltercontacts" => {
+                    json!("InputMessagesFilterContacts")
+                }
+                "pinned" | "inputmessagesfilterpinned" => json!("InputMessagesFilterPinned"),
+                "poll" | "polls" | "inputmessagesfilterpoll" => json!("InputMessagesFilterPoll"),
+                _ => json!("InputMessagesFilterEmpty"),
+            };
+            Ok(mapped)
+        }
+        other => normalize_nested_value_sync(None, other.clone(), None, false),
+    }
+}
+
+fn build_bot_command_scope_value(
+    session: Option<&GuidegramSqliteSession>,
+    val: &Value,
+) -> Result<Value, String> {
+    match val {
+        Value::Null => Ok(Value::String("Default".to_string())),
+        Value::String(s) => {
+            let t = s.trim();
+            match t.to_ascii_lowercase().as_str() {
+                "" | "default" | "botcommandscopedefault" => Ok(Value::String("Default".to_string())),
+                "users" | "botcommandscopeusers" => Ok(Value::String("Users".to_string())),
+                "chats" | "botcommandscopechats" => Ok(Value::String("Chats".to_string())),
+                "chatadmins" | "chat_admins" | "botcommandscopechatadmins" => {
+                    Ok(Value::String("ChatAdmins".to_string()))
+                }
+                _ => {
+                    if let Ok(peer) = resolve_peer_value_sync(session, val, PeerTargetKind::Peer) {
+                        Ok(json!({ "Peer": { "peer": peer } }))
+                    } else {
+                        Ok(Value::String("Default".to_string()))
+                    }
+                }
+            }
+        }
+        Value::Object(obj) => {
+            if obj.contains_key("Peer")
+                || obj.contains_key("PeerAdmins")
+                || obj.contains_key("PeerUser")
+            {
+                return Ok(Value::Object(obj.clone()));
+            }
+            if obj.contains_key("_") {
+                return normalize_nested_value_sync(session, Value::Object(obj.clone()), None, false);
+            }
+            if let Some(kind) = obj.get("type").and_then(|v| v.as_str()) {
+                match kind.to_ascii_lowercase().as_str() {
+                    "users" => return Ok(Value::String("Users".to_string())),
+                    "chats" => return Ok(Value::String("Chats".to_string())),
+                    "chat_admins" | "chatadmins" => {
+                        return Ok(Value::String("ChatAdmins".to_string()))
+                    }
+                    "peer" => {
+                        if let Some(p) = obj.get("peer").or_else(|| obj.get("peerId")) {
+                            let peer = resolve_peer_value_sync(session, p, PeerTargetKind::Peer)?;
+                            return Ok(json!({ "Peer": { "peer": peer } }));
+                        }
+                    }
+                    "peer_admins" | "peeradmins" => {
+                        if let Some(p) = obj.get("peer").or_else(|| obj.get("peerId")) {
+                            let peer = resolve_peer_value_sync(session, p, PeerTargetKind::Peer)?;
+                            return Ok(json!({ "PeerAdmins": { "peer": peer } }));
+                        }
+                    }
+                    "peer_user" | "peeruser" => {
+                        if let (Some(p), Some(u)) = (
+                            obj.get("peer").or_else(|| obj.get("peerId")),
+                            obj.get("userId").or_else(|| obj.get("user_id")),
+                        ) {
+                            let peer = resolve_peer_value_sync(session, p, PeerTargetKind::Peer)?;
+                            let user = resolve_peer_value_sync(session, u, PeerTargetKind::User)?;
+                            return Ok(json!({ "PeerUser": { "peer": peer, "user_id": user } }));
+                        }
+                    }
+                    _ => return Ok(Value::String("Default".to_string())),
+                }
+            }
+            Ok(Value::String("Default".to_string()))
+        }
+        _ => Ok(Value::String("Default".to_string())),
+    }
+}
+
+fn build_text_with_entities_value(val: &Value) -> Result<Value, String> {
+    match val {
+        Value::Null => Ok(json!({ "Entities": { "text": "", "entities": [] } })),
+        Value::String(s) => Ok(json!({ "Entities": { "text": s, "entities": [] } })),
+        Value::Object(obj) => {
+            if obj.contains_key("Entities") {
+                return Ok(Value::Object(obj.clone()));
+            }
+            if obj.contains_key("_") {
+                return normalize_nested_value_sync(None, Value::Object(obj.clone()), None, false);
+            }
+            let text = obj
+                .get("text")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let entities = match obj.get("entities") {
+                Some(Value::Array(arr)) => {
+                    normalize_nested_value_sync(None, Value::Array(arr.clone()), None, false)?
+                }
+                _ => json!([]),
+            };
+            Ok(json!({ "Entities": { "text": text, "entities": entities } }))
+        }
+        other => Err(format!("Unsupported TextWithEntities value: {other}")),
+    }
+}
+
+fn build_single_reaction_value(val: &Value) -> Result<Option<Value>, String> {
+    match val {
+        Value::Null => Ok(None),
+        Value::String(s) => {
+            let t = s.trim();
+            if t.is_empty() {
+                Ok(None)
+            } else if t == "Empty" || t == "reactionEmpty" {
+                Ok(Some(Value::String("Empty".to_string())))
+            } else if t == "Paid" || t == "reactionPaid" {
+                Ok(Some(Value::String("Paid".to_string())))
+            } else {
+                Ok(Some(json!({ "Emoji": { "emoticon": t } })))
+            }
+        }
+        Value::Object(obj) => {
+            if obj.contains_key("Emoji") || obj.contains_key("CustomEmoji") {
+                return Ok(Some(Value::Object(obj.clone())));
+            }
+            if obj.contains_key("_") {
+                return Ok(Some(normalize_nested_value_sync(
+                    None,
+                    Value::Object(obj.clone()),
+                    None,
+                    false,
+                )?));
+            }
+            if let Some(doc_val) = obj
+                .get("customEmojiId")
+                .or_else(|| obj.get("custom_emoji_id"))
+                .or_else(|| obj.get("documentId"))
+                .or_else(|| obj.get("document_id"))
+            {
+                let doc_id = coerce_i64_or_zero(Some(doc_val))?;
+                return Ok(Some(json!({ "CustomEmoji": { "document_id": doc_id } })));
+            }
+            if let Some(emo) = obj
+                .get("emoticon")
+                .or_else(|| obj.get("emoji"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return Ok(Some(json!({ "Emoji": { "emoticon": emo } })));
+            }
+            Ok(None)
+        }
+        other => Err(format!("Unsupported Reaction value: {other}")),
+    }
+}
+
+fn build_reaction_list_value(val: &Value) -> Result<Value, String> {
+    match val {
+        Value::Null => Ok(Value::Null),
+        Value::Array(arr) => {
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                if let Some(r) = build_single_reaction_value(item)? {
+                    out.push(r);
+                }
+            }
+            Ok(Value::Array(out))
+        }
+        single => match build_single_reaction_value(single)? {
+            Some(r) => Ok(Value::Array(vec![r])),
+            None => Ok(Value::Array(Vec::new())),
+        },
+    }
+}
+
 /// Pure synchronous normalization entrypoint (used both by unit tests and as the core pass
 /// before optional async peer resolution in `normalize_rpc_params`).
 pub fn normalize_rpc_params_sync(
@@ -930,6 +1524,382 @@ pub fn normalize_rpc_params_sync(
         }
     };
     input_obj.remove("_");
+
+    // Method-specific unpacking and parameter-shape normalization for Tier-4 / CHANNEL_TL_ALIASES
+    match meta.tl_name {
+        "stickers.changeStickerPosition" | "stickers.removeStickerFromSet" => {
+            let missing_sticker = input_obj.get("sticker").is_none_or(Value::is_null);
+            if missing_sticker
+                && (input_obj.contains_key("docId")
+                    || input_obj.contains_key("doc_id")
+                    || input_obj.contains_key("documentId")
+                    || input_obj.contains_key("id"))
+            {
+                let mut doc_obj = Map::new();
+                for k in [
+                    "docId",
+                    "doc_id",
+                    "documentId",
+                    "document_id",
+                    "id",
+                    "accessHash",
+                    "access_hash",
+                    "fileReferenceHex",
+                    "file_reference_hex",
+                    "fileReference",
+                    "file_reference",
+                ] {
+                    if let Some(v) = input_obj.remove(k) {
+                        doc_obj.insert(k.to_string(), v);
+                    }
+                }
+                let built = build_input_document_value(&Value::Object(doc_obj))?;
+                input_obj.insert("sticker".to_string(), built);
+            } else if let Some(s) = input_obj.get("sticker").cloned() {
+                input_obj.insert("sticker".to_string(), build_input_document_value(&s)?);
+            }
+        }
+        "users.getSavedMusicByID" => {
+            if (input_obj.contains_key("userId")
+                || input_obj.contains_key("user_id")
+                || input_obj.contains_key("userIdId"))
+                && input_obj.get("documents").is_none_or(Value::is_null)
+            {
+                if let Some(doc_ids) = input_obj.remove("id") {
+                    let docs = match doc_ids {
+                        Value::Array(arr) => {
+                            let mut out = Vec::with_capacity(arr.len());
+                            for item in arr {
+                                out.push(build_input_document_value(&item)?);
+                            }
+                            Value::Array(out)
+                        }
+                        single => Value::Array(vec![build_input_document_value(&single)?]),
+                    };
+                    input_obj.insert("documents".to_string(), docs);
+                }
+            } else if let Some(docs_val) = input_obj.get("documents").cloned() {
+                let docs = match docs_val {
+                    Value::Array(arr) => {
+                        let mut out = Vec::with_capacity(arr.len());
+                        for item in arr {
+                            out.push(build_input_document_value(&item)?);
+                        }
+                        Value::Array(out)
+                    }
+                    single => Value::Array(vec![build_input_document_value(&single)?]),
+                };
+                input_obj.insert("documents".to_string(), docs);
+            }
+        }
+        "stickers.deleteStickerSet" | "stickers.renameStickerSet" => {
+            let missing_set = input_obj.get("stickerset").is_none_or(Value::is_null);
+            if missing_set
+                && (input_obj.contains_key("setId")
+                    || input_obj.contains_key("set_id")
+                    || input_obj.contains_key("shortName")
+                    || input_obj.contains_key("short_name")
+                    || input_obj.contains_key("id"))
+            {
+                let mut set_obj = Map::new();
+                for k in [
+                    "setId",
+                    "set_id",
+                    "id",
+                    "accessHash",
+                    "access_hash",
+                    "shortName",
+                    "short_name",
+                ] {
+                    if let Some(v) = input_obj.remove(k) {
+                        set_obj.insert(k.to_string(), v);
+                    }
+                }
+                let built = build_input_sticker_set_value(&Value::Object(set_obj))?;
+                input_obj.insert("stickerset".to_string(), built);
+            } else if let Some(ss) = input_obj.get("stickerset").cloned() {
+                input_obj.insert("stickerset".to_string(), build_input_sticker_set_value(&ss)?);
+            }
+        }
+        "stickers.createStickerSet" => {
+            unpack_options_into_map(&mut input_obj);
+            if input_obj.get("user_id").is_none_or(Value::is_null)
+                && input_obj.get("userId").is_none_or(Value::is_null)
+            {
+                input_obj.insert("user_id".to_string(), Value::String("UserSelf".to_string()));
+            }
+            if let Some(thumb) = input_obj.get("thumb").cloned() {
+                if !thumb.is_null() {
+                    input_obj.insert("thumb".to_string(), build_input_document_value(&thumb)?);
+                }
+            }
+            if let Some(stickers_val) = input_obj.get("stickers").cloned() {
+                let items = match stickers_val {
+                    Value::Array(arr) => {
+                        let mut out = Vec::with_capacity(arr.len());
+                        for item in arr {
+                            out.push(build_input_sticker_set_item_value(&item)?);
+                        }
+                        Value::Array(out)
+                    }
+                    single => Value::Array(vec![build_input_sticker_set_item_value(&single)?]),
+                };
+                input_obj.insert("stickers".to_string(), items);
+            }
+        }
+        "stickers.addStickerToSet" => {
+            if let Some(ss) = input_obj.get("stickerset").cloned() {
+                input_obj.insert("stickerset".to_string(), build_input_sticker_set_value(&ss)?);
+            }
+            if let Some(st) = input_obj.get("sticker").cloned() {
+                input_obj.insert("sticker".to_string(), build_input_sticker_set_item_value(&st)?);
+            }
+        }
+        "fragment.getCollectibleInfo" => {
+            if input_obj.get("collectible").is_none_or(Value::is_null) {
+                let mut col_obj = Map::new();
+                let kind_hint = input_obj
+                    .remove("type")
+                    .and_then(|v| v.as_str().map(str::to_string));
+                for k in ["query", "username", "phone"] {
+                    if let Some(v) = input_obj.remove(k) {
+                        col_obj.insert(k.to_string(), v);
+                    }
+                }
+                if let Some(ref k) = kind_hint {
+                    col_obj.insert("type".to_string(), Value::String(k.clone()));
+                }
+                let built = build_input_collectible_value(
+                    &Value::Object(col_obj),
+                    kind_hint.as_deref(),
+                )?;
+                input_obj.insert("collectible".to_string(), built);
+            } else if let Some(col) = input_obj.get("collectible").cloned() {
+                input_obj.insert(
+                    "collectible".to_string(),
+                    build_input_collectible_value(&col, None)?,
+                );
+            }
+        }
+        "account.getNotifySettings" | "account.updateNotifySettings" => {
+            if input_obj.get("peer").is_none_or(Value::is_null) {
+                if let Some(scope_val) = input_obj
+                    .remove("scope")
+                    .or_else(|| input_obj.remove("peerId"))
+                    .or_else(|| input_obj.remove("peer_id"))
+                {
+                    let np = build_input_notify_peer_value(session, &scope_val)?;
+                    input_obj.insert("peer".to_string(), np);
+                }
+            } else if let Some(p) = input_obj.get("peer").cloned() {
+                input_obj.remove("scope");
+                input_obj.remove("peerId");
+                input_obj.remove("peer_id");
+                input_obj.insert(
+                    "peer".to_string(),
+                    build_input_notify_peer_value(session, &p)?,
+                );
+            }
+        }
+        "account.getPasswordSettings" | "account.getTmpPassword" => {
+            if input_obj.get("password").is_none_or(Value::is_null) {
+                if let Some(srp) = input_obj
+                    .remove("passwordSRP")
+                    .or_else(|| input_obj.remove("passwordSrp"))
+                    .or_else(|| input_obj.remove("password_srp"))
+                {
+                    input_obj.insert(
+                        "password".to_string(),
+                        build_input_check_password_srp_value(&srp)?,
+                    );
+                } else {
+                    input_obj.insert(
+                        "password".to_string(),
+                        Value::String("InputCheckPasswordEmpty".to_string()),
+                    );
+                }
+            } else if let Some(pwd) = input_obj.get("password").cloned() {
+                input_obj.insert(
+                    "password".to_string(),
+                    build_input_check_password_srp_value(&pwd)?,
+                );
+            }
+        }
+        "messages.createChat" => {
+            if input_obj.get("users").is_none_or(Value::is_null) {
+                if let Some(uids) = input_obj
+                    .remove("userIds")
+                    .or_else(|| input_obj.remove("user_ids"))
+                {
+                    input_obj.insert("users".to_string(), uids);
+                }
+            }
+        }
+        "messages.deleteParticipantReaction"
+        | "messages.deleteParticipantReactions"
+        | "messages.editChatParticipantRank" => {
+            if input_obj.get("participant").is_none_or(Value::is_null) {
+                if let Some(pid) = input_obj
+                    .remove("participantId")
+                    .or_else(|| input_obj.remove("participant_id"))
+                {
+                    input_obj.insert("participant".to_string(), pid);
+                }
+            }
+        }
+        "messages.editMessage" => {
+            if input_obj.get("id").is_none_or(Value::is_null) {
+                if let Some(mid) = input_obj
+                    .remove("messageId")
+                    .or_else(|| input_obj.remove("message_id"))
+                    .or_else(|| input_obj.remove("msgId"))
+                    .or_else(|| input_obj.remove("msg_id"))
+                {
+                    input_obj.insert("id".to_string(), mid);
+                }
+            }
+            if input_obj.get("message").is_none_or(Value::is_null) {
+                if let Some(txt) = input_obj.remove("text") {
+                    input_obj.insert("message".to_string(), txt);
+                }
+            }
+        }
+        "messages.searchGlobal" => {
+            if input_obj.get("offset_peer").is_none_or(Value::is_null)
+                && input_obj.get("offsetPeer").is_none_or(Value::is_null)
+            {
+                input_obj.insert(
+                    "offset_peer".to_string(),
+                    Value::String("Empty".to_string()),
+                );
+            }
+            if let Some(f) = input_obj.get("filter").cloned() {
+                input_obj.insert("filter".to_string(), build_messages_filter_value(&f)?);
+            } else {
+                input_obj.insert(
+                    "filter".to_string(),
+                    Value::String("InputMessagesFilterEmpty".to_string()),
+                );
+            }
+        }
+        "contacts.setBlocked" => {
+            if input_obj.get("limit").is_none_or(Value::is_null) {
+                input_obj.insert("limit".to_string(), json!(20));
+            }
+        }
+        "toncenter.performApiRequest" => {
+            if input_obj.get("post").is_none_or(Value::is_null) {
+                if let Some(is_post) = input_obj
+                    .remove("isPost")
+                    .or_else(|| input_obj.remove("is_post"))
+                {
+                    input_obj.insert("post".to_string(), is_post);
+                }
+            }
+            if let Some(q) = input_obj.get("query").cloned() {
+                if q.is_object() || q.is_array() {
+                    let s = serde_json::to_string(&q).map_err(|e| e.to_string())?;
+                    input_obj.insert("query".to_string(), Value::String(s));
+                }
+            }
+            if let Some(p) = input_obj.get("payload").cloned() {
+                if p.is_object() || p.is_array() {
+                    let s = serde_json::to_string(&p).map_err(|e| e.to_string())?;
+                    input_obj.insert("payload".to_string(), Value::String(s));
+                }
+            }
+        }
+        "wallet.tonConnectCloseSession" => {
+            if input_obj.get("body").is_none_or(Value::is_null) {
+                if let Some(bh) = input_obj
+                    .remove("bodyHex")
+                    .or_else(|| input_obj.remove("body_hex"))
+                {
+                    input_obj.insert("body".to_string(), bh);
+                }
+            }
+        }
+        "contacts.updateContactNote" => {
+            if let Some(n) = input_obj.get("note").cloned() {
+                input_obj.insert("note".to_string(), build_text_with_entities_value(&n)?);
+            } else {
+                input_obj.insert(
+                    "note".to_string(),
+                    build_text_with_entities_value(&Value::Null)?,
+                );
+            }
+        }
+        "messages.sendReaction" => {
+            if let Some(r) = input_obj.get("reaction").cloned() {
+                input_obj.insert("reaction".to_string(), build_reaction_list_value(&r)?);
+            }
+        }
+        "payments.getStarsTransactions" => {
+            unpack_options_into_map(&mut input_obj);
+            if input_obj.get("peer").is_none_or(Value::is_null) {
+                if let Some(pid) = input_obj
+                    .remove("peerId")
+                    .or_else(|| input_obj.remove("peer_id"))
+                {
+                    if pid.is_null() {
+                        input_obj.insert("peer".to_string(), Value::String("PeerSelf".to_string()));
+                    } else {
+                        input_obj.insert("peer".to_string(), pid);
+                    }
+                } else {
+                    input_obj.insert("peer".to_string(), Value::String("PeerSelf".to_string()));
+                }
+            }
+            if input_obj.get("offset").is_none_or(Value::is_null) {
+                input_obj.insert("offset".to_string(), Value::String(String::new()));
+            }
+            if input_obj.get("limit").is_none_or(Value::is_null) {
+                input_obj.insert("limit".to_string(), json!(50));
+            }
+        }
+        "payments.getStarsStatus" => {
+            if input_obj.get("peer").is_none_or(Value::is_null) {
+                if let Some(pid) = input_obj
+                    .remove("peerId")
+                    .or_else(|| input_obj.remove("peer_id"))
+                {
+                    if pid.is_null() {
+                        input_obj.insert("peer".to_string(), Value::String("PeerSelf".to_string()));
+                    } else {
+                        input_obj.insert("peer".to_string(), pid);
+                    }
+                } else {
+                    input_obj.insert("peer".to_string(), Value::String("PeerSelf".to_string()));
+                }
+            }
+        }
+        "bots.getBotCommands" => {
+            let scope_val = input_obj.get("scope").cloned().unwrap_or(Value::Null);
+            input_obj.insert(
+                "scope".to_string(),
+                build_bot_command_scope_value(session, &scope_val)?,
+            );
+            if input_obj.get("lang_code").is_none_or(Value::is_null)
+                && input_obj.get("langCode").is_none_or(Value::is_null)
+            {
+                input_obj.insert("lang_code".to_string(), Value::String(String::new()));
+            }
+        }
+        "wallet.getUserAddresses" => {
+            if input_obj.get("id").is_none_or(Value::is_null) {
+                if let Some(uids) = input_obj
+                    .remove("userIds")
+                    .or_else(|| input_obj.remove("user_ids"))
+                {
+                    input_obj.insert("id".to_string(), uids);
+                }
+            }
+            if input_obj.get("addresses").is_none_or(Value::is_null) {
+                input_obj.insert("addresses".to_string(), json!([]));
+            }
+        }
+        _ => {}
+    }
 
     let mut spec_by_name: HashMap<&str, &crate::mtproto::raw_rpc::TlParamSpec> = HashMap::new();
     for p in meta.params {
@@ -1165,6 +2135,84 @@ pub async fn normalize_rpc_params(
             ));
         }
     };
+
+    // Unpack method-specific alias keys before async peer resolution so @usernames & uncached IDs resolve via MtprotoPool
+    match meta.tl_name {
+        "messages.createChat" => {
+            if pre_map.get("users").is_none_or(Value::is_null) {
+                if let Some(uids) = pre_map
+                    .remove("userIds")
+                    .or_else(|| pre_map.remove("user_ids"))
+                {
+                    pre_map.insert("users".to_string(), uids);
+                }
+            }
+        }
+        "wallet.getUserAddresses" => {
+            if pre_map.get("id").is_none_or(Value::is_null) {
+                if let Some(uids) = pre_map
+                    .remove("userIds")
+                    .or_else(|| pre_map.remove("user_ids"))
+                {
+                    pre_map.insert("id".to_string(), uids);
+                }
+            }
+        }
+        "messages.deleteParticipantReaction"
+        | "messages.deleteParticipantReactions"
+        | "messages.editChatParticipantRank" => {
+            if pre_map.get("participant").is_none_or(Value::is_null) {
+                if let Some(pid) = pre_map
+                    .remove("participantId")
+                    .or_else(|| pre_map.remove("participant_id"))
+                {
+                    pre_map.insert("participant".to_string(), pid);
+                }
+            }
+        }
+        "users.getSavedMusicByID" => {
+            if (pre_map.contains_key("userId")
+                || pre_map.contains_key("user_id")
+                || pre_map.contains_key("userIdId"))
+                && pre_map.get("documents").is_none_or(Value::is_null)
+            {
+                if let Some(doc_ids) = pre_map.remove("id") {
+                    pre_map.insert("documents".to_string(), doc_ids);
+                }
+            }
+        }
+        "payments.getStarsTransactions" => {
+            unpack_options_into_map(&mut pre_map);
+        }
+        "account.getNotifySettings" | "account.updateNotifySettings" => {
+            for key in ["scope", "peerId", "peer_id", "peer"] {
+                if let Some(Value::String(s)) = pre_map.get(key).cloned() {
+                    let low = s.trim().to_ascii_lowercase();
+                    if !matches!(
+                        low.as_str(),
+                        "" | "default"
+                            | "users"
+                            | "inputnotifyusers"
+                            | "chats"
+                            | "groups"
+                            | "inputnotifychats"
+                            | "broadcasts"
+                            | "channels"
+                            | "inputnotifybroadcasts"
+                    ) {
+                        if let Ok(resolved) =
+                            resolve_peer_value_async(pool, account_id, sess_ref, &Value::String(s), PeerTargetKind::Peer)
+                                .await
+                        {
+                            pre_map.insert("peer".to_string(), json!({ "Peer": { "peer": resolved } }));
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
 
     // Async resolve any @username / uncached top-level peer parameters first
     for p in meta.params {
@@ -1822,5 +2870,379 @@ mod tests {
         )
         .unwrap();
         assert_eq!(norm_fu["id"], json!("UserSelf"));
+    }
+
+    #[test]
+    fn test_tier4_and_channel_tl_aliases_parameter_shapes() {
+        // 1. stickers.changeStickerPosition (docId, accessHash, fileReferenceHex, position -> sticker: InputDocument)
+        let meta = lookup_function_meta("stickers.changeStickerPosition").unwrap();
+        let norm = normalize_rpc_params_sync(
+            None,
+            meta,
+            json!({
+                "docId": "123456789",
+                "accessHash": "987654321",
+                "fileReferenceHex": "deadbeef",
+                "position": 2
+            }),
+        )
+        .unwrap();
+        let parsed: grammers_tl_types::functions::stickers::ChangeStickerPosition =
+            serde_json::from_value(norm).expect("stickers::ChangeStickerPosition");
+        assert_eq!(parsed.position, 2);
+        match parsed.sticker {
+            grammers_tl_types::enums::InputDocument::Document(d) => {
+                assert_eq!(d.id, 123456789);
+                assert_eq!(d.access_hash, 987654321);
+                assert_eq!(d.file_reference, vec![0xde, 0xad, 0xbe, 0xef]);
+            }
+            _ => panic!("Expected InputDocument::Document"),
+        }
+
+        // 2. stickers.removeStickerFromSet
+        let meta = lookup_function_meta("stickers.removeStickerFromSet").unwrap();
+        let norm = normalize_rpc_params_sync(
+            None,
+            meta,
+            json!({
+                "docId": 555,
+                "accessHash": 666,
+                "fileReferenceHex": "0102"
+            }),
+        )
+        .unwrap();
+        let parsed: grammers_tl_types::functions::stickers::RemoveStickerFromSet =
+            serde_json::from_value(norm).expect("stickers::RemoveStickerFromSet");
+        assert!(matches!(
+            parsed.sticker,
+            grammers_tl_types::enums::InputDocument::Document(d) if d.id == 555 && d.file_reference == vec![1, 2]
+        ));
+
+        // 3. users.getSavedMusicByID (userId -> id: InputUser, id -> documents: Vector<InputDocument>)
+        let meta = lookup_function_meta("users.getSavedMusicByID").unwrap();
+        let norm = normalize_rpc_params_sync(
+            None,
+            meta,
+            json!({
+                "userId": "me",
+                "id": ["111", { "docId": "222", "accessHash": "333", "fileReferenceHex": "cafe" }]
+            }),
+        )
+        .unwrap();
+        let parsed: grammers_tl_types::functions::users::GetSavedMusicById =
+            serde_json::from_value(norm).expect("users::GetSavedMusicById");
+        assert!(matches!(parsed.id, grammers_tl_types::enums::InputUser::UserSelf));
+        assert_eq!(parsed.documents.len(), 2);
+
+        // 4. stickers.deleteStickerSet & stickers.renameStickerSet & stickers.createStickerSet
+        let meta = lookup_function_meta("stickers.deleteStickerSet").unwrap();
+        let norm = normalize_rpc_params_sync(
+            None,
+            meta,
+            json!({ "setId": "444", "accessHash": "555" }),
+        )
+        .unwrap();
+        let parsed: grammers_tl_types::functions::stickers::DeleteStickerSet =
+            serde_json::from_value(norm).expect("stickers::DeleteStickerSet");
+        assert!(matches!(
+            parsed.stickerset,
+            grammers_tl_types::enums::InputStickerSet::Id(s) if s.id == 444 && s.access_hash == 555
+        ));
+
+        let meta = lookup_function_meta("stickers.renameStickerSet").unwrap();
+        let norm = normalize_rpc_params_sync(
+            None,
+            meta,
+            json!({ "shortName": "my_pack", "title": "My Pack" }),
+        )
+        .unwrap();
+        let parsed: grammers_tl_types::functions::stickers::RenameStickerSet =
+            serde_json::from_value(norm).expect("stickers::RenameStickerSet");
+        assert_eq!(parsed.title, "My Pack");
+        assert!(matches!(
+            parsed.stickerset,
+            grammers_tl_types::enums::InputStickerSet::ShortName(s) if s.short_name == "my_pack"
+        ));
+
+        let meta = lookup_function_meta("stickers.createStickerSet").unwrap();
+        let norm = normalize_rpc_params_sync(
+            None,
+            meta,
+            json!({
+                "title": "Pack Title",
+                "shortName": "pack_by_bot",
+                "stickers": [{ "docId": "101", "accessHash": "202", "emoji": "🔥" }],
+                "options": { "emojis": true, "software": "Guidegram" }
+            }),
+        )
+        .unwrap();
+        let parsed: grammers_tl_types::functions::stickers::CreateStickerSet =
+            serde_json::from_value(norm).expect("stickers::CreateStickerSet");
+        assert!(parsed.emojis);
+        assert_eq!(parsed.software.as_deref(), Some("Guidegram"));
+        assert!(matches!(parsed.user_id, grammers_tl_types::enums::InputUser::UserSelf));
+        assert_eq!(parsed.stickers.len(), 1);
+
+        // 5. fragment.getCollectibleInfo (type + query -> InputCollectible)
+        let meta = lookup_function_meta("fragment.getCollectibleInfo").unwrap();
+        let norm_u = normalize_rpc_params_sync(
+            None,
+            meta,
+            json!({ "query": "@durov", "type": "username" }),
+        )
+        .unwrap();
+        let parsed_u: grammers_tl_types::functions::fragment::GetCollectibleInfo =
+            serde_json::from_value(norm_u).expect("fragment::GetCollectibleInfo username");
+        assert!(matches!(
+            parsed_u.collectible,
+            grammers_tl_types::enums::InputCollectible::Username(u) if u.username == "durov"
+        ));
+        let norm_p = normalize_rpc_params_sync(
+            None,
+            meta,
+            json!({ "query": "+88800001234", "type": "phone" }),
+        )
+        .unwrap();
+        let parsed_p: grammers_tl_types::functions::fragment::GetCollectibleInfo =
+            serde_json::from_value(norm_p).expect("fragment::GetCollectibleInfo phone");
+        assert!(matches!(
+            parsed_p.collectible,
+            grammers_tl_types::enums::InputCollectible::Phone(p) if p.phone == "+88800001234"
+        ));
+
+        // 6. account.getNotifySettings (scope / peerId -> InputNotifyPeer)
+        let meta = lookup_function_meta("account.getNotifySettings").unwrap();
+        let norm_n1 = normalize_rpc_params_sync(None, meta, json!({ "scope": "broadcasts" })).unwrap();
+        let p_n1: grammers_tl_types::functions::account::GetNotifySettings =
+            serde_json::from_value(norm_n1).expect("GetNotifySettings broadcasts");
+        assert!(matches!(
+            p_n1.peer,
+            grammers_tl_types::enums::InputNotifyPeer::InputNotifyBroadcasts
+        ));
+        let norm_n2 = normalize_rpc_params_sync(None, meta, json!({ "peerId": "me" })).unwrap();
+        let p_n2: grammers_tl_types::functions::account::GetNotifySettings =
+            serde_json::from_value(norm_n2).expect("GetNotifySettings peerId");
+        assert!(matches!(
+            p_n2.peer,
+            grammers_tl_types::enums::InputNotifyPeer::Peer(_)
+        ));
+
+        // 7. account.getPasswordSettings & account.getTmpPassword
+        let meta = lookup_function_meta("account.getPasswordSettings").unwrap();
+        let norm = normalize_rpc_params_sync(None, meta, json!({})).unwrap();
+        let parsed: grammers_tl_types::functions::account::GetPasswordSettings =
+            serde_json::from_value(norm).expect("account::GetPasswordSettings");
+        assert!(matches!(
+            parsed.password,
+            grammers_tl_types::enums::InputCheckPasswordSrp::InputCheckPasswordEmpty
+        ));
+
+        let meta = lookup_function_meta("account.getTmpPassword").unwrap();
+        let norm = normalize_rpc_params_sync(
+            None,
+            meta,
+            json!({ "passwordSRP": { "srpId": "42", "A": "0102", "M1": "0304" }, "period": 300 }),
+        )
+        .unwrap();
+        let parsed: grammers_tl_types::functions::account::GetTmpPassword =
+            serde_json::from_value(norm).expect("account::GetTmpPassword");
+        assert_eq!(parsed.period, 300);
+        assert!(matches!(
+            parsed.password,
+            grammers_tl_types::enums::InputCheckPasswordSrp::Srp(s) if s.srp_id == 42 && s.a == vec![1, 2] && s.m1 == vec![3, 4]
+        ));
+
+        // 8. messages.createChat (userIds -> users: Vector<InputUser>)
+        let meta = lookup_function_meta("messages.createChat").unwrap();
+        let norm = normalize_rpc_params_sync(
+            None,
+            meta,
+            json!({ "userIds": ["me"], "title": "Test Group", "ttlPeriod": 86400 }),
+        )
+        .unwrap();
+        let parsed: grammers_tl_types::functions::messages::CreateChat =
+            serde_json::from_value(norm).expect("messages::CreateChat");
+        assert_eq!(parsed.title, "Test Group");
+        assert_eq!(parsed.users.len(), 1);
+        assert_eq!(parsed.ttl_period, Some(86400));
+
+        // 9. deleteParticipantReaction, deleteParticipantReactions, editChatParticipantRank (participantId -> participant)
+        let meta = lookup_function_meta("messages.deleteParticipantReaction").unwrap();
+        let norm = normalize_rpc_params_sync(
+            None,
+            meta,
+            json!({ "peerId": "me", "msgId": 10, "participantId": "me" }),
+        )
+        .unwrap();
+        let parsed: grammers_tl_types::functions::messages::DeleteParticipantReaction =
+            serde_json::from_value(norm).expect("messages::DeleteParticipantReaction");
+        assert_eq!(parsed.msg_id, 10);
+
+        let meta = lookup_function_meta("messages.deleteParticipantReactions").unwrap();
+        let norm = normalize_rpc_params_sync(
+            None,
+            meta,
+            json!({ "peerId": "me", "participantId": "me" }),
+        )
+        .unwrap();
+        let _parsed: grammers_tl_types::functions::messages::DeleteParticipantReactions =
+            serde_json::from_value(norm).expect("messages::DeleteParticipantReactions");
+
+        let meta = lookup_function_meta("messages.editChatParticipantRank").unwrap();
+        let norm = normalize_rpc_params_sync(
+            None,
+            meta,
+            json!({ "peerId": "me", "participantId": "me", "rank": "Architect" }),
+        )
+        .unwrap();
+        let parsed: grammers_tl_types::functions::messages::EditChatParticipantRank =
+            serde_json::from_value(norm).expect("messages::EditChatParticipantRank");
+        assert_eq!(parsed.rank, "Architect");
+
+        // 10. messages.editMessage (chatId -> peer, messageId -> id, text -> message)
+        let meta = lookup_function_meta("messages.editMessage").unwrap();
+        let norm = normalize_rpc_params_sync(
+            None,
+            meta,
+            json!({ "chatId": "me", "messageId": 77, "text": "Updated text" }),
+        )
+        .unwrap();
+        let parsed: grammers_tl_types::functions::messages::EditMessage =
+            serde_json::from_value(norm).expect("messages::EditMessage");
+        assert_eq!(parsed.id, 77);
+        assert_eq!(parsed.message.as_deref(), Some("Updated text"));
+
+        // 11. messages.searchGlobal (default offset_peer: Empty + string filter)
+        let meta = lookup_function_meta("messages.searchGlobal").unwrap();
+        let norm = normalize_rpc_params_sync(
+            None,
+            meta,
+            json!({ "q": "rust", "filter": "photos", "minDate": 0, "maxDate": 0, "offsetRate": 0, "offsetId": 0, "limit": 20 }),
+        )
+        .unwrap();
+        let parsed: grammers_tl_types::functions::messages::SearchGlobal =
+            serde_json::from_value(norm).expect("messages::SearchGlobal");
+        assert!(matches!(
+            parsed.offset_peer,
+            grammers_tl_types::enums::InputPeer::Empty
+        ));
+        assert!(matches!(
+            parsed.filter,
+            grammers_tl_types::enums::MessagesFilter::InputMessagesFilterPhotos
+        ));
+
+        // 12. contacts.setBlocked (default limit: 20)
+        let meta = lookup_function_meta("contacts.setBlocked").unwrap();
+        let norm = normalize_rpc_params_sync(
+            None,
+            meta,
+            json!({ "id": ["me"], "myStoriesFrom": false }),
+        )
+        .unwrap();
+        let parsed: grammers_tl_types::functions::contacts::SetBlocked =
+            serde_json::from_value(norm).expect("contacts::SetBlocked");
+        assert_eq!(parsed.limit, 20);
+        assert_eq!(parsed.id.len(), 1);
+
+        // 13. toncenter.performApiRequest (isPost -> post, object query/payload -> JSON string)
+        let meta = lookup_function_meta("toncenter.performApiRequest").unwrap();
+        let norm = normalize_rpc_params_sync(
+            None,
+            meta,
+            json!({ "endpoint": "/getAddressInformation", "isPost": true, "query": { "address": "EQ..." }, "payload": { "ok": 1 } }),
+        )
+        .unwrap();
+        let parsed: grammers_tl_types::functions::toncenter::PerformApiRequest =
+            serde_json::from_value(norm).expect("toncenter::PerformApiRequest");
+        assert!(parsed.post);
+        assert!(parsed.query.as_deref().unwrap().contains("EQ..."));
+        assert!(parsed.payload.as_deref().unwrap().contains("ok"));
+
+        // 14. wallet.tonConnectCloseSession (bodyHex -> body: bytes)
+        let meta = lookup_function_meta("wallet.tonConnectCloseSession").unwrap();
+        let norm = normalize_rpc_params_sync(
+            None,
+            meta,
+            json!({ "sessionId": "9001", "bodyHex": "deadbeef" }),
+        )
+        .unwrap();
+        let parsed: grammers_tl_types::functions::wallet::TonConnectCloseSession =
+            serde_json::from_value(norm).expect("wallet::TonConnectCloseSession");
+        assert_eq!(parsed.session_id, 9001);
+        assert_eq!(parsed.body, Some(vec![0xde, 0xad, 0xbe, 0xef]));
+
+        // 15. contacts.updateContactNote (string note -> TextWithEntities)
+        let meta = lookup_function_meta("contacts.updateContactNote").unwrap();
+        let norm = normalize_rpc_params_sync(
+            None,
+            meta,
+            json!({ "userId": "me", "note": "Colleague" }),
+        )
+        .unwrap();
+        let parsed: grammers_tl_types::functions::contacts::UpdateContactNote =
+            serde_json::from_value(norm).expect("contacts::UpdateContactNote");
+        match parsed.note {
+            grammers_tl_types::enums::TextWithEntities::Entities(t) => {
+                assert_eq!(t.text, "Colleague");
+                assert!(t.entities.is_empty());
+            }
+        }
+
+        // 16. messages.sendReaction (string reaction -> Vector<Reaction>)
+        let meta = lookup_function_meta("messages.sendReaction").unwrap();
+        let norm = normalize_rpc_params_sync(
+            None,
+            meta,
+            json!({ "peerId": "me", "msgId": 5, "reaction": "🔥", "big": true, "addToRecent": true }),
+        )
+        .unwrap();
+        let parsed: grammers_tl_types::functions::messages::SendReaction =
+            serde_json::from_value(norm).expect("messages::SendReaction");
+        assert!(parsed.big);
+        assert_eq!(parsed.reaction.as_ref().map(|v| v.len()), Some(1));
+
+        // 17. payments.getStarsTransactions (options unpacking + default peer: PeerSelf)
+        let meta = lookup_function_meta("payments.getStarsTransactions").unwrap();
+        let norm = normalize_rpc_params_sync(
+            None,
+            meta,
+            json!({ "offset": "", "limit": 25, "options": { "inbound": true, "ton": true } }),
+        )
+        .unwrap();
+        let parsed: grammers_tl_types::functions::payments::GetStarsTransactions =
+            serde_json::from_value(norm).expect("payments::GetStarsTransactions");
+        assert!(parsed.inbound);
+        assert!(parsed.ton);
+        assert_eq!(parsed.limit, 25);
+        assert!(matches!(parsed.peer, grammers_tl_types::enums::InputPeer::PeerSelf));
+
+        // 18. payments.getStarsStatus (default peer: PeerSelf)
+        let meta = lookup_function_meta("payments.getStarsStatus").unwrap();
+        let norm = normalize_rpc_params_sync(None, meta, json!({})).unwrap();
+        let parsed: grammers_tl_types::functions::payments::GetStarsStatus =
+            serde_json::from_value(norm).expect("payments::GetStarsStatus");
+        assert!(matches!(parsed.peer, grammers_tl_types::enums::InputPeer::PeerSelf));
+
+        // 19. bots.getBotCommands (scope: null / "default" -> BotCommandScope::Default)
+        let meta = lookup_function_meta("bots.getBotCommands").unwrap();
+        let norm = normalize_rpc_params_sync(None, meta, json!({ "scope": null, "langCode": "en" })).unwrap();
+        let parsed: grammers_tl_types::functions::bots::GetBotCommands =
+            serde_json::from_value(norm).expect("bots::GetBotCommands");
+        assert!(matches!(parsed.scope, grammers_tl_types::enums::BotCommandScope::Default));
+        assert_eq!(parsed.lang_code, "en");
+
+        // 20. wallet.getUserAddresses (userIds -> id: Vector<InputUser>)
+        let meta = lookup_function_meta("wallet.getUserAddresses").unwrap();
+        let norm = normalize_rpc_params_sync(
+            None,
+            meta,
+            json!({ "userIds": ["me"], "addresses": ["EQ123"], "force": true }),
+        )
+        .unwrap();
+        let parsed: grammers_tl_types::functions::wallet::GetUserAddresses =
+            serde_json::from_value(norm).expect("wallet::GetUserAddresses");
+        assert!(parsed.force);
+        assert_eq!(parsed.id.len(), 1);
+        assert_eq!(parsed.addresses, vec!["EQ123"]);
     }
 }

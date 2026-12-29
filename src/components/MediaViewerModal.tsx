@@ -24,6 +24,7 @@ import { copyImageToClipboard } from '../utils/clipboard'
 import { isRTL } from '../utils/textUtils'
 import { Avatar } from './Avatar'
 import { SmartContextMenu } from './SmartContextMenu'
+import { isPlatformMediaUrl } from '../platform/transport'
 
 export interface MediaViewerModalProps {
   isOpen: boolean
@@ -197,7 +198,7 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
         showToast(t('chat.preparing_save') || 'Preparing download...')
         const defaultName = `photo_${Date.now()}.jpg`
         const res = await window.guidegram.saveImageToFile({
-          filePath: url.startsWith('guidegram-media://') || url.includes(':\\') || url.startsWith('/') ? url : undefined,
+          filePath: isPlatformMediaUrl(url) || url.includes(':\\') || url.startsWith('/') ? url : undefined,
           dataUrl: url.startsWith('data:') ? url : undefined,
           defaultName,
         })

@@ -36,13 +36,14 @@ import {
   CustomEmojiPayload,
   MessageItem,
   InlineButton,
-} from '../../../electron/telegram/types'
+} from '../../types/telegramTypes'
 import { isRTL, detectTextDirection } from '../../utils/textUtils'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { safeOpenExternalUrl, normalizeExternalUrl } from '../../utils/telegramLink'
 import { SpoilerNoiseOverlay } from '../effects/SpoilerNoiseOverlay'
 import { FlagText } from '../common/FlagText'
 import { RichButtonElement, RichTextNodesView } from './RichMessageNodes'
+import { toPlatformMediaUrl } from '../../platform/transport'
 import {
   parseRichMessage,
   buildEntitySegments,
@@ -970,7 +971,11 @@ export const PageBlockPhotoView: React.FC<{
   const [lightboxOpen, setLightboxOpen] = useState(false)
   const [imgError, setImgError] = useState(false)
 
-  const photoSrc = block.url || (block.photoId ? `telegram-photo://${block.photoId}` : '')
+  const photoSrc = block.url
+    ? toPlatformMediaUrl(block.url)
+    : block.photoId
+    ? toPlatformMediaUrl(`telegram-photo://${block.photoId}`)
+    : ''
 
   useEffect(() => {
     setImgError(false)

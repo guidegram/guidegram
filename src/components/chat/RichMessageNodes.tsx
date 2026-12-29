@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react'
 import { Copy, Check, ExternalLink, Loader2 } from 'lucide-react'
-import type { InlineButton, RichTextNode } from '../../../electron/telegram/types'
+import type { InlineButton, RichTextNode } from '../../types/telegramTypes'
 import { isRTL } from '../../utils/textUtils'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { safeOpenExternalUrl, normalizeExternalUrl } from '../../utils/telegramLink'

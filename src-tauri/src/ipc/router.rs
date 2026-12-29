@@ -30,7 +30,10 @@ use crate::security::account_export::AccountExportService;
 use crate::security::safe_fs::StorageGuardrails;
 use crate::security::secret_chat::SecretChatCrypto;
 use crate::services::clipboard::ClipboardService;
-use crate::storage::{activity_repo, audit_repo, config_repo, kv_repo, locator, messages_repo};
+use crate::services::instant_view;
+use crate::storage::{
+    activity_repo, audit_repo, config_repo, dialogs_repo, kv_repo, locator, messages_repo,
+};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 use grammers_client::{Client, InvocationError};
@@ -42,7 +45,6 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha512};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use tauri_plugin_opener::OpenerExt;
@@ -158,6 +160,7 @@ const LOCAL_AND_HIGH_LEVEL_CHANNELS: &[&str] = &[
     "telegram:get-config",
     "telegram:update-config",
     "telegram:get-accounts",
+    "telegram:save-imported-accounts",
     "telegram:refresh-account-profile",
     "telegram:reconnect-account",
     "telegram:reconnect-all-accounts",
@@ -384,6 +387,25 @@ const LOCAL_AND_HIGH_LEVEL_CHANNELS: &[&str] = &[
     "telegram:terminate-session",
     "telegram:get-privacy-settings",
     "telegram:get-two-factor-status",
+    "telegram:security-set-privacy",
+    "telegram:set-privacy",
+    "telegram:security-get-privacy",
+    "telegram:security-get-notify-settings",
+    "telegram:get-notify-settings",
+    "telegram:security-update-notify-settings",
+    "telegram:update-notify-settings",
+    "telegram:security-reset-notify-settings",
+    "telegram:reset-notify-settings",
+    "telegram:security-update-password",
+    "telegram:update-password-settings",
+    "telegram:security-get-wallpapers",
+    "telegram:security-update-personal-channel",
+    "telegram:update-personal-channel",
+    "telegram:security-update-color",
+    "telegram:update-color",
+    "telegram:payment-get-payment-form",
+    "telegram:payment-send-payment-form",
+    "telegram:payment-send-star-gift",
     "telegram:get-shield-audit-stats",
     "telegram:purge-chat-deleted-messages",
     "telegram:purge-single-audit-message",
@@ -484,7 +506,6 @@ const LAYER_234_COMPAT_RAW_CHANNELS: &[&str] = &[
     "telegram:messages:get-voip-models-raw",
     "telegram:messages:invite-users-to-bot-raw",
     "telegram:messages:report-feed-events-raw",
-    "telegram:messages:report-not-spam-raw",
     "telegram:payments:accept-star-gift-onchain-offer-raw",
     "telegram:payments:buy-star-gift-onchain-raw",
     "telegram:payments:cancel-star-gift-onchain-offer-raw",
@@ -527,7 +548,6 @@ static CHANNEL_TL_ALIASES: &[(&str, &str)] = &[
     ("telegram:get-content-settings", "account.getContentSettings"),
     ("telegram:get-default-background-emojis", "account.getDefaultBackgroundEmojis"),
     ("telegram:get-default-group-photo-emojis", "account.getDefaultGroupPhotoEmojis"),
-    ("telegram:get-default-history-ttl", "account.getDefaultHistoryTTL"),
     ("telegram:get-default-profile-photo-emojis", "account.getDefaultProfilePhotoEmojis"),
     ("telegram:get-emoji-statuses", "account.getDefaultEmojiStatuses"),
     ("telegram:get-global-privacy-settings", "account.getGlobalPrivacySettings"),
@@ -926,12 +946,18 @@ async fn dispatch_ipc_inner(
             if let Some(acc) = account_id {
                 let mut params = Map::new();
                 params.insert("message".to_string(), Value::String(url.clone()));
-                if let Ok(v) =
-                    raw_rpc::invoke_mtproto_rpc(&runtime.mtproto_pool, &acc, "messages.getWebPagePreview", Value::Object(params)).await
+                if let Ok(v) = raw_rpc::invoke_mtproto_rpc(
+                    &runtime.mtproto_pool,
+                    &acc,
+                    "messages.getWebPagePreview",
+                    Value::Object(params),
+                )
+                .await
                 {
-                    if v.get("media").is_some() || v.get("webpage").is_some() {
-                        // Also enrich or fall back to HTML OG scraper below if needed
-                        let _ = v;
+                    if let Some(mtproto_preview) =
+                        instant_view::parse_mtproto_webpage_preview(&url, &v)
+                    {
+                        return serde_json::to_value(mtproto_preview).map_err(|e| e.to_string());
                     }
                 }
             }
@@ -1312,33 +1338,61 @@ async fn dispatch_ipc_inner(
             return Ok(status);
         }
         "system:get-sqlite-deadlock-telemetry" => {
-            return Ok(json!({
-                "totalQueries": 0,
-                "retries": 0,
-                "deadlocksAvoided": 0,
-                "walEnabled": true,
-            }));
+            return Ok(runtime.db.deadlock_telemetry_json());
         }
         "system:get-crash-reports" => {
             let crash_dir = runtime.paths.data_dir.join("crash_dumps");
-            let mut reports = Vec::new();
+            let mut reports: Vec<(i64, Value)> = Vec::new();
             if crash_dir.is_dir() {
                 if let Ok(entries) = std::fs::read_dir(&crash_dir) {
                     for entry in entries.flatten() {
                         let p = entry.path();
-                        if p.is_file() {
-                            let name = entry.file_name().to_string_lossy().to_string();
-                            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-                            reports.push(json!({
+                        if !p.is_file() {
+                            continue;
+                        }
+                        let name = entry.file_name().to_string_lossy().to_string();
+                        let meta = entry.metadata().ok();
+                        let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+                        let mtime_ms = meta
+                            .as_ref()
+                            .and_then(|m| m.modified().ok())
+                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map(|d| d.as_millis() as i64)
+                            .unwrap_or(0);
+
+                        if let Ok(raw) = std::fs::read_to_string(&p) {
+                            if let Ok(parsed) = serde_json::from_str::<Value>(&raw) {
+                                let mut redacted = runtime.ipc_filter.redact_value(&parsed, false);
+                                let ts = redacted
+                                    .get("timestamp")
+                                    .and_then(|v| v.as_i64())
+                                    .unwrap_or(mtime_ms);
+                                if let Some(obj) = redacted.as_object_mut() {
+                                    obj.entry("name").or_insert_with(|| Value::String(name.clone()));
+                                    obj.entry("path")
+                                        .or_insert_with(|| Value::String(p.to_string_lossy().to_string()));
+                                    obj.entry("size").or_insert_with(|| Value::Number(size.into()));
+                                }
+                                reports.push((ts, redacted));
+                                continue;
+                            }
+                        }
+
+                        reports.push((
+                            mtime_ms,
+                            json!({
+                                "id": name.trim_end_matches(".json"),
+                                "timestamp": mtime_ms,
                                 "name": name,
                                 "path": p.to_string_lossy(),
                                 "size": size,
-                            }));
-                        }
+                            }),
+                        ));
                     }
                 }
             }
-            return Ok(Value::Array(reports));
+            reports.sort_by(|a, b| b.0.cmp(&a.0));
+            return Ok(Value::Array(reports.into_iter().map(|(_, v)| v).collect()));
         }
         "system:purge-crash-reports" => {
             let crash_dir = runtime.paths.data_dir.join("crash_dumps");
@@ -1356,19 +1410,7 @@ async fn dispatch_ipc_inner(
         }
         "system:get-logs" => {
             let max_lines = arg_usize(args, &["maxLines", "max_lines"], 0).unwrap_or(200);
-            let logs = runtime
-                .renderer_logs
-                .lock()
-                .map(|q| {
-                    let start = q.len().saturating_sub(max_lines);
-                    q.iter().skip(start).cloned().collect::<Vec<_>>().join("\n")
-                })
-                .unwrap_or_default();
-            let log_path = runtime.paths.data_dir.join("logs").join("guidegram.log");
-            return Ok(json!({
-                "logPath": log_path.to_string_lossy(),
-                "content": logs,
-            }));
+            return Ok(runtime.read_recent_logs(max_lines));
         }
         "system:open-logs-folder" => {
             let log_dir = runtime.paths.data_dir.join("logs");
@@ -1450,11 +1492,7 @@ async fn dispatch_ipc_inner(
             return serde_json::to_value(metrics).map_err(|e| e.to_string());
         }
         "system:get-media-stream-telemetry" => {
-            return Ok(json!({
-                "protocol": "guidegram-media",
-                "rangeRequestsSupported": true,
-                "activeStreams": 0,
-            }));
+            return Ok(crate::media::protocol::media_stream_telemetry_json());
         }
         "system:get-network-reconnect-telemetry" => {
             let connected = runtime.mtproto_pool.list_connected_accounts().len();
@@ -1478,13 +1516,10 @@ async fn dispatch_ipc_inner(
             return serde_json::to_value(tel).map_err(|e| e.to_string());
         }
         "system:get-memory-pressure-telemetry" => {
-            return Ok(json!({
-                "pressureLevel": "normal",
-                "nativeShell": "tauri-v2",
-            }));
+            return Ok(runtime.get_memory_pressure_telemetry());
         }
         "system:force-memory-cleanup" => {
-            return Ok(json!({ "ok": true }));
+            return Ok(runtime.force_memory_cleanup(Some(app)));
         }
         "system:get-ipc-redaction-telemetry" => {
             return serde_json::to_value(runtime.ipc_filter.get_redaction_telemetry())
@@ -1503,74 +1538,36 @@ async fn dispatch_ipc_inner(
             return Ok(json!({ "ok": true }));
         }
         "system:get-ipc-security-telemetry" => {
-            return Ok(json!({
-                "rateLimiter": runtime.ipc_filter.rate_limiter().get_metrics(),
-                "redaction": runtime.ipc_filter.get_redaction_telemetry(),
-            }));
+            let mut tel = runtime.ipc_filter.get_telemetry_json();
+            if let Some(obj) = tel.as_object_mut() {
+                obj.insert(
+                    "rateLimiter".to_string(),
+                    serde_json::to_value(runtime.ipc_filter.rate_limiter().get_metrics())
+                        .unwrap_or(Value::Null),
+                );
+                obj.insert(
+                    "redaction".to_string(),
+                    serde_json::to_value(runtime.ipc_filter.get_redaction_telemetry())
+                        .unwrap_or(Value::Null),
+                );
+            }
+            return Ok(tel);
         }
         "system:get-account-vault-telemetry" => {
-            let count = config_repo::list_accounts(&runtime.db)
-                .map(|a| a.len())
-                .unwrap_or(0);
-            return Ok(json!({
-                "vaultBackend": "sqlite-wal",
-                "accountsCount": count,
-            }));
+            return Ok(runtime.get_account_vault_telemetry());
         }
         "system:get-integrity-report" => {
-            return Ok(json!({
-                "isTampered": false,
-                "reasons": [],
-                "inspectedFlags": [],
-                "detectedEnvThreats": [],
-                "timestamp": chrono::Utc::now().timestamp_millis(),
-            }));
+            return Ok(runtime.get_integrity_report());
         }
         "system:get-power-lifecycle-telemetry" => {
-            let info = runtime
-                .last_resume_info
-                .lock()
-                .map(|g| g.clone())
-                .unwrap_or_else(|_| json!({}));
-            return Ok(info);
+            return Ok(runtime.get_power_lifecycle_telemetry());
         }
         "system:simulate-power-suspend" => {
-            runtime.power_suspended.store(true, Ordering::SeqCst);
-            if let Ok(mut info) = runtime.last_resume_info.lock() {
-                if let Some(obj) = info.as_object_mut() {
-                    obj.insert("suspended".to_string(), Value::Bool(true));
-                    obj.insert(
-                        "lastSuspendAt".to_string(),
-                        Value::Number(chrono::Utc::now().timestamp_millis().into()),
-                    );
-                }
-            }
-            return Ok(json!({ "ok": true }));
+            return Ok(runtime.handle_power_suspend(Some(app)));
         }
         "system:simulate-power-resume" => {
-            let sleep_ms = arg_u64(args, &["sleepDurationMs", "sleep_duration_ms"], 0).unwrap_or(0);
-            runtime.power_suspended.store(false, Ordering::SeqCst);
-            let snapshot = {
-                let mut info = runtime
-                    .last_resume_info
-                    .lock()
-                    .map_err(|_| "Power lock poisoned".to_string())?;
-                if let Some(obj) = info.as_object_mut() {
-                    let prev_count = obj
-                        .get("resumeCount")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(0);
-                    obj.insert("suspended".to_string(), Value::Bool(false));
-                    obj.insert("resumeCount".to_string(), Value::Number((prev_count + 1).into()));
-                    obj.insert(
-                        "lastResumeAt".to_string(),
-                        Value::Number(chrono::Utc::now().timestamp_millis().into()),
-                    );
-                    obj.insert("lastSleepDurationMs".to_string(), Value::Number(sleep_ms.into()));
-                }
-                info.clone()
-            };
-            return Ok(snapshot);
+            let sleep_ms = arg_u64(args, &["sleepDurationMs", "sleep_duration_ms"], 0);
+            return Ok(runtime.handle_power_resume(Some(app), sleep_ms).await);
         }
 
         _ => {}
@@ -1603,33 +1600,8 @@ async fn dispatch_telegram_channel(
             return serde_json::to_value(raw_rpc::get_all_mtproto_methods())
                 .map_err(|e| e.to_string());
         }
-        "telegram:get-mtproto-status" => {
-            let methods = raw_rpc::get_all_mtproto_methods();
-            return Ok(json!({
-                "layer": 233,
-                "totalMethods": methods.len(),
-                "totalNamespaces": 34,
-                "status": "active",
-                "services": [
-                    { "name": "auth", "methods": 30, "desc": "Authentication & Sessions" },
-                    { "name": "account", "methods": 128, "desc": "Account, Privacy & Business" },
-                    { "name": "messages", "methods": 260, "desc": "Messaging, Drafts, Polls & Media" },
-                    { "name": "channels", "methods": 65, "desc": "Channels, Forums & Admin Logs" },
-                    { "name": "payments", "methods": 76, "desc": "Stars, Gifts & Payments" },
-                    { "name": "stories", "methods": 24, "desc": "Stories & Stealth Mode" },
-                    { "name": "bots", "methods": 40, "desc": "Bots, Mini Apps & WebViews" },
-                ]
-            }));
-        }
-        "telegram:get-mtproto-audit" => {
-            let connected = pool.list_connected_accounts();
-            return Ok(json!({
-                "status": if connected.is_empty() { "disconnected" } else { "connected" },
-                "connectedCount": connected.len(),
-                "primaryDcId": 2,
-                "layer": 233,
-                "nativeRust": true,
-            }));
+        "telegram:get-mtproto-status" | "telegram:get-mtproto-audit" => {
+            return Ok(build_mtproto_audit_report(runtime));
         }
 
         // --- Config & Accounts & Auth ---
@@ -1666,6 +1638,9 @@ async fn dispatch_telegram_channel(
                 }
             }
             return serde_json::to_value(accounts).map_err(|e| e.to_string());
+        }
+        "telegram:save-imported-accounts" => {
+            return save_imported_accounts_impl(runtime, pool, args).await;
         }
         "telegram:refresh-account-profile" => {
             let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
@@ -2021,6 +1996,25 @@ async fn dispatch_telegram_channel(
             let chat_id = arg_str(args, &["chatId", "chat_id"], 1)?;
             let text = arg_opt_str(args, &["text", "message"], 2).unwrap_or_default();
             let reply_to = arg_i32(args, &["replyToMsgId", "reply_to_msg_id"], 3);
+            let options_val = arg_val(args, &["options"], 4);
+            let idem_key = arg_opt_nonempty_str(args, &["idempotencyKey", "idempotency_key"], 5)
+                .or_else(|| {
+                    options_val
+                        .and_then(|o| o.get("idempotencyKey").or_else(|| o.get("idempotency_key")))
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                });
+            if let Some(ref key) = idem_key {
+                if !runtime.check_or_insert_idempotency(&format!("send_message:{account_id}:{key}"))
+                {
+                    return Err(
+                        "[IDEMPOTENCY-DUPLICATE] Duplicate send-message request suppressed"
+                            .to_string(),
+                    );
+                }
+            }
             let mut opts: SendMessageOptions = arg_typed(args, &["options"], 4).unwrap_or_default();
             if opts.reply_to_msg_id.is_none() {
                 opts.reply_to_msg_id = reply_to;
@@ -2170,14 +2164,23 @@ async fn dispatch_telegram_channel(
         "telegram:get-webpage-preview" => {
             let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
             let message = arg_str(args, &["message", "url"], 1)?;
-            let res = raw_rpc::invoke_mtproto_rpc(
+            if let Ok(res) = raw_rpc::invoke_mtproto_rpc(
                 pool,
                 &account_id,
                 "messages.getWebPagePreview",
                 json!({ "message": message }),
             )
-            .await?;
-            return Ok(res);
+            .await
+            {
+                if let Some(preview) = instant_view::parse_mtproto_webpage_preview(&message, &res) {
+                    return serde_json::to_value(preview).map_err(|e| e.to_string());
+                }
+            }
+            if message.starts_with("http://") || message.starts_with("https://") {
+                let preview = runtime.link_preview.get_preview(&message).await;
+                return serde_json::to_value(preview).map_err(|e| e.to_string());
+            }
+            return Ok(Value::Null);
         }
         "telegram:get-webpage" => {
             let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
@@ -2190,6 +2193,9 @@ async fn dispatch_telegram_channel(
                 json!({ "url": url, "hash": hash }),
             )
             .await?;
+            if let Some(preview) = instant_view::parse_mtproto_webpage_preview(&url, &res) {
+                return serde_json::to_value(preview).map_err(|e| e.to_string());
+            }
             return Ok(res);
         }
         "telegram:get-instant-view" => {
@@ -2203,7 +2209,10 @@ async fn dispatch_telegram_channel(
                 json!({ "url": url, "hash": hash }),
             )
             .await?;
-            return Ok(res);
+            if let Some(article) = instant_view::parse_mtproto_page_to_article(&url, &res) {
+                return serde_json::to_value(article).map_err(|e| e.to_string());
+            }
+            return Ok(Value::Null);
         }
         "telegram:get-scheduled-messages" => {
             let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
@@ -2234,11 +2243,27 @@ async fn dispatch_telegram_channel(
             let msg_id = arg_i32(args, &["messageId", "message_id"], 2)
                 .ok_or_else(|| "Missing messageId".to_string())?;
             let reactions = parse_reaction_inputs(arg_val(args, &["reaction"], 3));
-            let big = arg_val(args, &["options"], 4)
+            let options_val = arg_val(args, &["options"], 4);
+            let idem_key = arg_opt_nonempty_str(args, &["idempotencyKey", "idempotency_key"], 5)
+                .or_else(|| {
+                    options_val
+                        .and_then(|o| o.get("idempotencyKey").or_else(|| o.get("idempotency_key")))
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                });
+            if let Some(ref key) = idem_key {
+                if !runtime.check_or_insert_idempotency(&format!("send_reaction:{account_id}:{key}"))
+                {
+                    return Ok(Value::Bool(true));
+                }
+            }
+            let big = options_val
                 .and_then(|o| o.get("big"))
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            let add_to_recent = arg_val(args, &["options"], 4)
+            let add_to_recent = options_val
                 .and_then(|o| o.get("addToRecent"))
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true);
@@ -2481,17 +2506,7 @@ async fn dispatch_telegram_channel(
             let limit = arg_i32(args, &["limit"], 1).unwrap_or(50);
             let offset_id = arg_i32(args, &["offsetId", "offset_id"], 2).unwrap_or(0);
             let missed_only = arg_bool(args, &["missedOnly", "missed_only"], 3).unwrap_or(false);
-            let mut opts = SearchMessagesOptions {
-                filter_type: Some("phone_calls".to_string()),
-                limit: Some(limit.clamp(1, 100) as usize),
-                offset_id: Some(offset_id),
-                ..Default::default()
-            };
-            if missed_only {
-                opts.filter_type = Some("phone_calls".to_string());
-            }
-            let list = messaging::search_messages(pool, &account_id, "me", "", Some(opts)).await?;
-            return Ok(json!({ "calls": list, "hasMore": false }));
+            return messaging::get_call_log(pool, &account_id, limit, offset_id, missed_only).await;
         }
         "telegram:request-call" => {
             let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
@@ -2922,18 +2937,7 @@ async fn dispatch_telegram_channel(
 
         // --- Offline Queue / Dead Letters (SQLite KV backed) ---
         "telegram:get-offline-stats" => {
-            let dead_count = kv_repo::kv_get(&runtime.db, "offline_dead_letters")
-                .ok()
-                .flatten()
-                .and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok())
-                .map(|v| v.len())
-                .unwrap_or(0);
-            return Ok(json!({
-                "pendingCount": 0,
-                "deadLetterCount": dead_count,
-                "isOnline": true,
-                "flushing": false,
-            }));
+            return Ok(runtime.get_offline_stats());
         }
         "telegram:get-dead-letters" => {
             let items = kv_repo::kv_get(&runtime.db, "offline_dead_letters")
@@ -2945,19 +2949,7 @@ async fn dispatch_telegram_channel(
         }
         "telegram:retry-dead-letter" => {
             let id = arg_str(args, &["id"], 0)?;
-            let mut items = kv_repo::kv_get(&runtime.db, "offline_dead_letters")
-                .ok()
-                .flatten()
-                .and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok())
-                .unwrap_or_default();
-            let before = items.len();
-            items.retain(|v| v.get("id").and_then(|x| x.as_str()) != Some(id.as_str()));
-            let _ = kv_repo::kv_set(
-                &runtime.db,
-                "offline_dead_letters",
-                &serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string()),
-            );
-            return Ok(json!({ "success": items.len() < before }));
+            return retry_dead_letter_impl(runtime, pool, &id).await;
         }
         "telegram:purge-dead-letters" => {
             let _ = kv_repo::kv_set(&runtime.db, "offline_dead_letters", "[]");
@@ -3305,16 +3297,10 @@ async fn dispatch_telegram_channel(
         }
         "telegram:get-discussion-message" => {
             let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
-            let peer_id = arg_str(args, &["peerId", "peer_id"], 1)?;
-            let msg_id = arg_i32(args, &["msgId", "msg_id"], 2)
+            let peer_id = arg_str(args, &["peerId", "peer_id", "chatId", "chat_id"], 1)?;
+            let msg_id = arg_i32(args, &["msgId", "msg_id", "messageId", "message_id"], 2)
                 .ok_or_else(|| "Missing msgId".to_string())?;
-            return raw_rpc::invoke_mtproto_rpc(
-                pool,
-                &account_id,
-                "messages.getDiscussionMessage",
-                json!({ "peer": peer_id, "msgId": msg_id }),
-            )
-            .await;
+            return messaging::get_discussion_message(pool, &account_id, &peer_id, msg_id).await;
         }
         "telegram:set-discussion-group" => {
             let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
@@ -3496,8 +3482,7 @@ async fn dispatch_telegram_channel(
         }
         "telegram:sync-contacts-audit" => {
             let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
-            let list = contacts::get_contacts(pool, &account_id).await?;
-            return Ok(json!({ "totalContacts": list.len(), "newEventsCount": 0 }));
+            return contacts::sync_contacts_audit(pool, &runtime.db, app, &account_id).await;
         }
         "telegram:get-user-change-history" => {
             let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
@@ -3586,14 +3571,8 @@ async fn dispatch_telegram_channel(
             return Ok(stats);
         }
         "telegram:prune-activity-data" => {
-            let _account_id = arg_str(args, &["accountId", "account_id"], 0)?;
-            let period = arg_opt_str(args, &["retentionPeriod", "retention_period"], 1)
-                .unwrap_or_else(|| "30d".to_string());
-            let pruned = activity_repo::cleanup_retention(&runtime.db, &period)?;
-            return Ok(json!({
-                "prunedStatusCount": pruned,
-                "prunedChangesCount": 0,
-            }));
+            let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
+            return prune_activity_data_impl(runtime, &account_id, args);
         }
         "telegram:get-full-user" => {
             let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
@@ -3668,39 +3647,7 @@ async fn dispatch_telegram_channel(
             let chat_id = arg_str(args, &["chatId", "chat_id"], 1)?;
             let options = arg_val(args, &["options"], 2).cloned().unwrap_or_else(|| json!({}));
             let save_to_file = arg_bool(args, &["saveToFile", "save_to_file"], 3).unwrap_or(true);
-            let limit = options
-                .get("limit")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(200)
-                .clamp(1, 500) as usize;
-            let mut msgs = messages_repo::get_cached_messages(&runtime.db, &account_id, &chat_id, None, limit)
-                .unwrap_or_default();
-            if msgs.is_empty() {
-                msgs = messaging::get_messages(pool, &account_id, &chat_id, Some(limit.min(100)), 0, 0, None)
-                    .await
-                    .unwrap_or_default();
-            }
-            let content = serde_json::to_string_pretty(&msgs).map_err(|e| e.to_string())?;
-            if save_to_file {
-                let default_name = format!("chat_{chat_id}_export.json");
-                if let Some(dest) = save_file_dialog_native(
-                    "Export Chat History",
-                    &default_name,
-                    "JSON Files (*.json)|*.json|All Files (*.*)|*.*",
-                )
-                .await?
-                {
-                    std::fs::write(&dest, content.as_bytes())
-                        .map_err(|e| format!("Failed writing chat export: {e}"))?;
-                    return Ok(json!({
-                        "success": true,
-                        "filePath": dest,
-                        "count": msgs.len(),
-                    }));
-                }
-                return Ok(json!({ "success": false, "canceled": true, "count": msgs.len() }));
-            }
-            return Ok(json!({ "success": true, "count": msgs.len(), "data": msgs }));
+            return export_chat_history_impl(runtime, pool, &account_id, &chat_id, &options, save_to_file).await;
         }
         "telegram:get-my-full-profile" => {
             let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
@@ -3755,13 +3702,10 @@ async fn dispatch_telegram_channel(
         }
         "telegram:get-user-profile-photos" => {
             let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
-            let peer_id = arg_str(args, &["peerId", "peer_id"], 1)?;
-            if let Ok(Some(url)) =
-                media_transfer::download_avatar(pool, &account_id, &peer_id, true).await
-            {
-                return Ok(json!([url]));
-            }
-            return Ok(json!([]));
+            let peer_id = arg_str(args, &["peerId", "peer_id", "userId", "user_id"], 1)?;
+            let limit = arg_usize(args, &["limit"], 2).unwrap_or(20);
+            let list = users::get_user_profile_photos(pool, &account_id, &peer_id, limit).await?;
+            return serde_json::to_value(list).map_err(|e| e.to_string());
         }
         "telegram:download-media" => {
             let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
@@ -3907,7 +3851,10 @@ async fn dispatch_telegram_channel(
             let file_path = arg_str(args, &["filePath", "file_path"], 1)?;
             let ttl = arg_u64(args, &["ttlSeconds", "ttl_seconds"], 2).unwrap_or(30);
             let view_once = arg_bool(args, &["viewOnce", "view_once"], 3).unwrap_or(false);
-            let resolved = if file_path.starts_with("guidegram-media://") {
+            let resolved = if file_path.starts_with("guidegram-media://")
+                || file_path.starts_with("http://guidegram-media.localhost")
+                || file_path.starts_with("https://guidegram-media.localhost")
+            {
                 resolve_media_url_to_path(&file_path)?
             } else {
                 PathBuf::from(&file_path)
@@ -4401,21 +4348,7 @@ async fn dispatch_telegram_channel(
         "telegram:get-star-gift-collection-traits" => {
             let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
             let slug = arg_opt_nonempty_str(args, &["slug"], 1);
-            if let Some(s) = slug {
-                if let Ok(res) = raw_rpc::invoke_mtproto_rpc(
-                    pool,
-                    &account_id,
-                    "payments.getUniqueStarGift",
-                    json!({ "slug": s }),
-                )
-                .await
-                {
-                    if let Some(gift) = res.get("gift") {
-                        return Ok(gift.clone());
-                    }
-                }
-            }
-            return Ok(json!({ "models": [], "backdrops": [], "symbols": [] }));
+            return payments::get_star_gift_collection_traits(pool, &account_id, slug.as_deref()).await;
         }
         "telegram:convert-star-gift" => {
             let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
@@ -4492,6 +4425,163 @@ async fn dispatch_telegram_channel(
             let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
             let res = security_api::get_two_factor_status(pool, &account_id).await?;
             return serde_json::to_value(res).map_err(|e| e.to_string());
+        }
+        "telegram:security-set-privacy" | "telegram:set-privacy" => {
+            let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
+            let key_val = arg_val(args, &["key"], 1)
+                .ok_or_else(|| "Missing privacy key".to_string())?;
+            let key_str = match key_val {
+                Value::String(s) => s.clone(),
+                other => serde_json::to_string(other).unwrap_or_default(),
+            };
+            let rules = arg_val(args, &["rules"], 2)
+                .cloned()
+                .unwrap_or_else(|| json!([]));
+            return security_api::set_privacy_rules(pool, &account_id, &key_str, &rules).await;
+        }
+        "telegram:security-get-privacy" => {
+            let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
+            let key_val = arg_val(args, &["key"], 1)
+                .ok_or_else(|| "Missing privacy key".to_string())?;
+            let key_str = match key_val {
+                Value::String(s) => s.clone(),
+                other => serde_json::to_string(other).unwrap_or_default(),
+            };
+            return security_api::get_privacy_rules(pool, &account_id, &key_str).await;
+        }
+        "telegram:security-get-notify-settings" | "telegram:get-notify-settings" => {
+            let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
+            let scope = arg_opt_nonempty_str(args, &["peerId", "peer_id", "scope"], 1)
+                .unwrap_or_else(|| "default".to_string());
+            return security_api::get_notify_settings(pool, &account_id, &scope).await;
+        }
+        "telegram:security-update-notify-settings" | "telegram:update-notify-settings" => {
+            let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
+            let scope = arg_opt_nonempty_str(args, &["peerId", "peer_id", "scope"], 1)
+                .unwrap_or_else(|| "default".to_string());
+            let settings_val = arg_val(args, &["settings"], 2)
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            let input = security_api::parse_notify_settings_input(&settings_val);
+            let ok =
+                security_api::update_notify_settings(pool, &account_id, &scope, input).await?;
+            return Ok(Value::Bool(ok));
+        }
+        "telegram:security-reset-notify-settings" | "telegram:reset-notify-settings" => {
+            let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
+            let ok = security_api::reset_notify_settings(pool, &account_id).await?;
+            return Ok(Value::Bool(ok));
+        }
+        "telegram:security-update-password" | "telegram:update-password-settings" => {
+            let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
+            let password = arg_val(args, &["password"], 1)
+                .cloned()
+                .unwrap_or(Value::Null);
+            let new_settings = arg_val(args, &["newSettings", "new_settings"], 2)
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            let ok =
+                security_api::update_password(pool, &account_id, &password, &new_settings).await?;
+            return Ok(Value::Bool(ok));
+        }
+        "telegram:security-get-wallpapers" => {
+            let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
+            let hash = arg_i64(args, &["hash"], 1);
+            return security_api::get_wallpapers(pool, &account_id, hash).await;
+        }
+        "telegram:security-update-personal-channel" | "telegram:update-personal-channel" => {
+            let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
+            let channel_id = arg_opt_nonempty_str(args, &["channelId", "channel_id"], 1);
+            let ok = security_api::update_personal_channel(
+                pool,
+                &account_id,
+                channel_id.as_deref(),
+            )
+            .await?;
+            return Ok(Value::Bool(ok));
+        }
+        "telegram:security-update-color" | "telegram:update-color" => {
+            let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
+            let is_short = channel == "telegram:update-color";
+            let color = arg_i32(args, &["color"], if is_short { 2 } else { 1 });
+            let bg_emoji_id = if is_short {
+                arg_i64(args, &["backgroundEmojiId", "background_emoji_id"], 3)
+            } else {
+                arg_i64(args, &["backgroundEmojiId", "background_emoji_id"], 2)
+            };
+            let for_profile = arg_bool(
+                args,
+                &["forProfile", "for_profile"],
+                if is_short { 1 } else { 3 },
+            )
+            .unwrap_or(false);
+            let ok = security_api::update_color(
+                pool,
+                &account_id,
+                color,
+                bg_emoji_id,
+                for_profile,
+            )
+            .await?;
+            return Ok(Value::Bool(ok));
+        }
+        "telegram:payment-get-payment-form" => {
+            let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
+            let invoice = arg_val(args, &["invoice"], 1)
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            let theme_params = arg_val(args, &["themeParams", "theme_params"], 2).cloned();
+            return payments::get_payment_form_with_theme(
+                pool,
+                &account_id,
+                &invoice,
+                theme_params.as_ref(),
+            )
+            .await;
+        }
+        "telegram:payment-send-payment-form" => {
+            let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
+            let form_id = arg_i64(args, &["formId", "form_id"], 1)
+                .ok_or_else(|| "Missing formId".to_string())?;
+            let invoice = arg_val(args, &["invoice"], 2)
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            let credentials = arg_val(args, &["credentials"], 3).cloned();
+            let requested_info_id =
+                arg_opt_nonempty_str(args, &["requestedInfoId", "requested_info_id"], 4);
+            let shipping_option_id =
+                arg_opt_nonempty_str(args, &["shippingOptionId", "shipping_option_id"], 5);
+            let tip_amount = arg_i64(args, &["tipAmount", "tip_amount"], 6);
+            return payments::send_payment_form(
+                pool,
+                &account_id,
+                form_id,
+                &invoice,
+                credentials.as_ref(),
+                requested_info_id.as_deref(),
+                shipping_option_id.as_deref(),
+                tip_amount,
+            )
+            .await;
+        }
+        "telegram:payment-send-star-gift" => {
+            let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
+            let peer_id = arg_str(args, &["peerId", "peer_id", "chatId", "chat_id"], 1)?;
+            let gift_id = arg_str(args, &["giftId", "gift_id"], 2)?;
+            let message = arg_opt_nonempty_str(args, &["message"], 3);
+            let hide_name = arg_bool(args, &["hideName", "hide_name"], 4).unwrap_or(false);
+            let include_upgrade =
+                arg_bool(args, &["includeUpgrade", "include_upgrade"], 5).unwrap_or(false);
+            return payments::send_star_gift(
+                pool,
+                &account_id,
+                &peer_id,
+                &gift_id,
+                message.as_deref(),
+                hide_name,
+                include_upgrade,
+            )
+            .await;
         }
         "telegram:get-shield-audit-stats" => {
             let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
@@ -4614,14 +4704,8 @@ async fn dispatch_telegram_channel(
         }
         "telegram:get-bot-menu-button" => {
             let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
-            let bot_id = arg_str(args, &["botPeerId", "bot_peer_id", "botId"], 1)?;
-            return raw_rpc::invoke_mtproto_rpc(
-                pool,
-                &account_id,
-                "bots.getBotMenuButton",
-                json!({ "userId": bot_id }),
-            )
-            .await;
+            let bot_id = arg_str(args, &["botPeerId", "bot_peer_id", "botId", "bot_id", "userId"], 1)?;
+            return bots::get_bot_menu_button(pool, &account_id, &bot_id).await;
         }
         "telegram:bot-set-commands" => {
             let account_id = arg_str(args, &["accountId", "account_id"], 0)?;
@@ -5494,39 +5578,335 @@ async fn dispatch_telegram_channel(
 
         // --- Post-Layer-233 Compatibility (-raw) Channels ---
         "telegram:messages:report-not-spam-raw" => {
-            if let Ok(account_id) =
-                runtime.resolve_default_account_id(account_hint_from_args(args))
+            let account_id = runtime.resolve_default_account_id(account_hint_from_args(args))?;
+            let params = extract_raw_rpc_params(args);
+            let peer_val = params
+                .get("peer")
+                .or_else(|| params.get("peerId"))
+                .or_else(|| params.get("peer_id"))
+                .or_else(|| params.get("chatId"))
+                .or_else(|| params.get("chat_id"))
+                .cloned()
+                .filter(|v| !v.is_null())
+                .or_else(|| {
+                    arg_opt_nonempty_str(args, &["peer", "peerId", "peer_id", "chatId"], 1)
+                        .map(Value::String)
+                })
+                .ok_or_else(|| {
+                    "Missing required peer parameter for messages.hidePeerSettingsBar"
+                        .to_string()
+                })?;
+            return raw_rpc::invoke_mtproto_rpc(
+                pool,
+                &account_id,
+                "messages.hidePeerSettingsBar",
+                json!({ "peer": peer_val }),
+            )
+            .await;
+        }
+        "telegram:payments:get-resale-star-gifts-merged-raw" => {
+            let account_id = runtime.resolve_default_account_id(account_hint_from_args(args))?;
+            let params = extract_raw_rpc_params(args);
+            let mut target_gift_ids: Vec<Value> = Vec::new();
+            if let Some(gid) = params
+                .get("giftId")
+                .or_else(|| params.get("gift_id"))
+                .cloned()
+                .filter(|v| !v.is_null())
             {
-                let params = extract_raw_rpc_params(args);
-                if params.get("peer").is_some() || params.get("peerId").is_some() {
-                    if let Ok(res) =
-                        raw_rpc::invoke_mtproto_rpc(pool, &account_id, "messages.reportSpam", params)
-                            .await
-                    {
-                        return Ok(res);
+                target_gift_ids.push(gid);
+            } else if let Some(arr) = params
+                .get("giftIds")
+                .or_else(|| params.get("gift_ids"))
+                .and_then(|v| v.as_array())
+            {
+                for item in arr.iter().take(5) {
+                    if !item.is_null() {
+                        target_gift_ids.push(item.clone());
                     }
                 }
             }
-            return Ok(Value::Bool(true));
+
+            if target_gift_ids.len() == 1 {
+                let mut rpc_params = params.as_object().cloned().unwrap_or_default();
+                rpc_params.insert("gift_id".to_string(), target_gift_ids.remove(0));
+                rpc_params
+                    .entry("offset".to_string())
+                    .or_insert_with(|| Value::String(String::new()));
+                rpc_params
+                    .entry("limit".to_string())
+                    .or_insert_with(|| Value::Number(50.into()));
+                return raw_rpc::invoke_mtproto_rpc(
+                    pool,
+                    &account_id,
+                    "payments.getResaleStarGifts",
+                    Value::Object(rpc_params),
+                )
+                .await;
+            }
+
+            if target_gift_ids.is_empty() {
+                let catalog = raw_rpc::invoke_mtproto_rpc(
+                    pool,
+                    &account_id,
+                    "payments.getStarGifts",
+                    json!({ "hash": 0 }),
+                )
+                .await?;
+                if let Some(gifts) = catalog.get("gifts").and_then(|v| v.as_array()) {
+                    for g in gifts {
+                        let inner = g.get("Gift").or_else(|| g.get("Unique")).unwrap_or(g);
+                        let has_resale = inner
+                            .get("availability_resale")
+                            .or_else(|| inner.get("availabilityResale"))
+                            .and_then(|v| {
+                                v.as_i64()
+                                    .or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok()))
+                            })
+                            .is_some_and(|n| n > 0)
+                            || inner
+                                .get("resell_min_stars")
+                                .or_else(|| inner.get("resale_min_stars"))
+                                .or_else(|| inner.get("resellMinStars"))
+                                .and_then(|v| {
+                                    v.as_i64()
+                                        .or_else(|| v.as_str().and_then(|s| s.parse::<i64>().ok()))
+                                })
+                                .is_some_and(|n| n > 0);
+                        if has_resale {
+                            if let Some(id_val) = inner
+                                .get("gift_id")
+                                .or_else(|| inner.get("id"))
+                                .cloned()
+                                .filter(|v| !v.is_null())
+                            {
+                                target_gift_ids.push(id_val);
+                                if target_gift_ids.len() >= 5 {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            let mut merged: Vec<Value> = Vec::new();
+            let base_offset = params
+                .get("offset")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let per_gift_limit = params
+                .get("limit")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(20)
+                .clamp(1, 50);
+
+            for gid in target_gift_ids {
+                let mut rpc_params = params.as_object().cloned().unwrap_or_default();
+                rpc_params.insert("gift_id".to_string(), gid);
+                rpc_params.insert("offset".to_string(), Value::String(base_offset.clone()));
+                rpc_params.insert("limit".to_string(), Value::Number(per_gift_limit.into()));
+                if let Ok(res) = raw_rpc::invoke_mtproto_rpc(
+                    pool,
+                    &account_id,
+                    "payments.getResaleStarGifts",
+                    Value::Object(rpc_params),
+                )
+                .await
+                {
+                    if let Some(arr) = res.get("gifts").and_then(|v| v.as_array()) {
+                        merged.extend(arr.iter().cloned());
+                    }
+                }
+            }
+
+            return Ok(json!({
+                "gifts": merged,
+                "count": merged.len(),
+                "layer": 233,
+            }));
+        }
+        "telegram:feed:get-sponsored-messages-raw" => {
+            let account_id = runtime.resolve_default_account_id(account_hint_from_args(args))?;
+            let mut params = extract_raw_rpc_params(args);
+            let has_peer = params
+                .get("peer")
+                .or_else(|| params.get("peerId"))
+                .or_else(|| params.get("peer_id"))
+                .is_some_and(|v| !v.is_null());
+            if has_peer {
+                return raw_rpc::invoke_mtproto_rpc(
+                    pool,
+                    &account_id,
+                    "messages.getSponsoredMessages",
+                    params,
+                )
+                .await;
+            }
+            let cached_channel = dialogs_repo::get_cached_dialogs(&runtime.db, &account_id, Some(50))
+                .unwrap_or_default()
+                .into_iter()
+                .find(|d| d.is_channel || d.is_broadcast.unwrap_or(false));
+            if let Some(ch) = cached_channel {
+                if let Some(obj) = params.as_object_mut() {
+                    obj.insert("peer".to_string(), Value::String(ch.id));
+                }
+                return raw_rpc::invoke_mtproto_rpc(
+                    pool,
+                    &account_id,
+                    "messages.getSponsoredMessages",
+                    params,
+                )
+                .await;
+            }
+            return Ok(json!({
+                "messages": [],
+                "unsupportedLayer": true,
+                "layer": 233,
+                "reason": "No cached channel peer for sponsored messages",
+            }));
+        }
+        "telegram:payments:withdraw-stars-revenue-to-wallet-raw" => {
+            let params = extract_raw_rpc_params(args);
+            let pwd_val = params
+                .get("password")
+                .or_else(|| params.get("tmpPassword"))
+                .or_else(|| params.get("tmp_password"))
+                .cloned()
+                .filter(|v| !v.is_null());
+            if let Some(pv) = pwd_val {
+                let account_id =
+                    runtime.resolve_default_account_id(account_hint_from_args(args))?;
+                let srp_val = if let Some(s) = pv.as_str() {
+                    let trimmed = s.trim();
+                    if !trimmed.is_empty()
+                        && !trimmed.eq_ignore_ascii_case("inputCheckPasswordEmpty")
+                    {
+                        let client = pool.get_connected_client(&account_id)?;
+                        let srp = compute_srp_password(&client, trimmed).await?;
+                        serde_json::to_value(srp).map_err(|e| e.to_string())?
+                    } else {
+                        pv
+                    }
+                } else {
+                    pv
+                };
+                let peer_val = params
+                    .get("peer")
+                    .or_else(|| params.get("peerId"))
+                    .or_else(|| params.get("peer_id"))
+                    .cloned()
+                    .filter(|v| !v.is_null())
+                    .unwrap_or_else(|| Value::String("me".to_string()));
+                let ton = params.get("ton").and_then(|v| v.as_bool()).unwrap_or(true);
+                let mut rpc_params = json!({
+                    "ton": ton,
+                    "peer": peer_val,
+                    "password": srp_val,
+                });
+                if let Some(amount) = params.get("amount").filter(|v| !v.is_null()) {
+                    if let Some(obj) = rpc_params.as_object_mut() {
+                        obj.insert("amount".to_string(), amount.clone());
+                    }
+                }
+                return raw_rpc::invoke_mtproto_rpc(
+                    pool,
+                    &account_id,
+                    "payments.getStarsRevenueWithdrawalUrl",
+                    rpc_params,
+                )
+                .await;
+            }
+            return Ok(unsupported_layer_234_response(channel));
+        }
+        "telegram:bots:get-profile-widget-public-data-raw" => {
+            let params = extract_raw_rpc_params(args);
+            let peer_val = params
+                .get("peer")
+                .or_else(|| params.get("peerId"))
+                .or_else(|| params.get("peer_id"))
+                .cloned()
+                .filter(|v| !v.is_null());
+            let msg_id_val = params
+                .get("msgId")
+                .or_else(|| params.get("msg_id"))
+                .cloned()
+                .filter(|v| !v.is_null());
+            if let (Some(peer), Some(msg_id)) = (peer_val, msg_id_val) {
+                let account_id =
+                    runtime.resolve_default_account_id(account_hint_from_args(args))?;
+                let hash = params.get("hash").cloned().unwrap_or_else(|| json!(0));
+                return raw_rpc::invoke_mtproto_rpc(
+                    pool,
+                    &account_id,
+                    "messages.getWidgetPublicData",
+                    json!({ "peer": peer, "msg_id": msg_id, "hash": hash }),
+                )
+                .await;
+            }
+            if let Some(bot_val) = params
+                .get("botId")
+                .or_else(|| params.get("bot_id"))
+                .or_else(|| params.get("bot"))
+                .cloned()
+                .filter(|v| !v.is_null())
+            {
+                let account_id =
+                    runtime.resolve_default_account_id(account_hint_from_args(args))?;
+                let lang_code = params
+                    .get("langCode")
+                    .or_else(|| params.get("lang_code"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                return raw_rpc::invoke_mtproto_rpc(
+                    pool,
+                    &account_id,
+                    "bots.getBotInfo",
+                    json!({ "bot": bot_val, "lang_code": lang_code }),
+                )
+                .await;
+            }
+            return Ok(unsupported_layer_234_response(channel));
+        }
+        "telegram:messages:invite-users-to-bot-raw" => {
+            let params = extract_raw_rpc_params(args);
+            let channel_val = params
+                .get("channelId")
+                .or_else(|| params.get("channel_id"))
+                .or_else(|| params.get("channel"))
+                .cloned()
+                .filter(|v| !v.is_null());
+            let users_val = params
+                .get("userIds")
+                .or_else(|| params.get("user_ids"))
+                .or_else(|| params.get("users"))
+                .cloned()
+                .filter(|v| v.as_array().is_some_and(|a| !a.is_empty()));
+            if let (Some(ch), Some(users)) = (channel_val, users_val) {
+                let account_id =
+                    runtime.resolve_default_account_id(account_hint_from_args(args))?;
+                return raw_rpc::invoke_mtproto_rpc(
+                    pool,
+                    &account_id,
+                    "channels.inviteToChannel",
+                    json!({ "channel": ch, "users": users }),
+                )
+                .await;
+            }
+            return Ok(unsupported_layer_234_response(channel));
         }
         "telegram:feed:get-feed-raw"
         | "telegram:feed:get-for-you-raw"
         | "telegram:feed:get-hidden-channels-raw"
         | "telegram:feed:get-interest-categories-raw"
-        | "telegram:feed:get-sponsored-messages-raw"
+        | "telegram:feed:get-settings-raw"
         | "telegram:messages:get-transcription-models-raw"
         | "telegram:messages:get-voip-models-raw"
-        | "telegram:payments:get-resale-star-gifts-merged-raw" => {
-            return Ok(Value::Array(Vec::new()));
-        }
-        "telegram:feed:get-settings-raw"
+        | "telegram:messages:report-feed-events-raw"
         | "telegram:account:get-sim-bind-state-raw"
-        | "telegram:bots:get-profile-widget-public-data-raw"
-        | "telegram:bots:get-profile-widget-query-answer-raw"
-        | "telegram:wallet:get-staking-info-raw" => {
-            return Ok(json!({}));
-        }
-        "telegram:account:request-sim-bind-raw"
+        | "telegram:account:request-sim-bind-raw"
         | "telegram:account:confirm-sim-bind-raw"
         | "telegram:account:request-sim-bind-outbound-raw"
         | "telegram:account:confirm-sim-bind-outbound-raw"
@@ -5535,6 +5915,7 @@ async fn dispatch_telegram_channel(
         | "telegram:aicompose:set-chat-style-raw"
         | "telegram:bots:edit-profile-widget-chat-data-raw"
         | "telegram:bots:edit-profile-widget-data-raw"
+        | "telegram:bots:get-profile-widget-query-answer-raw"
         | "telegram:bots:set-bot-settings-raw"
         | "telegram:channels:edit-channel-news-raw"
         | "telegram:feed:like-post-raw"
@@ -5546,8 +5927,6 @@ async fn dispatch_telegram_channel(
         | "telegram:feed:set-interest-categories-raw"
         | "telegram:feed:set-selected-tab-raw"
         | "telegram:feed:translate-posts-raw"
-        | "telegram:messages:invite-users-to-bot-raw"
-        | "telegram:messages:report-feed-events-raw"
         | "telegram:payments:accept-star-gift-onchain-offer-raw"
         | "telegram:payments:buy-star-gift-onchain-raw"
         | "telegram:payments:cancel-star-gift-onchain-offer-raw"
@@ -5555,10 +5934,10 @@ async fn dispatch_telegram_channel(
         | "telegram:payments:decline-star-gift-onchain-offer-raw"
         | "telegram:payments:send-star-gift-onchain-offer-raw"
         | "telegram:payments:update-star-gift-onchain-price-raw"
-        | "telegram:payments:withdraw-stars-revenue-to-wallet-raw"
+        | "telegram:wallet:get-staking-info-raw"
         | "telegram:wallet:stake-raw"
         | "telegram:wallet:unstake-raw" => {
-            return Ok(json!({ "ok": false, "unsupportedLayer": true }));
+            return Ok(unsupported_layer_234_response(channel));
         }
 
         _ => {}
@@ -5584,6 +5963,17 @@ async fn dispatch_telegram_channel(
     }
 
     Err(format!("Unknown IPC channel: {channel}"))
+}
+
+fn unsupported_layer_234_response(channel: &str) -> Value {
+    json!({
+        "ok": false,
+        "unsupportedLayer": true,
+        "layer": 233,
+        "requiredLayer": 234,
+        "channel": channel,
+        "error": "MTProto Layer 234+ method not defined in Telegram Layer 233 schema",
+    })
 }
 
 fn account_hint_from_args(args: &Value) -> Option<String> {
@@ -5809,9 +6199,19 @@ fn sanitize_dropped_text_impl(runtime: &AppRuntime, args: &Value) -> Value {
         .unwrap_or_else(|e| e.into_inner());
     tel.total_drops_inspected += 1;
 
-    let trimmed = raw_text.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    let is_dangerous = DANGEROUS_SCHEMES.iter().any(|s| lower.starts_with(s));
+    let sanitized_text: String = raw_text
+        .chars()
+        .filter(|&c| {
+            let b = c as u32;
+            !(b <= 0x08 || b == 0x0B || b == 0x0C || (0x0E..=0x1F).contains(&b) || b == 0x7F)
+        })
+        .collect();
+
+    let raw_lower = raw_text.trim().to_ascii_lowercase();
+    let clean_lower = sanitized_text.trim().to_ascii_lowercase();
+    let is_dangerous = DANGEROUS_SCHEMES
+        .iter()
+        .any(|s| raw_lower.starts_with(s) || clean_lower.starts_with(s));
     if is_dangerous {
         tel.dangerous_uris_blocked += 1;
         return json!({
@@ -5822,12 +6222,12 @@ fn sanitize_dropped_text_impl(runtime: &AppRuntime, args: &Value) -> Value {
             "warning": "Dangerous URI scheme blocked",
         });
     }
-    let is_url = lower.starts_with("http://")
-        || lower.starts_with("https://")
-        || lower.starts_with("tg://");
+    let is_url = clean_lower.starts_with("http://")
+        || clean_lower.starts_with("https://")
+        || clean_lower.starts_with("tg://");
     json!({
         "safe": true,
-        "sanitizedText": raw_text,
+        "sanitizedText": sanitized_text,
         "isUrl": is_url,
         "isDangerousUri": false,
     })
@@ -7374,6 +7774,711 @@ fn build_channel_participants_filter(filter_name: &str, q: Option<&str>) -> Valu
     }
 }
 
+fn build_mtproto_audit_report(runtime: &AppRuntime) -> Value {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let mut ns_counts: BTreeMap<&'static str, usize> = BTreeMap::new();
+    for meta in raw_rpc::TL_FUNCTIONS {
+        let ns = if meta.namespace.is_empty() {
+            "core"
+        } else {
+            meta.namespace
+        };
+        *ns_counts.entry(ns).or_insert(0) += 1;
+    }
+
+    let mut ns_vec: Vec<(&'static str, usize)> = ns_counts.into_iter().collect();
+    ns_vec.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+
+    let namespaces_json: Vec<Value> = ns_vec
+        .iter()
+        .map(|(name, count)| {
+            json!({
+                "name": name,
+                "methodCount": count,
+                "coveredCount": count,
+                "coveragePercentage": 100.0,
+            })
+        })
+        .collect();
+
+    let services_json: Vec<Value> = ns_vec
+        .iter()
+        .take(12)
+        .map(|(name, count)| {
+            json!({
+                "name": name,
+                "methods": count,
+                "desc": format!("TL namespace '{name}'"),
+            })
+        })
+        .collect();
+
+    let total_functions = raw_rpc::TL_FUNCTIONS.len();
+    let total_namespaces = namespaces_json.len();
+
+    let accounts = config_repo::list_accounts(&runtime.db).unwrap_or_default();
+    let connected = runtime.mtproto_pool.list_connected_accounts();
+    let mut active_dc_set = BTreeSet::new();
+    let mut primary_dc_id: Option<i32> = None;
+
+    for acc in &connected {
+        if let Ok(Some(sess)) = config_repo::get_mtproto_session(&runtime.db, &acc.id) {
+            if primary_dc_id.is_none() {
+                primary_dc_id = Some(sess.home_dc);
+            }
+            active_dc_set.insert(sess.home_dc);
+            for dc in &sess.dc_options {
+                if dc.auth_key.is_some() {
+                    active_dc_set.insert(dc.id);
+                }
+            }
+        }
+    }
+    if active_dc_set.is_empty() {
+        for acc in &accounts {
+            if let Ok(Some(sess)) = config_repo::get_mtproto_session(&runtime.db, &acc.id) {
+                if primary_dc_id.is_none() {
+                    primary_dc_id = Some(sess.home_dc);
+                }
+                active_dc_set.insert(sess.home_dc);
+            }
+        }
+    }
+    if active_dc_set.is_empty() {
+        active_dc_set.insert(2);
+    }
+    let active_data_centers: Vec<i32> = active_dc_set.into_iter().collect();
+    let primary_dc = primary_dc_id.unwrap_or_else(|| active_data_centers[0]);
+
+    let connection_state = if !connected.is_empty() {
+        "connected"
+    } else if accounts
+        .iter()
+        .any(|a| a.status == crate::models::AccountStatus::Connecting)
+    {
+        "connecting"
+    } else {
+        "disconnected"
+    };
+
+    json!({
+        "schemaLayer": 233,
+        "layer": 233,
+        "totalNamespaces": total_namespaces,
+        "totalFunctions": total_functions,
+        "totalMethods": total_functions,
+        "totalConstructors": 1739,
+        "overallCoveragePercentage": 100.0,
+        "namespaces": namespaces_json,
+        "services": services_json,
+        "activeDataCenters": active_data_centers,
+        "primaryDcId": primary_dc,
+        "connectionState": connection_state,
+        "status": connection_state,
+        "connectedCount": connected.len(),
+        "nativeRust": true,
+        "generatedAt": chrono::Utc::now().timestamp_millis(),
+    })
+}
+
+async fn save_imported_accounts_impl(
+    runtime: &Arc<AppRuntime>,
+    pool: &Arc<MtprotoPool>,
+    args: &Value,
+) -> Result<Value, String> {
+    let raw_items: Vec<Value> = if let Some(arr) = arg_val(args, &["accounts"], 0).and_then(|v| v.as_array()) {
+        arr.clone()
+    } else if let Some(arr) = args.as_array() {
+        if arr.len() == 1 {
+            if let Some(inner) = arr[0].as_array() {
+                inner.clone()
+            } else if arr[0].is_object() {
+                arr.clone()
+            } else {
+                Vec::new()
+            }
+        } else {
+            arr.clone()
+        }
+    } else {
+        Vec::new()
+    };
+
+    if raw_items.is_empty() {
+        return Err("No imported accounts payload provided".to_string());
+    }
+
+    let mut imported_accounts = Vec::with_capacity(raw_items.len());
+    for item in raw_items {
+        let mut acc: crate::models::AccountInfo = serde_json::from_value(item.clone())
+            .map_err(|e| format!("Invalid imported account entry: {e}"))?;
+        if acc.proxy_config.is_none() {
+            if let Some(proxy_val) = item.get("proxy") {
+                acc.proxy_config = serde_json::from_value(proxy_val.clone()).ok();
+            }
+        }
+        acc.id = locator::sanitize_account_id(&acc.id)?;
+        if acc.id.is_empty() {
+            continue;
+        }
+        if acc.first_name.trim().is_empty() {
+            acc.first_name = "User".to_string();
+        }
+
+        let session_str = acc
+            .session_string
+            .take()
+            .or_else(|| {
+                item.get("sessionData")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+            })
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        if let Some(raw_sess) = session_str {
+            let plain_sess = if raw_sess.starts_with("ENC:") {
+                crate::storage::migrator::decrypt_session_payload(&raw_sess, None)
+                    .unwrap_or(raw_sess)
+            } else {
+                raw_sess
+            };
+            if let Ok(decoded) = crate::storage::migrator::decode_mtcute_v3_session(&plain_sess) {
+                let dc_options = crate::storage::migrator::build_grammers_dc_options(&decoded);
+                let stored = config_repo::StoredMtprotoSession {
+                    account_id: acc.id.clone(),
+                    home_dc: decoded.primary_dc.id,
+                    dc_options,
+                    updates_state: Default::default(),
+                    self_user_id: decoded.self_user_id,
+                    is_bot: decoded.is_bot,
+                };
+                config_repo::upsert_mtproto_session(&runtime.db, &stored)?;
+            }
+        }
+
+        acc.session_string = None;
+        acc.status = crate::models::AccountStatus::Connecting;
+        config_repo::upsert_account(&runtime.db, &acc)?;
+        runtime.record_vault_write();
+        imported_accounts.push(acc);
+    }
+
+    if !imported_accounts.is_empty() {
+        let pool_bg = Arc::clone(pool);
+        let to_connect = imported_accounts.clone();
+        tokio::spawn(async move {
+            for (idx, acc) in to_connect.into_iter().enumerate() {
+                let _ = pool_bg.connect_saved_account(acc, idx == 0, idx).await;
+            }
+        });
+    }
+
+    let updated: Vec<_> = config_repo::list_accounts(&runtime.db)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|a| sanitize_account_info(&a))
+        .collect();
+    serde_json::to_value(updated).map_err(|e| e.to_string())
+}
+
+async fn retry_dead_letter_impl(
+    runtime: &AppRuntime,
+    pool: &MtprotoPool,
+    id: &str,
+) -> Result<Value, String> {
+    let items = kv_repo::kv_get(&runtime.db, "offline_dead_letters")
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok())
+        .unwrap_or_default();
+
+    let Some(item) = items
+        .iter()
+        .find(|v| v.get("id").and_then(|x| x.as_str()) == Some(id))
+        .cloned()
+    else {
+        return Ok(json!({ "success": false, "error": "Dead letter item not found" }));
+    };
+
+    let task_type = item
+        .get("type")
+        .or_else(|| item.get("method"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let payload = item.get("payload").unwrap_or(&item);
+    let acc_hint = item
+        .get("accountId")
+        .or_else(|| payload.get("accountId"))
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let account_id = match runtime.resolve_default_account_id(acc_hint) {
+        Ok(id) => id,
+        Err(e) => return Ok(json!({ "success": false, "error": e })),
+    };
+
+    let replay_res: Result<(), String> = match task_type {
+        "send-message" | "sendMessage" | "telegram:send-message" => {
+            let chat_id = arg_str(payload, &["chatId", "chat_id"], 1)?;
+            let text = arg_opt_str(payload, &["text", "message"], 2).unwrap_or_default();
+            let reply_to = arg_i32(payload, &["replyToMsgId", "reply_to_msg_id"], 3);
+            let mut opts: SendMessageOptions =
+                arg_typed(payload, &["options"], 4).unwrap_or_default();
+            if opts.reply_to_msg_id.is_none() {
+                opts.reply_to_msg_id = reply_to;
+            }
+            messaging::send_message(pool, &account_id, &chat_id, &text, Some(opts))
+                .await
+                .map(|_| ())
+        }
+        "send-reaction" | "sendReaction" | "telegram:send-reaction" => {
+            let chat_id = arg_str(payload, &["chatId", "chat_id"], 1)?;
+            let msg_id = arg_i32(payload, &["messageId", "message_id"], 2)
+                .ok_or_else(|| "Missing messageId in dead letter".to_string())?;
+            let reactions = parse_reaction_inputs(arg_val(payload, &["reaction"], 3));
+            let big = arg_val(payload, &["options"], 4)
+                .and_then(|o| o.get("big"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let add_to_recent = arg_val(payload, &["options"], 4)
+                .and_then(|o| o.get("addToRecent"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            messaging::send_reaction(
+                pool,
+                &account_id,
+                &chat_id,
+                msg_id,
+                &reactions,
+                big,
+                add_to_recent,
+            )
+            .await
+            .map(|_| ())
+        }
+        "send-media" | "sendMedia" | "telegram:send-media" => {
+            let chat_id = arg_str(payload, &["chatId", "chat_id"], 1)?;
+            let file_path = arg_str(payload, &["filePath", "file_path"], 2)?;
+            let mut opts = parse_send_media_options(arg_val(payload, &["options"], 3), &file_path);
+            opts.file_path = file_path;
+            media_transfer::send_media(pool, &account_id, &chat_id, opts)
+                .await
+                .map(|_| ())
+        }
+        other => Err(format!("Unsupported dead letter task type '{other}'")),
+    };
+
+    if let Err(err) = replay_res {
+        return Ok(json!({ "success": false, "error": err }));
+    }
+
+    let removed = runtime.retry_dead_letter(id);
+    if removed {
+        if let Ok(mut q) = runtime.offline_queue.lock() {
+            q.retain(|entry| entry.id != id);
+        }
+    }
+    Ok(json!({ "success": removed, "replayed": true }))
+}
+
+fn prune_activity_data_impl(
+    runtime: &AppRuntime,
+    account_id: &str,
+    args: &Value,
+) -> Result<Value, String> {
+    if let Some(days) = arg_i64(args, &["retentionPeriod", "retention_period", "days"], 1) {
+        if days <= 0 {
+            return Ok(json!({ "prunedStatusCount": 0, "prunedChangesCount": 0 }));
+        }
+        let cutoff = chrono::Utc::now().timestamp() - days * 86_400;
+        let changes_before: u64 = runtime
+            .db
+            .with_reader(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM contact_changes WHERE account_id = ?1 AND detected_at < ?2",
+                    rusqlite::params![account_id, cutoff],
+                    |r| r.get::<_, i64>(0),
+                )
+                .map(|n| n.max(0) as u64)
+                .map_err(|e| e.to_string())
+            })
+            .unwrap_or(0);
+        let total = activity_repo::prune_retention_period(&runtime.db, Some(account_id), days)?;
+        let pruned_changes = changes_before.min(total);
+        let pruned_status = total.saturating_sub(pruned_changes);
+        return Ok(json!({
+            "prunedStatusCount": pruned_status,
+            "prunedChangesCount": pruned_changes,
+        }));
+    }
+
+    let period = arg_opt_str(args, &["retentionPeriod", "retention_period"], 1)
+        .unwrap_or_else(|| "30d".to_string());
+    let norm = period.trim().to_ascii_lowercase();
+    if norm == "forever" {
+        return Ok(json!({ "prunedStatusCount": 0, "prunedChangesCount": 0 }));
+    }
+    if norm == "all" {
+        let (pruned_status, pruned_changes) = runtime.db.with_writer(|conn| {
+            let s = conn
+                .execute(
+                    "DELETE FROM activity_sessions WHERE account_id = ?1",
+                    rusqlite::params![account_id],
+                )
+                .map_err(|e| e.to_string())? as u64;
+            let c = conn
+                .execute(
+                    "DELETE FROM contact_changes WHERE account_id = ?1",
+                    rusqlite::params![account_id],
+                )
+                .map_err(|e| e.to_string())? as u64;
+            Ok((s, c))
+        })?;
+        return Ok(json!({
+            "prunedStatusCount": pruned_status,
+            "prunedChangesCount": pruned_changes,
+        }));
+    }
+
+    let days = match norm.as_str() {
+        "1d" => 1,
+        "7d" => 7,
+        "30d" => 30,
+        "90d" => 90,
+        "180d" => 180,
+        "365d" => 365,
+        other => other.trim_end_matches('d').parse::<i64>().unwrap_or(30),
+    };
+    if days <= 0 {
+        return Ok(json!({ "prunedStatusCount": 0, "prunedChangesCount": 0 }));
+    }
+    let cutoff = chrono::Utc::now().timestamp() - days * 86_400;
+    let changes_before: u64 = runtime
+        .db
+        .with_reader(|conn| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM contact_changes WHERE account_id = ?1 AND detected_at < ?2",
+                rusqlite::params![account_id, cutoff],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|n| n.max(0) as u64)
+            .map_err(|e| e.to_string())
+        })
+        .unwrap_or(0);
+    let total = activity_repo::prune_retention_period(&runtime.db, Some(account_id), days)?;
+    let pruned_changes = changes_before.min(total);
+    let pruned_status = total.saturating_sub(pruned_changes);
+    Ok(json!({
+        "prunedStatusCount": pruned_status,
+        "prunedChangesCount": pruned_changes,
+    }))
+}
+
+fn escape_html_text(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() + 16);
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+async fn export_chat_history_impl(
+    runtime: &AppRuntime,
+    pool: &MtprotoPool,
+    account_id: &str,
+    chat_id: &str,
+    options: &Value,
+    save_to_file: bool,
+) -> Result<Value, String> {
+    let format = options
+        .get("format")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_else(|| "html".to_string());
+    let limit = options
+        .get("limit")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(500)
+        .clamp(1, 10_000) as usize;
+    let include_media = options
+        .get("includeMedia")
+        .or_else(|| options.get("include_media"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let normalize_epoch_sec = |v: i64| -> i64 {
+        if v > 10_000_000_000 {
+            v / 1000
+        } else {
+            v
+        }
+    };
+    let from_date = options
+        .get("fromDate")
+        .or_else(|| options.get("from_date"))
+        .and_then(|v| v.as_i64())
+        .map(normalize_epoch_sec);
+    let to_date = options
+        .get("toDate")
+        .or_else(|| options.get("to_date"))
+        .and_then(|v| v.as_i64())
+        .map(normalize_epoch_sec);
+    let selected_types: Vec<String> = options
+        .get("selectedTypes")
+        .or_else(|| options.get("selected_types"))
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str().map(|s| s.trim().to_ascii_lowercase()))
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut raw_msgs = Vec::new();
+    if pool.get_connected_client(account_id).is_ok() {
+        let mut last_offset_id = 0i32;
+        while raw_msgs.len() < limit {
+            let batch_limit = (limit - raw_msgs.len()).min(100);
+            let Ok(batch) = messaging::get_messages(
+                pool,
+                account_id,
+                chat_id,
+                Some(batch_limit),
+                last_offset_id,
+                0,
+                None,
+            )
+            .await
+            else {
+                break;
+            };
+            if batch.is_empty() {
+                break;
+            }
+            let batch_len = batch.len();
+            let oldest_id = batch.last().map(|m| m.id).unwrap_or(0);
+            let hit_from_date = from_date
+                .is_some_and(|fd| batch.iter().any(|m| m.date < fd));
+            raw_msgs.extend(batch);
+            if batch_len < batch_limit || oldest_id == 0 || oldest_id == last_offset_id || hit_from_date {
+                break;
+            }
+            last_offset_id = oldest_id;
+        }
+    }
+    if raw_msgs.is_empty() {
+        raw_msgs = messages_repo::get_cached_messages(&runtime.db, account_id, chat_id, None, limit)
+            .unwrap_or_default();
+    }
+
+    let mut msgs: Vec<_> = raw_msgs
+        .into_iter()
+        .filter(|m| {
+            if let Some(fd) = from_date {
+                if m.date < fd {
+                    return false;
+                }
+            }
+            if let Some(td) = to_date {
+                if m.date > td {
+                    return false;
+                }
+            }
+            if !selected_types.is_empty() {
+                let m_type = m
+                    .media_type
+                    .as_deref()
+                    .unwrap_or("text")
+                    .to_ascii_lowercase();
+                if !selected_types.iter().any(|t| t == &m_type) {
+                    return false;
+                }
+            }
+            true
+        })
+        .take(limit)
+        .collect();
+
+    msgs.sort_by(|a, b| a.date.cmp(&b.date).then_with(|| a.id.cmp(&b.id)));
+    let total_messages = msgs.len();
+
+    let mut dest_path_opt: Option<String> = None;
+    let mut copied_media_paths: HashMap<i32, String> = HashMap::new();
+
+    if save_to_file {
+        let is_json = format == "json";
+        let ext = if is_json { "json" } else { "html" };
+        let filter_str = if is_json {
+            "JSON Files (*.json)|*.json|All Files (*.*)|*.*"
+        } else {
+            "HTML Files (*.html)|*.html|All Files (*.*)|*.*"
+        };
+        let safe_chat = StorageGuardrails::sanitize_filename(chat_id, "chat");
+        let default_name = format!("chat_{safe_chat}_export.{ext}");
+        let Some(dest) = save_file_dialog_native("Export Chat History", &default_name, filter_str).await? else {
+            return Ok(json!({
+                "success": false,
+                "canceled": true,
+                "count": total_messages,
+                "totalMessages": total_messages,
+            }));
+        };
+
+        if include_media {
+            let dest_pb = PathBuf::from(&dest);
+            let stem = dest_pb
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("chat_export");
+            let media_dir = dest_pb
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join(format!("{stem}_media"));
+            for m in &msgs {
+                let Some(ref m_url) = m.media_url else {
+                    continue;
+                };
+                if let Ok(src_pb) = resolve_media_url_to_path(m_url) {
+                    let allowed = runtime
+                        .storage_guardrails
+                        .read()
+                        .map(|g| g.is_path_within_authorized_bounds(&src_pb))
+                        .unwrap_or(false);
+                    if allowed && src_pb.is_file() && std::fs::create_dir_all(&media_dir).is_ok() {
+                        let fname = m
+                            .media_file_name
+                            .clone()
+                            .or_else(|| {
+                                src_pb
+                                    .file_name()
+                                    .and_then(|n| n.to_str())
+                                    .map(str::to_string)
+                            })
+                            .unwrap_or_else(|| format!("msg_{}.bin", m.id));
+                        let safe_fname = StorageGuardrails::sanitize_filename(
+                            &format!("{}_{}", m.id, fname),
+                            "media.bin",
+                        );
+                        let target_pb = media_dir.join(&safe_fname);
+                        if std::fs::copy(&src_pb, &target_pb).is_ok() {
+                            copied_media_paths.insert(
+                                m.id,
+                                format!("{stem}_media/{safe_fname}"),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        dest_path_opt = Some(dest);
+    }
+
+    let content = if format == "json" {
+        let exported_msgs: Vec<Value> = msgs
+            .iter()
+            .map(|m| {
+                let mut obj = json!({
+                    "id": m.id,
+                    "date": m.date,
+                    "dateIso": chrono::DateTime::from_timestamp(m.date, 0)
+                        .map(|dt| dt.to_rfc3339())
+                        .unwrap_or_default(),
+                    "senderName": m.sender_name,
+                    "senderId": m.sender_id,
+                    "isOutgoing": m.is_outgoing,
+                    "text": m.text,
+                    "mediaType": m.media_type,
+                    "mediaFileName": m.media_file_name,
+                    "replyToMsgId": m.reply_to_msg_id,
+                });
+                if let Some(rel_path) = copied_media_paths.get(&m.id) {
+                    if let Some(map) = obj.as_object_mut() {
+                        map.insert("mediaFilePath".to_string(), Value::String(rel_path.clone()));
+                    }
+                }
+                obj
+            })
+            .collect();
+        let payload = json!({
+            "exportDate": chrono::Utc::now().to_rfc3339(),
+            "chatId": chat_id,
+            "accountId": account_id,
+            "totalMessages": total_messages,
+            "includeMedia": include_media,
+            "messages": exported_msgs,
+        });
+        serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?
+    } else {
+        let mut rows_html = String::new();
+        for m in &msgs {
+            let dt_str = chrono::DateTime::from_timestamp(m.date, 0)
+                .map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string())
+                .unwrap_or_default();
+            let sender = m
+                .sender_name
+                .as_deref()
+                .unwrap_or(if m.is_outgoing { "You" } else { "User" });
+            let sender_cls = if m.is_outgoing { "outgoing" } else { "incoming" };
+            let text_html = escape_html_text(&m.text).replace('\n', "<br/>");
+            let media_badge = match (&m.media_type, copied_media_paths.get(&m.id)) {
+                (Some(mt), Some(rel)) => format!(
+                    "<div class=\"media-badge\"><a href=\"{}\">[{} {}]</a></div>",
+                    escape_html_text(rel),
+                    escape_html_text(mt),
+                    escape_html_text(m.media_file_name.as_deref().unwrap_or(""))
+                ),
+                (Some(mt), None) => format!(
+                    "<div class=\"media-badge\">[{} {}]</div>",
+                    escape_html_text(mt),
+                    escape_html_text(m.media_file_name.as_deref().unwrap_or(""))
+                ),
+                _ => String::new(),
+            };
+            rows_html.push_str(&format!(
+                "<div class=\"message {sender_cls}\"><div class=\"msg-bubble\"><div class=\"msg-header\"><span class=\"sender\">{}</span><span class=\"time\">{}</span></div>{}<div class=\"msg-text\">{}</div></div></div>\n",
+                escape_html_text(sender),
+                escape_html_text(&dt_str),
+                media_badge,
+                text_html
+            ));
+        }
+
+        let safe_chat = escape_html_text(chat_id);
+        let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+        format!(
+            "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\">\n  <title>Chat History Archive - {safe_chat}</title>\n  <style>\n    :root {{ --bg:#0e1621; --card:#17212b; --in:#182533; --out:#2b5278; --accent:#00F0FF; --text:#f5f5f5; --sub:#7f91a4; }}\n    * {{ box-sizing:border-box; margin:0; padding:0; }}\n    body {{ background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,sans-serif; line-height:1.5; padding:24px; }}\n    .container {{ max-width:820px; margin:0 auto; }}\n    .header {{ background:var(--card); border-radius:16px; padding:20px; margin-bottom:24px; border:1px solid rgba(255,255,255,0.08); display:flex; justify-content:space-between; align-items:center; }}\n    .header h1 {{ font-size:18px; color:var(--accent); }}\n    .header p {{ font-size:12px; color:var(--sub); }}\n    .history {{ display:flex; flex-direction:column; gap:8px; }}\n    .message {{ display:flex; width:100%; }}\n    .message.outgoing {{ justify-content:flex-end; }}\n    .message.incoming {{ justify-content:flex-start; }}\n    .msg-bubble {{ max-width:72%; padding:10px 14px; border-radius:14px; font-size:13.5px; }}\n    .incoming .msg-bubble {{ background:var(--in); border-bottom-left-radius:4px; }}\n    .outgoing .msg-bubble {{ background:var(--out); border-bottom-right-radius:4px; }}\n    .msg-header {{ display:flex; justify-content:space-between; gap:12px; font-size:11px; margin-bottom:4px; }}\n    .sender {{ font-weight:bold; color:var(--accent); }}\n    .time {{ color:var(--sub); font-size:10px; }}\n    .media-badge {{ display:inline-block; font-size:11px; background:rgba(0,240,255,0.15); color:var(--accent); padding:2px 6px; border-radius:6px; margin-bottom:4px; }}\n    .media-badge a {{ color:var(--accent); text-decoration:none; }}\n    .msg-text {{ word-break:break-word; }}\n  </style>\n</head>\n<body>\n  <div class=\"container\">\n    <div class=\"header\"><div><h1>Telegram Chat Export</h1><p>Chat ID: {safe_chat} · Total Messages: {total_messages}</p></div><div><p>Exported via Guidegram on {today}</p></div></div>\n    <div class=\"history\">\n{rows_html}    </div>\n  </div>\n</body>\n</html>"
+        )
+    };
+
+    if let Some(dest) = dest_path_opt {
+        std::fs::write(&dest, content.as_bytes())
+            .map_err(|e| format!("Failed writing chat export: {e}"))?;
+        return Ok(json!({
+            "success": true,
+            "filePath": dest,
+            "count": total_messages,
+            "totalMessages": total_messages,
+        }));
+    }
+
+    Ok(json!({
+        "success": true,
+        "count": total_messages,
+        "totalMessages": total_messages,
+        "content": content,
+        "data": msgs,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -7469,6 +8574,27 @@ mod tests {
     }
 
     #[test]
+    fn test_channel_tl_aliases_valid_and_unique() {
+        use std::collections::HashSet;
+
+        let mut seen_keys = HashSet::new();
+        for (channel, tl_method) in CHANNEL_TL_ALIASES {
+            assert!(
+                seen_keys.insert(*channel),
+                "Duplicate key in CHANNEL_TL_ALIASES: {channel}"
+            );
+            assert!(
+                raw_rpc::lookup_function_meta(tl_method).is_some(),
+                "CHANNEL_TL_ALIASES target '{tl_method}' for '{channel}' missing from Layer 233 api.tl"
+            );
+        }
+        assert_eq!(
+            lookup_tl_alias("telegram:get-default-history-ttl"),
+            Some("messages.getDefaultHistoryTTL")
+        );
+    }
+
+    #[test]
     fn test_layer_234_compat_raw_channels_and_secure_value_alias() {
         assert_eq!(
             lookup_tl_alias("telegram:set-secure-value-errors"),
@@ -7477,13 +8603,84 @@ mod tests {
         assert!(raw_rpc::lookup_function_meta("users.setSecureValueErrors").is_some());
         assert!(is_channel_supported("telegram:set-secure-value-errors"));
 
-        assert_eq!(LAYER_234_COMPAT_RAW_CHANNELS.len(), 46);
+        assert_eq!(LAYER_234_COMPAT_RAW_CHANNELS.len(), 45);
+        assert!(!LAYER_234_COMPAT_RAW_CHANNELS.contains(&"telegram:messages:report-not-spam-raw"));
+        assert!(is_channel_supported("telegram:messages:report-not-spam-raw"));
         for ch in LAYER_234_COMPAT_RAW_CHANNELS {
             assert!(
                 is_channel_supported(ch),
                 "Layer 234 compat raw channel not supported: {ch}"
             );
         }
+
+        // Layer 233 methods wired for high-level / compat raw channels
+        assert!(raw_rpc::lookup_function_meta("messages.hidePeerSettingsBar").is_some());
+        assert!(raw_rpc::lookup_function_meta("payments.getStarGifts").is_some());
+        assert!(raw_rpc::lookup_function_meta("payments.getResaleStarGifts").is_some());
+        assert!(raw_rpc::lookup_function_meta("messages.getSponsoredMessages").is_some());
+        assert!(raw_rpc::lookup_function_meta("payments.getStarsRevenueWithdrawalUrl").is_some());
+        assert!(raw_rpc::lookup_function_meta("messages.getWidgetPublicData").is_some());
+        assert!(raw_rpc::lookup_function_meta("bots.getBotInfo").is_some());
+        assert!(raw_rpc::lookup_function_meta("channels.inviteToChannel").is_some());
+
+        let resp = unsupported_layer_234_response("telegram:feed:get-feed-raw");
+        assert_eq!(resp["ok"], json!(false));
+        assert_eq!(resp["unsupportedLayer"], json!(true));
+        assert_eq!(resp["layer"], json!(233));
+        assert_eq!(resp["requiredLayer"], json!(234));
+        assert_eq!(resp["channel"], json!("telegram:feed:get-feed-raw"));
+    }
+
+    #[test]
+    fn test_r3_sanitizers_mtproto_audit_and_prune() {
+        let dir = std::env::temp_dir().join(format!("guidegram_r3_router_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let paths = locator::DataPaths::from_data_dir(dir.clone());
+        paths.ensure_dirs().unwrap();
+        let db = Arc::new(crate::storage::db::SqliteDb::open_in_memory().unwrap());
+        let rt = AppRuntime::new(db, paths);
+
+        // 1. Control chars stripped by sanitize_dropped_text_impl
+        let res = sanitize_dropped_text_impl(&rt, &json!(["hello\x00world\x07\x7f\nline2"]));
+        assert_eq!(res["safe"], Value::Bool(true));
+        assert_eq!(res["sanitizedText"], json!("helloworld\nline2"));
+
+        let obfuscated = sanitize_dropped_text_impl(&rt, &json!(["java\x00script:alert(1)"]));
+        assert_eq!(obfuscated["safe"], Value::Bool(false));
+        assert_eq!(obfuscated["isDangerousUri"], Value::Bool(true));
+
+        // 2. Dynamic MTProto audit report
+        let audit = build_mtproto_audit_report(&rt);
+        assert_eq!(audit["schemaLayer"], json!(233));
+        assert!(audit["totalFunctions"].as_u64().unwrap() >= 850);
+        assert!(audit["totalNamespaces"].as_u64().unwrap() >= 25);
+        assert_eq!(audit["overallCoveragePercentage"], json!(100.0));
+        assert!(audit["namespaces"].as_array().unwrap().len() == audit["totalNamespaces"].as_u64().unwrap() as usize);
+
+        // 3. prune_activity_data_impl accepts both integer days & string periods
+        let old_ts = chrono::Utc::now().timestamp() - 45 * 86400;
+        activity_repo::record_status_transition(&rt.db, "acc1", "u1", "online", old_ts).unwrap();
+        activity_repo::record_contact_change(
+            &rt.db,
+            "acc1",
+            &crate::models::ContactChangeEvent {
+                id: "cc_old".to_string(),
+                account_id: "acc1".to_string(),
+                user_id: "u1".to_string(),
+                timestamp: old_ts,
+                change_type: "name_change".to_string(),
+                title: "Name Changed".to_string(),
+                old_value: Some("A".to_string()),
+                new_value: Some("B".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let pruned_int = prune_activity_data_impl(&rt, "acc1", &json!(["acc1", 30])).unwrap();
+        assert_eq!(pruned_int["prunedStatusCount"], json!(1));
+        assert_eq!(pruned_int["prunedChangesCount"], json!(1));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

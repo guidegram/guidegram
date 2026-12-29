@@ -187,7 +187,7 @@ export const MESSAGES_SPECS_PART_1: MicrophaseSuiteSpec[] = [
         ipcMethod: "getBotCallbackAnswerDirect",
         buildArgs: (v, s) => [{
         msgId: parseInt(String(v['m041CallbackMsgId'] ?? ''), 10),
-        data: String(v['m041CallbackData'] ?? '').trim() ? Buffer.from(String(v['m041CallbackData'] ?? '').trim()) : undefined,
+        data: String(v['m041CallbackData'] ?? '').trim() ? new TextEncoder().encode(String(v['m041CallbackData'] ?? '').trim()) : undefined,
       }],
       },
     ],

@@ -246,10 +246,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         {/* Active Account Pill with Live Pulse Beacon */}
         {activeAccount && (
           <div className="flex items-center gap-1.5 ml-2 pl-2 border-l border-white/10 text-xs">
-            <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-            </span>
+            <span className="inline-flex rounded-full h-2 w-2 bg-emerald-500" />
             <button
               type="button"
               onClick={onOpenProxyModal}

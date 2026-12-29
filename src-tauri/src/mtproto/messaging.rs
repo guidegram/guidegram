@@ -3,13 +3,15 @@ use crate::models::{
 };
 use crate::mtproto::client_pool::MtprotoPool;
 use crate::mtproto::mappers::{
-    chat_title, format_user_name, is_peer_match, map_tl_message_to_item, peer_id_from_input_peer,
-    peer_id_from_tl_peer, split_message_text, text_with_entities_str, to_tl_entities, TlPeerLookup,
+    chat_title, extract_stripped_thumb_from_user_photo, format_user_name, is_peer_match,
+    map_tl_message_to_item, peer_id_from_input_peer, peer_id_from_tl_peer, split_message_text,
+    text_with_entities_str, to_tl_entities, TlPeerLookup,
 };
 use crate::storage::{audit_repo, config_repo, dialogs_repo, messages_repo};
 use grammers_session::types::PeerKind;
 use grammers_tl_types as tl;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 
 pub const TELEGRAM_MAX_MESSAGE_CHARS: usize = 4096;
@@ -1665,6 +1667,152 @@ pub async fn send_typing(
         })
         .await
         .map_err(|e| format!("messages.setTyping failed: {e}"))
+}
+
+pub async fn get_call_log(
+    pool: &MtprotoPool,
+    account_id: &str,
+    limit: i32,
+    offset_id: i32,
+    missed_only: bool,
+) -> Result<Value, String> {
+    let client = pool.get_connected_client(account_id)?;
+    let lim = limit.clamp(1, 100);
+    let res = client
+        .invoke(&tl::functions::messages::Search {
+            peer: tl::enums::InputPeer::Empty,
+            q: String::new(),
+            from_id: None,
+            saved_peer_id: None,
+            saved_reaction: None,
+            top_msg_id: None,
+            filter: tl::enums::MessagesFilter::InputMessagesFilterPhoneCalls(
+                tl::types::InputMessagesFilterPhoneCalls {
+                    missed: missed_only,
+                },
+            ),
+            min_date: 0,
+            max_date: 0,
+            offset_id: offset_id.max(0),
+            add_offset: 0,
+            limit: lim,
+            max_id: 0,
+            min_id: 0,
+            hash: 0,
+        })
+        .await
+        .map_err(|e| format!("messages.search (call log) failed: {e}"))?;
+
+    let (raw_msgs, users, chats, total_count) = unpack_messages_response(res);
+    let lookup = TlPeerLookup::from_vecs(users, chats);
+    pool.cache_tl_peers(account_id, &lookup).await;
+
+    let mut items = Vec::new();
+    for raw in &raw_msgs {
+        let tl::enums::Message::Service(svc) = raw else {
+            continue;
+        };
+        let tl::enums::MessageAction::PhoneCall(call) = &svc.action else {
+            continue;
+        };
+        let peer_id = peer_id_from_tl_peer(&svc.peer_id);
+        let user = match &svc.peer_id {
+            tl::enums::Peer::User(pu) => lookup.users.get(&pu.user_id),
+            _ => None,
+        };
+        let title = user
+            .map(format_user_name)
+            .or_else(|| lookup.resolve_peer_name(&svc.peer_id))
+            .unwrap_or_else(|| peer_id.clone());
+        let username = user.and_then(|u| u.username.clone());
+        let avatar_url = user
+            .and_then(|u| u.photo.as_ref())
+            .and_then(extract_stripped_thumb_from_user_photo);
+        let reason = match &call.reason {
+            Some(tl::enums::PhoneCallDiscardReason::Missed) => "missed",
+            Some(tl::enums::PhoneCallDiscardReason::Busy) => "busy",
+            Some(tl::enums::PhoneCallDiscardReason::Hangup) => "hangup",
+            Some(tl::enums::PhoneCallDiscardReason::Disconnect) => "disconnect",
+            _ => "unknown",
+        };
+        items.push(json!({
+            "id": svc.id,
+            "peerId": peer_id,
+            "title": title,
+            "username": username,
+            "avatarUrl": avatar_url,
+            "date": svc.date,
+            "duration": call.duration.unwrap_or(0),
+            "isOutgoing": svc.out,
+            "isMissed": !svc.out && reason == "missed",
+            "isVideo": call.video,
+            "reason": reason,
+        }));
+    }
+
+    let total = if total_count > 0 {
+        total_count
+    } else {
+        items.len() as i32
+    };
+    Ok(json!({
+        "items": items,
+        "total": total,
+    }))
+}
+
+pub async fn get_discussion_message(
+    pool: &MtprotoPool,
+    account_id: &str,
+    chat_id: &str,
+    msg_id: i32,
+) -> Result<Value, String> {
+    let client = pool.get_connected_client(account_id)?;
+    let input_peer = pool.resolve_input_peer(account_id, chat_id).await?;
+    let res = client
+        .invoke(&tl::functions::messages::GetDiscussionMessage {
+            peer: input_peer,
+            msg_id,
+        })
+        .await
+        .map_err(|e| format!("messages.getDiscussionMessage failed: {e}"))?;
+
+    let tl::enums::messages::DiscussionMessage::Message(dm) = res;
+    let lookup = TlPeerLookup::from_vecs(dm.users, dm.chats.clone());
+    pool.cache_tl_peers(account_id, &lookup).await;
+
+    let (discussion_chat_id, discussion_chat_title) = match dm.chats.first() {
+        Some(tl::enums::Chat::Channel(c)) => (format!("-100{}", c.id), Some(c.title.clone())),
+        Some(tl::enums::Chat::Chat(c)) => (format!("-{}", c.id), Some(c.title.clone())),
+        Some(other) => (String::new(), chat_title(other)),
+        None => (String::new(), None),
+    };
+
+    let target_chat = if discussion_chat_id.is_empty() {
+        chat_id
+    } else {
+        discussion_chat_id.as_str()
+    };
+    let empty_map = HashMap::new();
+    let messages: Vec<MessageItem> = dm
+        .messages
+        .iter()
+        .filter_map(|m| {
+            map_tl_message_to_item(m, account_id, target_chat, &lookup, &empty_map, false, 0)
+        })
+        .collect();
+
+    Ok(json!({
+        "channelId": chat_id,
+        "channelPostId": msg_id,
+        "discussionChatId": discussion_chat_id,
+        "discussionChatTitle": discussion_chat_title,
+        "topMsgId": dm.max_id,
+        "readInboxMaxId": dm.read_inbox_max_id,
+        "readOutboxMaxId": dm.read_outbox_max_id,
+        "unreadCount": dm.unread_count,
+        "messages": messages,
+    }))
 }
 
 #[allow(dead_code)]

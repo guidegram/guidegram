@@ -1,35 +1,26 @@
 {
   "name": "guidegram",
-  "version": "3.0.0-rc.4",
+  "version": "3.0.0-rc.5",
   "description": "Guidegram",
   "author": "DoctorGuidance",
   "private": true,
   "license": "UNLICENSED",
-  "main": "dist-electron/main.js",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build:rust": "node scripts/build-rust.mjs",
-    "build:sidecar": "node scripts/build-sidecar.mjs",
     "build:tauri-map": "node scripts/generate-tauri-channel-map.mjs",
     "build:tauri-frontend": "node -e \"const {execSync}=require('child_process');const env={...process.env,GUIDEGRAM_TAURI:'1'};for(const cmd of ['node scripts/generate-tauri-channel-map.mjs','tsc --noEmit','vite build']){execSync(cmd,{stdio:'inherit',env})}\"",
-    "build:tauri": "cargo build --release -p guidegram-tauri",
+    "build:tauri": "node scripts/generate-mcp-schema.mjs && cargo build --release -p guidegram-tauri",
     "test:rust": "cargo test --workspace",
-    "build": "node scripts/build-rust.mjs && tsc && vite build",
+    "build": "node scripts/build-rust.mjs --wasm-only && node scripts/generate-tauri-channel-map.mjs && tsc --noEmit && vite build",
     "build:android": "tsc && vite build && pnpm exec cap sync android",
-    "build:portable": "node scripts/build-rust.mjs && tsc && vite build && electron-builder --win dir",
-    "build:installer": "node scripts/build-rust.mjs && tsc && vite build && electron-builder --win nsis",
-    "build:dist": "node scripts/build-rust.mjs && tsc && vite build && electron-builder --win nsis dir",
-    "test": "node tests/m1_stress_verification.mjs && node tests/m2_stress_verification.mjs && node tests/m3_stress_verification.mjs && node tests/m4_premium_emoji_verification.mjs && node tests/m5_mtproto_features.mjs && node tests/m6_mtproto_features.mjs && node tests/m7_stickers_stories_boosts.mjs && node tests/m8_auto_download_control.mjs && node tests/m9_updater_and_instance_lock.mjs && node tests/m10_storage_notifications_shortcuts.mjs && node tests/m11_data_shield_and_installer_safety.mjs && node tests/m12_names_profiles_replies_verification.mjs && node tests/m13_core_chat_parity_and_reactions.mjs && node tests/m14_official_tdesktop_parity.mjs && node tests/m15_tiered_update_enforcement.mjs && node tests/m16_infinite_scroll_and_deep_dialogs.mjs && node tests/m17_group_stats_timeframes.mjs && node tests/m17_shared_media_verification.mjs && node tests/m18_polls_quizzes_verification.mjs && node tests/m19_cloud_drafts_verification.mjs && node tests/m20_mini_apps_verification.mjs && node tests/m21_voice_waveform_verification.mjs && node tests/m22_admin_log_verification.mjs && node tests/m23_business_verification.mjs && node tests/m24_stars_verification.mjs && node tests/m25_saved_messages_verification.mjs && node tests/m26_group_calls_verification.mjs && node tests/m27_bot_token_auth_verification.mjs && node tests/unread_sync_verification.mjs && node tests/ipc_handlers_verification.mjs && node tests/m28_mtproto_layer_229_full_parity_audit.mjs && node tests/mcp_server_verification.mjs && node tests/dynamic_profile_sync_verification.mjs && node tests/m29_custom_emojis_saved_gifs_parity.mjs && node tests/clock_and_tracking_exclusion_test.mjs && node tests/unified_migration_export_test.mjs && node tests/update_prerelease_filter_verification.mjs && node tests/m30_picker_cache_and_core_flows_verification.mjs",
+    "test": "node tests/tauri_v2_shell_verification.mjs && node tests/rust_native_parity_verification.mjs && node tests/tauri_migration_completeness_verification.mjs && node tests/startup_and_scroll_benchmark.mjs && node tests/chat_hover_and_scroll_responsiveness.mjs && node tests/virtual_dialog_keyboard_navigation_regression.mjs && node tests/preload_types_verification.mjs && node tests/ipc_handlers_verification.mjs && node tests/mcp_server_verification.mjs && node tests/m11_data_shield_and_installer_safety.mjs && node tests/m9_updater_and_instance_lock.mjs && node tests/unified_migration_export_test.mjs && node tests/clock_and_tracking_exclusion_test.mjs && node tests/rich_message_wiring_verification.mjs && node tests/m30_picker_cache_and_core_flows_verification.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
     "@capacitor/android": "^8.5.3",
     "@capacitor/core": "^8.5.3",
-    "@mtcute/convert": "0.32.1",
-    "@mtcute/core": "0.32.1",
-    "@mtcute/node": "0.32.1",
-    "@mtcute/wasm": "0.32.0",
     "clsx": "^2.1.1",
     "lottie-web": "^5.13.0",
     "lucide-react": "^1.16.0",
@@ -38,7 +29,6 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "tailwind-merge": "^3.0.1",
-    "ws": "^8.22.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -49,13 +39,10 @@
     "@types/react-dom": "^19.0.3",
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
-    "electron": "^34.2.0",
-    "electron-builder": "^25.1.8",
     "postcss": "^8.5.2",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.7.3",
-    "vite": "^6.1.0",
-    "vite-plugin-electron": "^0.29.0"
+    "vite": "^6.1.0"
   },
   "packageManager": "pnpm@9.7.0+sha1.8f12c476122faede7aed9a2126ef551c0dc65d7e"
 }

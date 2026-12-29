@@ -498,10 +498,10 @@ pub async fn handle_window_ipc(
             let raw_url = arg_str(args, &["url"], 0)?;
             let parsed = url::Url::parse(&raw_url)
                 .map_err(|e| format!("Invalid Mini App URL: {e}"))?;
-            if !matches!(parsed.scheme(), "http" | "https") {
+            if !is_allowed_miniapp_navigation_url(&parsed) {
                 return Err(format!(
-                    "Disallowed Mini App URL scheme: {}",
-                    parsed.scheme()
+                    "Disallowed Mini App URL: {}",
+                    parsed
                 ));
             }
             let title = arg_opt_nonempty_str(args, &["title"], 1)
@@ -550,6 +550,7 @@ pub async fn handle_window_ipc(
                 .inner_size(480.0, 760.0)
                 .min_inner_size(360.0, 520.0)
                 .initialization_script(init_script)
+                .on_navigation(|nav_url| is_allowed_miniapp_navigation_url(nav_url))
                 .build()
                 .map_err(|e| format!("Failed opening Mini App window: {e}"))?;
 
@@ -781,4 +782,74 @@ async fn run_sta_powershell_dialog(script: &str) -> Result<Vec<String>, String> 
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .collect())
+}
+
+pub fn is_allowed_miniapp_navigation_url(url: &url::Url) -> bool {
+    if !matches!(url.scheme(), "http" | "https") {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let lower = host.trim().to_ascii_lowercase();
+    let unbracketed = lower.trim_start_matches('[').trim_end_matches(']');
+    if unbracketed.is_empty()
+        || unbracketed == "localhost"
+        || unbracketed == "127.0.0.1"
+        || unbracketed == "::1"
+        || unbracketed == "0.0.0.0"
+        || unbracketed == "tauri.localhost"
+        || unbracketed == "guidegram-media.localhost"
+        || unbracketed == "telegram-photo.localhost"
+        || unbracketed.ends_with(".localhost")
+        || unbracketed.ends_with(".local")
+    {
+        return false;
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_miniapp_navigation_confinement() {
+        assert!(is_allowed_miniapp_navigation_url(
+            &url::Url::parse("https://app.example.com/").unwrap()
+        ));
+        assert!(!is_allowed_miniapp_navigation_url(
+            &url::Url::parse("http://tauri.localhost/").unwrap()
+        ));
+        assert!(!is_allowed_miniapp_navigation_url(
+            &url::Url::parse("http://guidegram-media.localhost/").unwrap()
+        ));
+        assert!(!is_allowed_miniapp_navigation_url(
+            &url::Url::parse("http://telegram-photo.localhost/").unwrap()
+        ));
+        assert!(!is_allowed_miniapp_navigation_url(
+            &url::Url::parse("http://localhost:5173/").unwrap()
+        ));
+        assert!(!is_allowed_miniapp_navigation_url(
+            &url::Url::parse("http://127.0.0.1:5173/").unwrap()
+        ));
+        assert!(!is_allowed_miniapp_navigation_url(
+            &url::Url::parse("http://[::1]:5173/").unwrap()
+        ));
+        assert!(!is_allowed_miniapp_navigation_url(
+            &url::Url::parse("http://0.0.0.0:8080/").unwrap()
+        ));
+        assert!(!is_allowed_miniapp_navigation_url(
+            &url::Url::parse("http://sub.localhost/").unwrap()
+        ));
+        assert!(!is_allowed_miniapp_navigation_url(
+            &url::Url::parse("https://printer.local/").unwrap()
+        ));
+        assert!(!is_allowed_miniapp_navigation_url(
+            &url::Url::parse("tauri://localhost/").unwrap()
+        ));
+        assert!(!is_allowed_miniapp_navigation_url(
+            &url::Url::parse("file:///C:/foo").unwrap()
+        ));
+    }
 }

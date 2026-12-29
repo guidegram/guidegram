@@ -8,7 +8,7 @@ const __dirname = path.dirname(__filename)
 const repoRoot = path.resolve(__dirname, '..')
 
 const args = new Set(process.argv.slice(2))
-const buildCore = !args.has('--wasm-only')
+const buildCore = args.has('--core') || args.has('--core-only')
 const buildWasm = !args.has('--core-only')
 
 function runCargo(cargoArgs) {
@@ -30,6 +30,20 @@ function formatKb(bytes) {
 }
 
 if (buildCore) {
+  const schemaPath = path.join(repoRoot, 'scripts', 'mtprotoSchemaCompact.json')
+  if (!fs.existsSync(schemaPath)) {
+    console.log('[build-rust] Generating scripts/mtprotoSchemaCompact.json...')
+    const genRes = spawnSync('node', [path.join(repoRoot, 'scripts', 'generate-mcp-schema.mjs')], {
+      cwd: repoRoot,
+      stdio: 'inherit',
+      shell: false,
+    })
+    if (genRes.error) throw genRes.error
+    if (genRes.status !== 0) {
+      throw new Error(`generate-mcp-schema.mjs exited with code ${genRes.status}`)
+    }
+  }
+
   let targetTriple = ''
   let srcLib = ''
   let destNode = ''

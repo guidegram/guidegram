@@ -1,10 +1,171 @@
+use crate::mtproto::client_pool::MtprotoPool;
 use crate::security::safe_fs::StorageGuardrails;
 use crate::storage::locator::DataPaths;
+use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use tauri::http::{header, Request, Response, StatusCode};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex as StdMutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
+use tauri::http::{header, Method, Request, Response, StatusCode};
 use url::Url;
+
+const MAX_INDEXED_AVATAR_DIRS: usize = 16;
+const AVATAR_DIR_RESCAN_TTL: Duration = Duration::from_secs(30);
+
+struct AvatarDirIndex {
+    dir_mtime: Option<SystemTime>,
+    built_at: Instant,
+    by_clean_id: HashMap<String, PathBuf>,
+}
+
+static AVATAR_DIR_INDEXES: OnceLock<StdMutex<HashMap<PathBuf, AvatarDirIndex>>> = OnceLock::new();
+
+fn avatar_dir_indexes() -> &'static StdMutex<HashMap<PathBuf, AvatarDirIndex>> {
+    AVATAR_DIR_INDEXES.get_or_init(|| StdMutex::new(HashMap::new()))
+}
+
+fn build_avatar_dir_index(avatars_dir: &Path, dir_mtime: Option<SystemTime>) -> AvatarDirIndex {
+    let exts = [".jpg", ".jpeg", ".png", ".webp", ".mp4", ""];
+    let mut by_clean_id = HashMap::new();
+    if let Ok(entries) = std::fs::read_dir(avatars_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let Some(rest) = name.strip_prefix("avatar_") else {
+                continue;
+            };
+            let mut stem = rest;
+            for ext in &exts {
+                if !ext.is_empty() && rest.ends_with(ext) {
+                    stem = &rest[..rest.len() - ext.len()];
+                    break;
+                }
+            }
+            for (idx, ch) in stem.char_indices() {
+                if ch == '_' && idx > 0 {
+                    let clean_suffix = &stem[idx + 1..];
+                    if !clean_suffix.is_empty() {
+                        by_clean_id
+                            .entry(clean_suffix.to_string())
+                            .or_insert_with(|| path.clone());
+                    }
+                }
+            }
+        }
+    }
+    AvatarDirIndex {
+        dir_mtime,
+        built_at: Instant::now(),
+        by_clean_id,
+    }
+}
+
+pub fn register_avatar_cache_entry(avatars_dir: &Path, clean_id: &str, file_path: &Path) {
+    let clean = StorageGuardrails::sanitize_filename(clean_id, "");
+    if clean.is_empty() {
+        return;
+    }
+    if let Ok(mut guard) = avatar_dir_indexes().lock() {
+        if let Some(index) = guard.get_mut(avatars_dir) {
+            index.by_clean_id.insert(clean, file_path.to_path_buf());
+        }
+    }
+}
+
+fn lookup_indexed_avatar(avatars_dir: &Path, clean_id: &str) -> Option<PathBuf> {
+    let current_mtime = std::fs::metadata(avatars_dir)
+        .ok()
+        .and_then(|m| m.modified().ok());
+
+    {
+        if let Ok(guard) = avatar_dir_indexes().lock() {
+            if let Some(index) = guard.get(avatars_dir) {
+                let mtime_matches = current_mtime.is_some() && index.dir_mtime == current_mtime;
+                let within_ttl = index.built_at.elapsed() < AVATAR_DIR_RESCAN_TTL;
+                if mtime_matches || (current_mtime.is_none() && within_ttl) {
+                    if let Some(path) = index.by_clean_id.get(clean_id) {
+                        if path.is_file() {
+                            return Some(path.clone());
+                        }
+                    } else {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+
+    let rebuilt = build_avatar_dir_index(avatars_dir, current_mtime);
+    let found = rebuilt.by_clean_id.get(clean_id).cloned();
+    if let Ok(mut guard) = avatar_dir_indexes().lock() {
+        if guard.len() >= MAX_INDEXED_AVATAR_DIRS && !guard.contains_key(avatars_dir) {
+            guard.clear();
+        }
+        guard.insert(avatars_dir.to_path_buf(), rebuilt);
+    }
+    found.filter(|p| p.is_file())
+}
+
+static MEDIA_TOTAL_REQUESTS: AtomicU64 = AtomicU64::new(0);
+static MEDIA_RANGE_REQUESTS: AtomicU64 = AtomicU64::new(0);
+static MEDIA_FULL_REQUESTS: AtomicU64 = AtomicU64::new(0);
+static MEDIA_UNSATISFIABLE_RANGES: AtomicU64 = AtomicU64::new(0);
+static MEDIA_ACTIVE_STREAMS: AtomicU64 = AtomicU64::new(0);
+
+struct ActiveStreamGuard;
+
+impl ActiveStreamGuard {
+    fn enter() -> Self {
+        MEDIA_ACTIVE_STREAMS.fetch_add(1, Ordering::Relaxed);
+        Self
+    }
+}
+
+impl Drop for ActiveStreamGuard {
+    fn drop(&mut self) {
+        MEDIA_ACTIVE_STREAMS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+pub fn media_stream_telemetry_json() -> Value {
+    json!({
+        "protocol": "guidegram-media",
+        "rangeRequestsSupported": true,
+        "totalRequests": MEDIA_TOTAL_REQUESTS.load(Ordering::Relaxed),
+        "rangeRequests": MEDIA_RANGE_REQUESTS.load(Ordering::Relaxed),
+        "fullRequests": MEDIA_FULL_REQUESTS.load(Ordering::Relaxed),
+        "unsatisfiableRanges": MEDIA_UNSATISFIABLE_RANGES.load(Ordering::Relaxed),
+        "activeStreams": MEDIA_ACTIVE_STREAMS.load(Ordering::Relaxed),
+    })
+}
+
+fn with_cors_headers(builder: tauri::http::response::Builder) -> tauri::http::response::Builder {
+    builder
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, HEAD, OPTIONS")
+        .header(
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            "Range, Content-Type, Accept",
+        )
+        .header(
+            header::ACCESS_CONTROL_EXPOSE_HEADERS,
+            "Content-Range, Content-Length, Accept-Ranges, Content-Type",
+        )
+}
+
+fn cors_preflight_response() -> Response<Vec<u8>> {
+    with_cors_headers(Response::builder().status(StatusCode::NO_CONTENT))
+        .body(Vec::new())
+        .unwrap_or_else(|_| Response::new(Vec::new()))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RangeBounds {
@@ -190,6 +351,22 @@ pub fn resolve_media_url_to_path(url_str: &str) -> Result<PathBuf, String> {
             } else {
                 raw_path
             }
+        } else if host.eq_ignore_ascii_case("localhost") {
+            let trimmed = raw_path.trim_start_matches('/');
+            let stripped = if let Some(rest) = trimmed.strip_prefix("local/") {
+                rest
+            } else if trimmed.eq_ignore_ascii_case("local") {
+                ""
+            } else {
+                trimmed
+            };
+            if cfg!(target_os = "windows") {
+                stripped.trim_start_matches('/').to_string()
+            } else if stripped.starts_with('/') || stripped.is_empty() {
+                stripped.to_string()
+            } else {
+                format!("/{stripped}")
+            }
         } else if host.len() == 1 && host.chars().all(|c| c.is_ascii_alphabetic()) {
             format!("{host}:{raw_path}")
         } else if host.len() == 2
@@ -278,14 +455,20 @@ pub fn build_media_file_response(
     let content_type = get_mime_type(file_path);
 
     match parse_range_header(range_header, total_size) {
-        RangeParseResult::Unsatisfiable { .. } => Response::builder()
-            .status(StatusCode::RANGE_NOT_SATISFIABLE)
-            .header(header::CONTENT_RANGE, format!("bytes */{total_size}"))
-            .header(header::ACCEPT_RANGES, "bytes")
+        RangeParseResult::Unsatisfiable { .. } => {
+            MEDIA_UNSATISFIABLE_RANGES.fetch_add(1, Ordering::Relaxed);
+            with_cors_headers(
+                Response::builder()
+                    .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                    .header(header::CONTENT_RANGE, format!("bytes */{total_size}"))
+                    .header(header::ACCEPT_RANGES, "bytes"),
+            )
             .body(b"Requested Range Not Satisfiable".to_vec())
-            .unwrap_or_else(|_| Response::new(Vec::new())),
+            .unwrap_or_else(|_| Response::new(Vec::new()))
+        }
 
         RangeParseResult::PartialContent(bounds) => {
+            MEDIA_RANGE_REQUESTS.fetch_add(1, Ordering::Relaxed);
             let mut file = match File::open(file_path) {
                 Ok(f) => f,
                 Err(_) => return simple_text_response(StatusCode::NOT_FOUND, "Media file not found"),
@@ -297,32 +480,37 @@ pub fn build_media_file_response(
             if file.read_exact(&mut buf).is_err() {
                 return simple_text_response(StatusCode::INTERNAL_SERVER_ERROR, "Media read failed");
             }
-            Response::builder()
-                .status(StatusCode::PARTIAL_CONTENT)
-                .header(header::CONTENT_TYPE, content_type)
-                .header(
-                    header::CONTENT_RANGE,
-                    format!("bytes {}-{}/{}", bounds.start, bounds.end, total_size),
-                )
-                .header(header::ACCEPT_RANGES, "bytes")
-                .header(header::CONTENT_LENGTH, bounds.chunk_size.to_string())
-                .header(header::CACHE_CONTROL, "private, max-age=3600")
-                .body(buf)
-                .unwrap_or_else(|_| Response::new(Vec::new()))
+            with_cors_headers(
+                Response::builder()
+                    .status(StatusCode::PARTIAL_CONTENT)
+                    .header(header::CONTENT_TYPE, content_type)
+                    .header(
+                        header::CONTENT_RANGE,
+                        format!("bytes {}-{}/{}", bounds.start, bounds.end, total_size),
+                    )
+                    .header(header::ACCEPT_RANGES, "bytes")
+                    .header(header::CONTENT_LENGTH, bounds.chunk_size.to_string())
+                    .header(header::CACHE_CONTROL, "private, max-age=3600"),
+            )
+            .body(buf)
+            .unwrap_or_else(|_| Response::new(Vec::new()))
         }
 
         RangeParseResult::FullContent => {
+            MEDIA_FULL_REQUESTS.fetch_add(1, Ordering::Relaxed);
             let Ok(bytes) = std::fs::read(file_path) else {
                 return simple_text_response(StatusCode::NOT_FOUND, "Media file not found");
             };
-            Response::builder()
-                .status(StatusCode::OK)
-                .header(header::CONTENT_TYPE, content_type)
-                .header(header::CONTENT_LENGTH, total_size.to_string())
-                .header(header::ACCEPT_RANGES, "bytes")
-                .header(header::CACHE_CONTROL, "private, max-age=3600")
-                .body(bytes)
-                .unwrap_or_else(|_| Response::new(Vec::new()))
+            with_cors_headers(
+                Response::builder()
+                    .status(StatusCode::OK)
+                    .header(header::CONTENT_TYPE, content_type)
+                    .header(header::CONTENT_LENGTH, total_size.to_string())
+                    .header(header::ACCEPT_RANGES, "bytes")
+                    .header(header::CACHE_CONTROL, "private, max-age=3600"),
+            )
+            .body(bytes)
+            .unwrap_or_else(|_| Response::new(Vec::new()))
         }
     }
 }
@@ -331,6 +519,12 @@ pub fn handle_guidegram_media_request(
     request: &Request<Vec<u8>>,
     guardrails: &StorageGuardrails,
 ) -> Response<Vec<u8>> {
+    if request.method() == Method::OPTIONS {
+        return cors_preflight_response();
+    }
+    MEDIA_TOTAL_REQUESTS.fetch_add(1, Ordering::Relaxed);
+    let _stream_guard = ActiveStreamGuard::enter();
+
     let url_str = request.uri().to_string();
     let Ok(decoded_path) = resolve_media_url_to_path(&url_str) else {
         return simple_text_response(StatusCode::BAD_REQUEST, "Invalid media URL");
@@ -381,29 +575,8 @@ pub fn resolve_telegram_photo_path(photo_id: &str, paths: &DataPaths) -> Option<
         }
     }
 
-    // Check `avatar_*_{clean_id}{ext}` in `paths.avatars_dir`
-    if let Ok(entries) = std::fs::read_dir(&paths.avatars_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_file() {
-                continue;
-            }
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            let Some(rest) = name.strip_prefix("avatar_") else {
-                continue;
-            };
-            for ext in exts {
-                let suffix = format!("_{clean_id}{ext}");
-                if rest.len() > suffix.len() && rest.ends_with(&suffix) {
-                    return Some(path);
-                }
-            }
-        }
-    }
-
-    None
+    // Lookup `avatar_*_{clean_id}{ext}` via cached directory index (avoids O(N) read_dir scan per cache miss)
+    lookup_indexed_avatar(&paths.avatars_dir, &clean_id)
 }
 
 pub fn handle_telegram_photo_request(
@@ -411,6 +584,21 @@ pub fn handle_telegram_photo_request(
     paths: &DataPaths,
     guardrails: &StorageGuardrails,
 ) -> Response<Vec<u8>> {
+    handle_telegram_photo_request_with_runtime(request, paths, guardrails, None)
+}
+
+pub fn handle_telegram_photo_request_with_runtime(
+    request: &Request<Vec<u8>>,
+    paths: &DataPaths,
+    guardrails: &StorageGuardrails,
+    pool: Option<&Arc<MtprotoPool>>,
+) -> Response<Vec<u8>> {
+    if request.method() == Method::OPTIONS {
+        return cors_preflight_response();
+    }
+    MEDIA_TOTAL_REQUESTS.fetch_add(1, Ordering::Relaxed);
+    let _stream_guard = ActiveStreamGuard::enter();
+
     let uri_str = request.uri().to_string();
     let Ok(parsed) = Url::parse(&uri_str) else {
         return simple_text_response(StatusCode::NOT_FOUND, "Photo not found");
@@ -421,9 +609,18 @@ pub fn handle_telegram_photo_request(
         .to_string();
     let host_id = parsed
         .host_str()
-        .filter(|h| !h.eq_ignore_ascii_case("telegram-photo.localhost"))
+        .filter(|h| {
+            !h.eq_ignore_ascii_case("telegram-photo.localhost")
+                && !h.eq_ignore_ascii_case("localhost")
+        })
         .map(|h| percent_decode(h).trim().to_string())
         .unwrap_or_default();
+
+    let target_id = if !host_id.is_empty() {
+        host_id.clone()
+    } else {
+        path_id.clone()
+    };
 
     let file_path = if !host_id.is_empty() {
         resolve_telegram_photo_path(&host_id, paths).or_else(|| {
@@ -439,27 +636,85 @@ pub fn handle_telegram_photo_request(
         None
     };
 
-    let Some(file_path) = file_path else {
-        return simple_text_response(StatusCode::NOT_FOUND, "Photo not found");
-    };
-
-    if !guardrails.is_path_within_authorized_bounds(&file_path) {
-        return simple_text_response(StatusCode::FORBIDDEN, "Access Denied");
+    if let Some(file_path) = file_path {
+        if !guardrails.is_path_within_authorized_bounds(&file_path) {
+            return simple_text_response(StatusCode::FORBIDDEN, "Access Denied");
+        }
+        let range_header = request
+            .headers()
+            .get(header::RANGE)
+            .and_then(|v| v.to_str().ok());
+        return build_media_file_response(&file_path, range_header);
     }
 
-    let range_header = request
-        .headers()
-        .get(header::RANGE)
-        .and_then(|v| v.to_str().ok());
-    build_media_file_response(&file_path, range_header)
+    if let Some(pool) = pool {
+        if !target_id.is_empty() {
+            let query_account = parsed.query().and_then(|q| {
+                q.split('&').find_map(|pair| {
+                    let (k, v) = pair.split_once('=')?;
+                    if k == "accountId" || k == "account_id" {
+                        Some(percent_decode(v))
+                    } else {
+                        None
+                    }
+                })
+            });
+
+            let mut candidate_accounts = Vec::new();
+            if let Some(acc) = query_account.filter(|s| !s.trim().is_empty()) {
+                candidate_accounts.push(acc);
+            }
+            for acc in pool.list_connected_accounts() {
+                if !candidate_accounts.contains(&acc.id) {
+                    candidate_accounts.push(acc.id);
+                }
+            }
+
+            for acc_id in candidate_accounts {
+                if let Ok(Some(bytes)) = tauri::async_runtime::block_on(
+                    crate::mtproto::media_transfer::resolve_rich_photo(pool, &acc_id, &target_id),
+                ) {
+                    if !bytes.is_empty() {
+                        let clean_id = StorageGuardrails::sanitize_filename(&target_id, "");
+                        if !clean_id.is_empty() {
+                            let cache_path = paths.avatars_dir.join(format!("rich_photo_{clean_id}.jpg"));
+                            if guardrails.is_path_within_authorized_bounds(&cache_path) {
+                                if let Some(parent) = cache_path.parent() {
+                                    let _ = std::fs::create_dir_all(parent);
+                                }
+                                if std::fs::write(&cache_path, &bytes).is_ok() {
+                                    register_avatar_cache_entry(&paths.avatars_dir, &clean_id, &cache_path);
+                                }
+                            }
+                        }
+                        MEDIA_FULL_REQUESTS.fetch_add(1, Ordering::Relaxed);
+                        return with_cors_headers(
+                            Response::builder()
+                                .status(StatusCode::OK)
+                                .header(header::CONTENT_TYPE, "image/jpeg")
+                                .header(header::CONTENT_LENGTH, bytes.len().to_string())
+                                .header(header::ACCEPT_RANGES, "bytes")
+                                .header(header::CACHE_CONTROL, "private, max-age=3600"),
+                        )
+                        .body(bytes)
+                        .unwrap_or_else(|_| Response::new(Vec::new()));
+                    }
+                }
+            }
+        }
+    }
+
+    simple_text_response(StatusCode::NOT_FOUND, "Photo not found")
 }
 
 fn simple_text_response(status: StatusCode, body: &str) -> Response<Vec<u8>> {
-    Response::builder()
-        .status(status)
-        .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
-        .body(body.as_bytes().to_vec())
-        .unwrap_or_else(|_| Response::new(Vec::new()))
+    with_cors_headers(
+        Response::builder()
+            .status(status)
+            .header(header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+    )
+    .body(body.as_bytes().to_vec())
+    .unwrap_or_else(|_| Response::new(Vec::new()))
 }
 
 #[cfg(test)]
@@ -613,6 +868,99 @@ mod tests {
         assert_eq!(resp2.status(), StatusCode::OK);
         assert_eq!(resp2.body(), b"AVATAR_WEBP");
 
+        // Request via wry-reverted localhost (`telegram-photo://localhost/98765`)
+        let req3 = Request::builder()
+            .uri("telegram-photo://localhost/98765")
+            .body(Vec::new())
+            .unwrap();
+        let resp3 = handle_telegram_photo_request(&req3, &paths, &guardrails);
+        assert_eq!(resp3.status(), StatusCode::OK);
+        assert_eq!(resp3.body(), b"RICH_JPEG");
+        assert_eq!(
+            resp3.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).unwrap(),
+            "*"
+        );
+        assert!(resp3
+            .headers()
+            .get(header::ACCESS_CONTROL_EXPOSE_HEADERS)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("Content-Range"));
+
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_wry_reverted_localhost_media_urls_and_cors_preflight() {
+        let p_wry = resolve_media_url_to_path(
+            "guidegram-media://localhost/local/C%3A%2FGuidegram%2Fdata%2Fsample%2B1.mp4",
+        )
+        .unwrap();
+        assert_eq!(
+            p_wry.to_string_lossy().replace('\\', "/"),
+            if cfg!(target_os = "windows") {
+                "C:/Guidegram/data/sample+1.mp4"
+            } else {
+                "/C:/Guidegram/data/sample+1.mp4"
+            }
+        );
+
+        let p_http = resolve_media_url_to_path(
+            "http://guidegram-media.localhost/local/C:/Guidegram/data/clip.webm",
+        )
+        .unwrap();
+        assert!(p_http.to_string_lossy().contains("clip.webm"));
+
+        let p_https = resolve_media_url_to_path(
+            "https://guidegram-media.localhost/local/C:/Guidegram/data/clip2.webm",
+        )
+        .unwrap();
+        assert!(p_https.to_string_lossy().contains("clip2.webm"));
+
+        let tmp_dir = std::env::temp_dir().join(format!("guidegram_cors_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let file = tmp_dir.join("sticker.tgs");
+        std::fs::write(&file, b"TGS_BYTES").unwrap();
+        let guardrails = StorageGuardrails::new(
+            tmp_dir.clone(),
+            tmp_dir.clone(),
+            tmp_dir.clone(),
+            tmp_dir.clone(),
+            tmp_dir.clone(),
+        );
+
+        let opt_req = Request::builder()
+            .method(Method::OPTIONS)
+            .uri("guidegram-media://localhost/local/sticker.tgs")
+            .body(Vec::new())
+            .unwrap();
+        let opt_resp = handle_guidegram_media_request(&opt_req, &guardrails);
+        assert_eq!(opt_resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            opt_resp.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).unwrap(),
+            "*"
+        );
+
+        let enc_path = percent_encode_for_test(&file.to_string_lossy().replace('\\', "/"));
+        let get_req = Request::builder()
+            .uri(format!("guidegram-media://localhost/local/{enc_path}"))
+            .body(Vec::new())
+            .unwrap();
+        let get_resp = handle_guidegram_media_request(&get_req, &guardrails);
+        assert_eq!(get_resp.status(), StatusCode::OK);
+        assert_eq!(get_resp.body(), b"TGS_BYTES");
+        assert_eq!(
+            get_resp.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).unwrap(),
+            "*"
+        );
+        assert!(media_stream_telemetry_json()["totalRequests"].as_u64().unwrap() >= 1);
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    fn percent_encode_for_test(raw: &str) -> String {
+        raw.replace(':', "%3A").replace('/', "%2F")
     }
 }

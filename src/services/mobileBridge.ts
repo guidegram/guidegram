@@ -143,7 +143,7 @@ export async function decryptAccountExportWebCrypto(
 export function initMobileBridge(): void {
   if (typeof window === 'undefined') return
 
-  // If already in an Electron environment with window.guidegram injected, keep it!
+  // If already in a Tauri runtime with window.guidegram injected, keep it!
   if (window.guidegram && typeof window.guidegram.getAccounts === 'function') {
     return
   }

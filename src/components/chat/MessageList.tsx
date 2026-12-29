@@ -75,8 +75,11 @@ export const MessageList: React.FC<MessageListProps> = React.memo((p) => {
     setTargetJumpDate: _stjd, floatingDateTimerRef: _fdt, isFloatingDateHoveredRef: _ifdh,
     formatFloatingDate: _ffd, onJumpToPreset: _ojp, onJumpToTimestamp: _ojt,
     isMessageSelected: _ims, isMessagePinned: _imp, canDeleteMessage: _cdm,
-    ...bubbleBaseProps
+    ...rawBubbleBaseProps
   } = p
+  const bubblePropsRef = React.useRef(rawBubbleBaseProps)
+  bubblePropsRef.current = rawBubbleBaseProps
+
   const activeThemeObj = React.useMemo(() => {
     const em = chatDetails?.chatTheme || chat?.chatTheme
     return em ? OFFICIAL_CHAT_THEMES.find((x) => x.emoticon === em) || null : null
@@ -95,8 +98,12 @@ export const MessageList: React.FC<MessageListProps> = React.memo((p) => {
 
   const chatScopeKey = `${chat?.accountId || ''}:${chat?.id || ''}`
 
+  const pRef = React.useRef(p)
+  pRef.current = p
+
   const renderVirtualRow = React.useCallback(
     (row: VirtualRow) => {
+      const cur = pRef.current
       if (row.type === 'day-divider') {
         return (
           <div className="flex items-center justify-center py-0.5 select-none pointer-events-none">
@@ -113,17 +120,17 @@ export const MessageList: React.FC<MessageListProps> = React.memo((p) => {
             <button
               type="button"
               onClick={() => {
-                if (chat && p.messages.length > 0) {
-                  const lastMsg = p.messages[p.messages.length - 1]
-                  p.lastMarkedReadIdRef.current = lastMsg.id
-                  if (!p.ghostMode && window.guidegram?.markAsRead) {
+                if (chat && cur.messages.length > 0) {
+                  const lastMsg = cur.messages[cur.messages.length - 1]
+                  cur.lastMarkedReadIdRef.current = lastMsg.id
+                  if (!cur.ghostMode && window.guidegram?.markAsRead) {
                     window.guidegram.markAsRead(chat.accountId, chat.id, lastMsg.id)
                   }
-                  p.onUpdateUnreadCount?.(chat.id, 0)
+                  cur.onUpdateUnreadCount?.(chat.id, 0)
                 }
               }}
               title={
-                p.ghostMode
+                cur.ghostMode
                   ? t('chat.ghost_mode_notice') || 'Ghost Mode Active (Read receipts not sent)'
                   : t('chat.mark_all_read') || 'Click to mark as read'
               }
@@ -131,7 +138,7 @@ export const MessageList: React.FC<MessageListProps> = React.memo((p) => {
             >
               <span className="w-1.5 h-1.5 rounded-full bg-primary-400 animate-pulse" />
               <span>{t('chat.unread_separator')}</span>
-              {p.ghostMode ? (
+              {cur.ghostMode ? (
                 <Sparkles className="w-3 h-3 text-accent-violet ml-1 animate-pulse" />
               ) : (
                 <CheckCheck className="w-3 h-3 text-primary-300 ml-1 opacity-70 group-hover:opacity-100" />
@@ -167,8 +174,8 @@ export const MessageList: React.FC<MessageListProps> = React.memo((p) => {
                   rich={draft.richMessage}
                   accountId={chat?.accountId}
                   isRtl={draftDir === 'auto' ? undefined : draftDir === 'rtl'}
-                  onSafeOpenUrl={p.onSafeOpenUrl}
-                  onSelectUserOrChat={p.onSelectUserOrChat}
+                  onSafeOpenUrl={cur.onSafeOpenUrl}
+                  onSelectUserOrChat={cur.onSelectUserOrChat}
                 />
               ) : draft.text ? (
                 <div
@@ -185,11 +192,11 @@ export const MessageList: React.FC<MessageListProps> = React.memo((p) => {
                     text={draft.text}
                     entities={draft.entities}
                     accountId={chat?.accountId || ''}
-                    searchQuery={p.searchQuery}
-                    onSafeOpenUrl={p.onSafeOpenUrl}
-                    onSelectUserOrChat={p.onSelectUserOrChat}
-                    onSendCommand={p.onSendMessage}
-                    onShowToast={p.onShowToast}
+                    searchQuery={cur.searchQuery}
+                    onSafeOpenUrl={cur.onSafeOpenUrl}
+                    onSelectUserOrChat={cur.onSelectUserOrChat}
+                    onSendCommand={cur.onSendMessage}
+                    onShowToast={cur.onShowToast}
                   />
                   <span className="inline-block w-1.5 h-4 ml-1 align-middle bg-primary-400 animate-pulse rounded-xs" />
                 </div>
@@ -206,35 +213,59 @@ export const MessageList: React.FC<MessageListProps> = React.memo((p) => {
       const msg = row.msg
       return (
         <MessageBubble
-          {...bubbleBaseProps}
+          {...bubblePropsRef.current}
           chat={chat}
           chatDetails={chatDetails}
           groupedAlbums={groupedAlbums}
           msg={msg}
-          isSelected={p.isMessageSelected(msg.id)}
-          isPinned={p.isMessagePinned(msg.id)}
-          canDelete={p.canDeleteMessage(msg)}
+          isSelected={cur.isMessageSelected(msg.id)}
+          isPinned={cur.isMessagePinned(msg.id)}
+          canDelete={cur.canDeleteMessage(msg)}
         />
       )
     },
     [
-      bubbleBaseProps,
       chat,
       chatDetails,
       groupedAlbums,
       isFa,
-      p.canDeleteMessage,
-      p.ghostMode,
-      p.isMessagePinned,
-      p.isMessageSelected,
-      p.lastMarkedReadIdRef,
       p.messages,
-      p.onSafeOpenUrl,
-      p.onSelectUserOrChat,
-      p.onSendMessage,
-      p.onShowToast,
-      p.onUpdateUnreadCount,
       p.searchQuery,
+      p.savedSearchQuery,
+      p.translations,
+      p.translatingIds,
+      p.downloadedMedia,
+      p.loadingMediaIds,
+      p.downloadProgress,
+      p.activeVideoId,
+      p.playingVoiceId,
+      p.voiceCurrentTime,
+      p.voicePlaybackSpeed,
+      p.transcriptions,
+      p.transcribingIds,
+      p.activeReactionPickerMsgId,
+      p.showAllReactions,
+      p.reactionOverrides,
+      p.callingBotBtnId,
+      p.isSelectionMode,
+      p.activeTopicId,
+      p.activeMonoforumPeerId,
+      p.isMessageSelected,
+      p.isMessagePinned,
+      p.showSenderAvatar,
+      p.showMessageId,
+      p.showSeconds,
+      p.chatFontSize,
+      p.bubbleRadius,
+      p.bubblePadding,
+      p.quickForwardToSaved,
+      p.alwaysDeleteBoth,
+      p.copyCallbackData,
+      p.autoDownload,
+      p.allowedReactions,
+      p.monoforumThreads,
+      p.ghostMode,
+      p.canDeleteMessage,
       t,
     ]
   )
@@ -258,6 +289,7 @@ export const MessageList: React.FC<MessageListProps> = React.memo((p) => {
         onWheel={() => { p.userHasScrolledRef.current = true }}
         onTouchMove={() => { p.userHasScrolledRef.current = true }}
         onKeyDown={() => { p.userHasScrolledRef.current = true }}
+        style={{ overflowAnchor: 'none' }}
         className="flex-1 min-h-0 overflow-y-auto px-4 relative z-10 overscroll-contain select-none"
         onClick={(e) => {
           if (p.hasMovedPastThresholdRef.current) return
@@ -308,7 +340,7 @@ export const MessageList: React.FC<MessageListProps> = React.memo((p) => {
             chatScopeKey={chatScopeKey}
             rows={virtualRows}
             scrollElementRef={p.messagesContainerRef}
-            overscan={6}
+            overscan={2}
             renderRow={renderVirtualRow}
           />
         )}

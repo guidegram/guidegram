@@ -1,4 +1,4 @@
-import { MessageEntityItem } from '../../../electron/telegram/types'
+import { MessageEntityItem } from '../../types/telegramTypes'
 import { isRTL } from '../textUtils'
 import { wasmScanInlineTokens, InlineToken } from '../../wasm'
 import { BlockEntityWrapper, EntitySegment } from './contracts'

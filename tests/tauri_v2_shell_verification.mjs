@@ -64,12 +64,16 @@ for (const token of requiredLibTokens) {
 const capabilitiesRaw = fs.readFileSync(path.join(rootDir, 'src-tauri', 'capabilities', 'default.json'), 'utf-8')
 const capabilities = JSON.parse(capabilitiesRaw)
 assert(Array.isArray(capabilities.windows), 'capabilities/default.json must define windows array')
-for (const winPattern of ['main', 'notifications', 'account-*', 'miniapp-*']) {
+for (const winPattern of ['main', 'notifications', 'account-*']) {
   assert(
     capabilities.windows.includes(winPattern),
     `capabilities/default.json must grant capabilities to window "${winPattern}"`
   )
 }
+assert(
+  !capabilities.windows.includes('miniapp-*'),
+  'capabilities/default.json must NOT grant core:default/opener:default to untrusted miniapp-* windows (GAP-A06)'
+)
 
 // 4. Renderer transport adapter & generated channel map parity
 const transportTs = fs.readFileSync(path.join(rootDir, 'src', 'platform', 'transport.ts'), 'utf-8')
@@ -81,6 +85,8 @@ for (const symbol of [
   'privacy',
   'tauri://drag-drop',
   'packTauriArgs',
+  'toPlatformMediaUrl',
+  'isPlatformMediaUrl',
 ]) {
   assert(transportTs.includes(symbol), `transport.ts must include "${symbol}"`)
 }

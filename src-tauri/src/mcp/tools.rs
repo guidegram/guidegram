@@ -14,7 +14,7 @@ use crate::mtproto::messaging::{
 };
 use crate::mtproto::{channels, contacts, dialogs, raw_rpc, users};
 use crate::security::safe_fs::StorageGuardrails;
-use crate::storage::{config_repo, db::SqliteDb, dialogs_repo};
+use crate::storage::{config_repo, db::SqliteDb, dialogs_repo, messages_repo};
 use futures_util::future::join_all;
 use grammers_tl_types as tl;
 use guidegram_core::persian_search::fuzzy_token_match_impl;
@@ -2038,6 +2038,14 @@ async fn list_channel_media_handler(
         .await
         .map_err(|e| format!("Failed to list shared media for chat {chat_id}: {e}"))?;
 
+    let cached_senders: std::collections::HashMap<i32, String> =
+        messages_repo::get_cached_messages(db, &acc_id, &chat_id, None, 250)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|msg| msg.sender_name.filter(|s| !s.trim().is_empty()).map(|s| (msg.id, s)))
+            .collect();
+    let cached_contacts = dialogs_repo::get_cached_contacts(db, &acc_id).unwrap_or_default();
+
     let ext_filters: Vec<String> = args
         .get("extensionFilter")
         .and_then(|v| v.as_array())
@@ -2089,14 +2097,25 @@ async fn list_channel_media_handler(
             true
         })
         .map(|m| {
-            json!({
+            let sender_name = cached_senders
+                .get(&m.id)
+                .cloned()
+                .or_else(|| resolve_sender_name_from_raw(pool, &cached_contacts, &acc_id, &chat_id, m.id))
+                .or_else(|| m.performer.clone().filter(|s| !s.trim().is_empty()));
+            let mut obj = json!({
                 "messageId": m.id,
                 "mediaType": m.item_type,
                 "mediaFileName": m.file_name,
                 "mediaFileSize": m.file_size,
                 "date": m.date,
                 "caption": m.caption,
-            })
+            });
+            if let Some(sn) = sender_name {
+                if let Some(map) = obj.as_object_mut() {
+                    map.insert("senderName".to_string(), Value::String(sn));
+                }
+            }
+            obj
         })
         .collect();
 
@@ -2213,6 +2232,43 @@ async fn download_file_inner(
     Ok((destination_path, file_size, safe_name))
 }
 
+fn resolve_sender_name_from_raw(
+    pool: &MtprotoPool,
+    cached_contacts: &[crate::models::ContactItem],
+    account_id: &str,
+    chat_id: &str,
+    msg_id: i32,
+) -> Option<String> {
+    let raw = pool.get_cached_raw_message(account_id, chat_id, msg_id)?;
+    let from_id = match raw {
+        tl::enums::Message::Message(m) => m.from_id.map(|p| peer_id_from_tl_peer(&p)),
+        tl::enums::Message::Service(s) => s.from_id.map(|p| peer_id_from_tl_peer(&p)),
+        tl::enums::Message::Empty(_) => None,
+    }?;
+    if let Some(c) = cached_contacts.iter().find(|c| c.id == from_id) {
+        let name = format!("{} {}", c.first_name, c.last_name.as_deref().unwrap_or(""))
+            .trim()
+            .to_string();
+        if !name.is_empty() {
+            return Some(name);
+        }
+        if let Some(ref un) = c.username {
+            return Some(format!("@{un}"));
+        }
+    }
+    if from_id == account_id {
+        if let Some(acc) = pool.get_account_info(account_id) {
+            let name = format!("{} {}", acc.first_name, acc.last_name.as_deref().unwrap_or(""))
+                .trim()
+                .to_string();
+            if !name.is_empty() {
+                return Some(name);
+            }
+        }
+    }
+    None
+}
+
 fn resolve_cached_media_path(
     pool: &MtprotoPool,
     account_id: &str,
@@ -2220,24 +2276,14 @@ fn resolve_cached_media_path(
     message_id: i32,
     media_url: &str,
 ) -> Option<PathBuf> {
-    if let Some(rest) = media_url.strip_prefix("guidegram-media://") {
-        let mut candidate = rest.trim_start_matches('/').to_string();
-        if cfg!(not(target_os = "windows")) && !rest.starts_with('/') {
-            candidate = format!("/{candidate}");
-        }
-        #[cfg(target_os = "windows")]
-        {
-            // Keep drive letter path like C:/...
-            if candidate.len() >= 2 && candidate.as_bytes()[1] == b':' {
-                let p = PathBuf::from(&candidate);
-                if p.is_file() && std::fs::metadata(&p).is_ok_and(|m| m.len() > 0) {
-                    return Some(p);
-                }
+    if media_url.starts_with("guidegram-media://")
+        || media_url.starts_with("http://guidegram-media.localhost")
+        || media_url.starts_with("https://guidegram-media.localhost")
+    {
+        if let Ok(p) = crate::media::protocol::resolve_media_url_to_path(media_url) {
+            if p.is_file() && std::fs::metadata(&p).is_ok_and(|m| m.len() > 0) {
+                return Some(p);
             }
-        }
-        let p = PathBuf::from(&candidate);
-        if p.is_file() && std::fs::metadata(&p).is_ok_and(|m| m.len() > 0) {
-            return Some(p);
         }
     }
 
@@ -2697,6 +2743,75 @@ fn discover_methods_handler(args: &Value) -> Result<Value, String> {
     }))
 }
 
+const MAX_INLINE_BUFFER_BYTES: usize = 1024 * 1024;
+
+fn offload_large_buffers(value: &mut Value, media_dir: &Path) -> usize {
+    match value {
+        Value::Array(arr) => {
+            if arr.len() > MAX_INLINE_BUFFER_BYTES
+                && arr.iter().all(|v| v.as_u64().is_some_and(|n| n <= 255))
+            {
+                let bytes: Vec<u8> = arr
+                    .iter()
+                    .filter_map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok()))
+                    .collect();
+                if std::fs::create_dir_all(media_dir).is_ok() {
+                    let fname = format!(
+                        "raw_{}_{}.bin",
+                        chrono::Utc::now().timestamp_millis(),
+                        rand::random::<u32>()
+                    );
+                    let fpath = media_dir.join(fname);
+                    if std::fs::write(&fpath, &bytes).is_ok() {
+                        *value = json!({
+                            "__offloaded": true,
+                            "path": fpath.to_string_lossy(),
+                            "bytes": bytes.len(),
+                        });
+                        return 1;
+                    }
+                }
+                return 0;
+            }
+            let mut offloaded = 0usize;
+            for item in arr.iter_mut() {
+                offloaded += offload_large_buffers(item, media_dir);
+            }
+            offloaded
+        }
+        Value::String(s) => {
+            if s.len() > MAX_INLINE_BUFFER_BYTES {
+                if std::fs::create_dir_all(media_dir).is_ok() {
+                    let fname = format!(
+                        "raw_{}_{}.txt",
+                        chrono::Utc::now().timestamp_millis(),
+                        rand::random::<u32>()
+                    );
+                    let fpath = media_dir.join(fname);
+                    let byte_len = s.len();
+                    if std::fs::write(&fpath, s.as_bytes()).is_ok() {
+                        *value = json!({
+                            "__offloaded": true,
+                            "path": fpath.to_string_lossy(),
+                            "bytes": byte_len,
+                        });
+                        return 1;
+                    }
+                }
+            }
+            0
+        }
+        Value::Object(map) => {
+            let mut offloaded = 0usize;
+            for (_, v) in map.iter_mut() {
+                offloaded += offload_large_buffers(v, media_dir);
+            }
+            offloaded
+        }
+        _ => 0,
+    }
+}
+
 async fn invoke_raw_method_handler(
     pool: &MtprotoPool,
     db: &SqliteDb,
@@ -2717,12 +2832,16 @@ async fn invoke_raw_method_handler(
     let params = args.get("params").cloned().unwrap_or_else(|| json!({}));
 
     match raw_rpc::invoke_mtproto_rpc(pool, &acc_id, &method, params).await {
-        Ok(result) => Ok(json!({
-            "success": true,
-            "method": method,
-            "accountId": acc_id,
-            "result": result,
-        })),
+        Ok(mut result) => {
+            let mcp_media_dir = pool.paths.data_dir.join("mcp_media");
+            let _ = offload_large_buffers(&mut result, &mcp_media_dir);
+            Ok(json!({
+                "success": true,
+                "method": method,
+                "accountId": acc_id,
+                "result": result,
+            }))
+        }
         Err(e) => Ok(json!({
             "success": false,
             "method": method,
@@ -3061,5 +3180,65 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(listed["activeAccountId"], json!("1001"));
+    }
+
+    #[test]
+    fn test_resolve_cached_media_path_and_offload_large_buffers() {
+        let (pool, _, _) = make_test_ctx();
+        let _ = std::fs::remove_dir_all(&pool.paths.data_dir);
+        pool.paths.ensure_dirs().unwrap();
+
+        let media_file = pool.paths.media_cache_dir.join("voice clip+1.ogg");
+        std::fs::write(&media_file, b"OggS-audio-payload").unwrap();
+
+        let encoded_path = media_file
+            .to_string_lossy()
+            .replace('\\', "/")
+            .replace(' ', "%20")
+            .replace(':', "%3A");
+        let url_local = format!("guidegram-media://local/{encoded_path}");
+        let url_localhost = format!("http://guidegram-media.localhost/local/{encoded_path}");
+
+        assert_eq!(
+            resolve_cached_media_path(&pool, "1001", "2002", 42, &url_local).as_deref(),
+            Some(media_file.as_path())
+        );
+        assert_eq!(
+            resolve_cached_media_path(&pool, "1001", "2002", 42, &url_localhost).as_deref(),
+            Some(media_file.as_path())
+        );
+
+        let big_bytes: Vec<Value> = vec![Value::Number(65.into()); MAX_INLINE_BUFFER_BYTES + 128];
+        let big_string = "Z".repeat(MAX_INLINE_BUFFER_BYTES + 64);
+        let mut payload = json!({
+            "smallText": "keep-me",
+            "smallBytes": [1, 2, 3],
+            "nested": {
+                "blob": big_bytes,
+                "hugeStr": big_string,
+            }
+        });
+
+        let mcp_media_dir = pool.paths.data_dir.join("mcp_media");
+        let offloaded_count = offload_large_buffers(&mut payload, &mcp_media_dir);
+        assert_eq!(offloaded_count, 2);
+        assert_eq!(payload["smallText"], json!("keep-me"));
+        assert_eq!(payload["smallBytes"], json!([1, 2, 3]));
+
+        let blob_meta = &payload["nested"]["blob"];
+        assert_eq!(blob_meta["__offloaded"], json!(true));
+        assert_eq!(blob_meta["bytes"], json!(MAX_INLINE_BUFFER_BYTES + 128));
+        let blob_path = PathBuf::from(blob_meta["path"].as_str().unwrap());
+        assert!(blob_path.starts_with(&mcp_media_dir));
+        assert_eq!(std::fs::read(&blob_path).unwrap().len(), MAX_INLINE_BUFFER_BYTES + 128);
+
+        let str_meta = &payload["nested"]["hugeStr"];
+        assert_eq!(str_meta["__offloaded"], json!(true));
+        assert_eq!(str_meta["bytes"], json!(MAX_INLINE_BUFFER_BYTES + 64));
+        let str_path = PathBuf::from(str_meta["path"].as_str().unwrap());
+        assert!(str_path.starts_with(&mcp_media_dir));
+        assert_eq!(std::fs::read(&str_path).unwrap().len(), MAX_INLINE_BUFFER_BYTES + 64);
+
+        let _ = std::fs::remove_dir_all(&pool.paths.data_dir);
     }
 }

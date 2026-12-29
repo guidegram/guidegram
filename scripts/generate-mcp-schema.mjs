@@ -6,25 +6,26 @@ const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const rootDir = path.resolve(__dirname, '..')
 
-const registryPath = path.join(rootDir, 'electron', 'telegram', 'mtprotoRegistry.ts')
-const content = fs.readFileSync(registryPath, 'utf8')
-const lines = content.split('\n')
+const tlPath = path.join(rootDir, 'src-tauri', 'tl', 'api.tl')
+const content = fs.readFileSync(tlPath, 'utf8')
+const lines = content.split(/\r?\n/)
 const methods = []
-let capturing = false
+let inFunctions = false
 
-for (const line of lines) {
-  if (line.includes('export const ALL_MTPROTO_METHODS = [')) {
-    capturing = true
+for (const rawLine of lines) {
+  const line = rawLine.trim()
+  if (line === '---functions---') {
+    inFunctions = true
     continue
   }
-  if (capturing) {
-    if (line.includes('] as const')) {
-      break
-    }
-    const m = line.match(/"([^"]+)"/)
-    if (m) {
-      methods.push(m[1])
-    }
+  if (line === '---types---') {
+    inFunctions = false
+    continue
+  }
+  if (!inFunctions || !line || line.startsWith('//')) continue
+  const m = line.match(/^([a-zA-Z0-9_.]+)#([0-9a-fA-F]+)/)
+  if (m) {
+    methods.push(m[1])
   }
 }
 
@@ -108,11 +109,6 @@ const schema = methods.map((m) => {
   }
 })
 
-const targetDir = path.join(rootDir, 'electron', 'mcp', 'data')
-if (!fs.existsSync(targetDir)) {
-  fs.mkdirSync(targetDir, { recursive: true })
-}
-
-const targetPath = path.join(targetDir, 'mtprotoSchemaCompact.json')
+const targetPath = path.join(rootDir, 'scripts', 'mtprotoSchemaCompact.json')
 fs.writeFileSync(targetPath, JSON.stringify(schema, null, 2), 'utf8')
 console.log(`Saved schema with ${schema.length} methods to ${targetPath}`)

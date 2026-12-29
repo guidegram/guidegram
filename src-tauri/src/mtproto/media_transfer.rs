@@ -14,21 +14,89 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
-use tokio::sync::{Mutex as TokioMutex, OnceCell};
+use tokio::sync::{Mutex as TokioMutex, OnceCell, Semaphore};
 
 const DOWNLOAD_CHUNK_SIZE: i32 = 512 * 1024;
 const BIG_FILE_THRESHOLD: u64 = 10 * 1024 * 1024;
 const TURBO_DOWNLOAD_THRESHOLD: u64 = 2 * 1024 * 1024;
 const DOWNLOAD_WORKERS: usize = 6;
 const MAX_DC_RETRY_ATTEMPTS: u8 = 3;
+const AVATAR_DOWNLOAD_MAX_CONCURRENCY: usize = 4;
+const AVATAR_NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(300);
+const MAX_AVATAR_NEGATIVE_CACHE_ENTRIES: usize = 4096;
 
 type DownloadCell = Arc<OnceCell<Result<Option<String>, String>>>;
 
 static IN_FLIGHT_DOWNLOADS: OnceLock<StdMutex<HashMap<String, DownloadCell>>> = OnceLock::new();
+static IN_FLIGHT_AVATARS: OnceLock<StdMutex<HashMap<String, DownloadCell>>> = OnceLock::new();
+static AVATAR_DOWNLOAD_SEMAPHORE: OnceLock<Semaphore> = OnceLock::new();
+static AVATAR_NEGATIVE_CACHE: OnceLock<StdMutex<HashMap<String, Instant>>> = OnceLock::new();
 
 fn in_flight_downloads() -> &'static StdMutex<HashMap<String, DownloadCell>> {
     IN_FLIGHT_DOWNLOADS.get_or_init(|| StdMutex::new(HashMap::new()))
+}
+
+fn in_flight_avatars() -> &'static StdMutex<HashMap<String, DownloadCell>> {
+    IN_FLIGHT_AVATARS.get_or_init(|| StdMutex::new(HashMap::new()))
+}
+
+fn avatar_download_semaphore() -> &'static Semaphore {
+    AVATAR_DOWNLOAD_SEMAPHORE.get_or_init(|| Semaphore::new(AVATAR_DOWNLOAD_MAX_CONCURRENCY))
+}
+
+fn avatar_negative_cache() -> &'static StdMutex<HashMap<String, Instant>> {
+    AVATAR_NEGATIVE_CACHE.get_or_init(|| StdMutex::new(HashMap::new()))
+}
+
+fn is_avatar_negatively_cached(key: &str) -> bool {
+    if let Ok(mut guard) = avatar_negative_cache().lock() {
+        if let Some(ts) = guard.get(key) {
+            if ts.elapsed() < AVATAR_NEGATIVE_CACHE_TTL {
+                return true;
+            }
+            guard.remove(key);
+        }
+    }
+    false
+}
+
+fn mark_avatar_negative(key: &str) {
+    if let Ok(mut guard) = avatar_negative_cache().lock() {
+        if guard.len() >= MAX_AVATAR_NEGATIVE_CACHE_ENTRIES {
+            guard.retain(|_, ts| ts.elapsed() < AVATAR_NEGATIVE_CACHE_TTL);
+            if guard.len() >= MAX_AVATAR_NEGATIVE_CACHE_ENTRIES {
+                guard.clear();
+            }
+        }
+        guard.insert(key.to_string(), Instant::now());
+    }
+}
+
+fn clear_avatar_negative(key: &str) {
+    if let Ok(mut guard) = avatar_negative_cache().lock() {
+        guard.remove(key);
+    }
+}
+
+struct AvatarInFlightCleanup<'a> {
+    key: &'a str,
+    cell: &'a DownloadCell,
+}
+
+impl Drop for AvatarInFlightCleanup<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = in_flight_avatars().lock() {
+            if let Some(existing) = guard.get(self.key) {
+                if Arc::ptr_eq(existing, self.cell)
+                    && (self.cell.initialized() || Arc::strong_count(self.cell) <= 2)
+                {
+                    guard.remove(self.key);
+                }
+            }
+        }
+    }
 }
 
 struct InFlightCleanup<'a> {
@@ -788,7 +856,19 @@ async fn download_media_inner(
                     .await;
                     pool.clear_download_cancel(cache_key);
                     retry_res?;
-                    return Ok(Some(to_media_scheme_url(&dest_path)));
+                    let media_url = to_media_scheme_url(&dest_path);
+                    if !thumb {
+                        pool.emit_event(
+                            "telegram:media-downloaded",
+                            json!({
+                                "accountId": account_id,
+                                "chatId": chat_id,
+                                "messageId": message_id,
+                                "mediaUrl": media_url,
+                            }),
+                        );
+                    }
+                    return Ok(Some(media_url));
                 }
             }
         }
@@ -797,7 +877,72 @@ async fn download_media_inner(
     }
 
     pool.clear_download_cancel(cache_key);
-    Ok(Some(to_media_scheme_url(&dest_path)))
+    let media_url = to_media_scheme_url(&dest_path);
+    if !thumb {
+        pool.emit_event(
+            "telegram:media-downloaded",
+            json!({
+                "accountId": account_id,
+                "chatId": chat_id,
+                "messageId": message_id,
+                "mediaUrl": media_url,
+            }),
+        );
+    }
+    Ok(Some(media_url))
+}
+
+pub(crate) async fn download_photo_to_cache(
+    pool: &MtprotoPool,
+    account_id: &str,
+    photo: &tl::types::Photo,
+    dest_path: &Path,
+) -> Result<Option<String>, String> {
+    if let Ok(meta) = tokio::fs::metadata(dest_path).await {
+        if meta.is_file() && meta.len() > 500 {
+            return Ok(Some(to_media_scheme_url(dest_path)));
+        }
+    }
+    let client = pool.get_connected_client(account_id)?;
+    let home_dc = pool
+        .get_session(account_id)
+        .and_then(|s| s.home_dc_id().map_err(|e| e.to_string()))
+        .unwrap_or(2);
+    let thumb_size = photo
+        .sizes
+        .iter()
+        .filter(|s| {
+            !matches!(
+                s,
+                tl::enums::PhotoSize::Empty(_)
+                    | tl::enums::PhotoSize::PhotoStrippedSize(_)
+                    | tl::enums::PhotoSize::PhotoPathSize(_)
+            )
+        })
+        .max_by_key(|s| photo_size_bytes(s))
+        .and_then(|s| photo_size_type(s))
+        .unwrap_or("x")
+        .to_string();
+    let dc_id = if photo.dc_id > 0 { photo.dc_id } else { home_dc };
+    let loc = tl::enums::InputFileLocation::InputPhotoFileLocation(
+        tl::types::InputPhotoFileLocation {
+            id: photo.id,
+            access_hash: photo.access_hash,
+            file_reference: photo.file_reference.clone(),
+            thumb_size,
+        },
+    );
+    let bytes = download_location_to_bytes(&client, loc, dc_id, None).await?;
+    if bytes.len() <= 100 {
+        return Ok(None);
+    }
+    if let Some(parent) = dest_path.parent() {
+        let _ = tokio::fs::create_dir_all(parent).await;
+    }
+    tokio::fs::write(dest_path, &bytes)
+        .await
+        .map_err(|e| format!("Failed writing cached photo: {e}"))?;
+    Ok(Some(to_media_scheme_url(dest_path)))
 }
 
 pub fn cancel_download(
@@ -1512,12 +1657,81 @@ pub async fn download_avatar(
         .paths
         .avatars_dir
         .join(format!("avatar_{account_id}_{peer_id}{suffix}.jpg"));
-    if let Ok(meta) = std::fs::metadata(&file_path) {
+    if let Ok(meta) = tokio::fs::metadata(&file_path).await {
         if meta.is_file() && meta.len() > 500 {
             return Ok(Some(to_media_scheme_url(&file_path)));
         }
     }
 
+    let neg_key = format!("{account_id}_{peer_id}");
+    if is_avatar_negatively_cached(&neg_key) {
+        return Ok(None);
+    }
+
+    let req_key = format!("{account_id}_{peer_id}{suffix}");
+    let cell = {
+        let mut guard = in_flight_avatars()
+            .lock()
+            .map_err(|_| "In-flight avatars lock poisoned".to_string())?;
+        guard
+            .entry(req_key.clone())
+            .or_insert_with(|| Arc::new(OnceCell::new()))
+            .clone()
+    };
+    let _cleanup = AvatarInFlightCleanup {
+        key: &req_key,
+        cell: &cell,
+    };
+
+    cell.get_or_init(|| async {
+        // Re-check disk & negative cache after acquiring deduplication slot
+        if let Ok(meta) = tokio::fs::metadata(&file_path).await {
+            if meta.is_file() && meta.len() > 500 {
+                return Ok(Some(to_media_scheme_url(&file_path)));
+            }
+        }
+        if is_avatar_negatively_cached(&neg_key) {
+            return Ok(None);
+        }
+
+        let _permit = avatar_download_semaphore()
+            .acquire()
+            .await
+            .map_err(|_| "Avatar download semaphore closed".to_string())?;
+
+        // Re-check disk once permit is granted in case another variant populated it
+        if let Ok(meta) = tokio::fs::metadata(&file_path).await {
+            if meta.is_file() && meta.len() > 500 {
+                return Ok(Some(to_media_scheme_url(&file_path)));
+            }
+        }
+
+        let res = download_avatar_inner(pool, account_id, peer_id, big, &file_path).await;
+        match &res {
+            Ok(None) => mark_avatar_negative(&neg_key),
+            Ok(Some(_)) => {
+                clear_avatar_negative(&neg_key);
+                crate::media::protocol::register_avatar_cache_entry(
+                    &pool.paths.avatars_dir,
+                    peer_id,
+                    &file_path,
+                );
+            }
+            Err(_) => {}
+        }
+        res
+    })
+    .await
+    .clone()
+}
+
+async fn download_avatar_inner(
+    pool: &MtprotoPool,
+    account_id: &str,
+    peer_id: &str,
+    big: bool,
+    file_path: &Path,
+) -> Result<Option<String>, String> {
     let client = pool.get_connected_client(account_id)?;
     let input_peer = pool.resolve_input_peer(account_id, peer_id).await?;
 
@@ -1607,10 +1821,10 @@ pub async fn download_avatar(
     if let Some(parent) = file_path.parent() {
         let _ = tokio::fs::create_dir_all(parent).await;
     }
-    tokio::fs::write(&file_path, &bytes)
+    tokio::fs::write(file_path, &bytes)
         .await
         .map_err(|e| format!("Failed writing avatar file: {e}"))?;
-    Ok(Some(to_media_scheme_url(&file_path)))
+    Ok(Some(to_media_scheme_url(file_path)))
 }
 
 struct StreamingMd5 {
@@ -1758,5 +1972,19 @@ mod tests {
         assert_eq!(opts.schedule_date, Some(1766900000000_i64));
         assert_eq!(opts.schedule_when_online, Some(false));
         assert_eq!(opts.upload_id.as_deref(), Some("up_1"));
+    }
+
+    #[test]
+    fn test_avatar_negative_cache_and_semaphore_bounds() {
+        let key = "test_acc_999999_neg";
+        assert!(!is_avatar_negatively_cached(key));
+        mark_avatar_negative(key);
+        assert!(is_avatar_negatively_cached(key));
+        clear_avatar_negative(key);
+        assert!(!is_avatar_negatively_cached(key));
+        assert_eq!(
+            avatar_download_semaphore().available_permits(),
+            AVATAR_DOWNLOAD_MAX_CONCURRENCY
+        );
     }
 }

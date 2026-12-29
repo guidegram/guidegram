@@ -20,7 +20,7 @@ import { AccountInfo } from '../types/telegram'
 import { Avatar } from './Avatar'
 import { useI18n } from '../i18n'
 import { decryptAccountExportWebCrypto } from '../services/mobileBridge'
-import { useModalStack } from '../utils/modalStack'
+import { getRuntimeShell } from '../platform/transport'
 
 interface AccountImportModalProps {
   isOpen: boolean
@@ -49,6 +49,7 @@ export const AccountImportModal: React.FC<AccountImportModalProps> = ({
   const [isDecrypting, setIsDecrypting] = useState(false)
   const [decryptError, setDecryptError] = useState<string | null>(null)
   const [decryptedAccounts, setDecryptedAccounts] = useState<AccountInfo[]>([])
+  const decryptedSessionsRef = useRef<Record<string, string>>({})
 
   // Video and Stream refs
   const videoRef = useRef<HTMLVideoElement | null>(null)
@@ -68,6 +69,7 @@ export const AccountImportModal: React.FC<AccountImportModalProps> = ({
       setIsDecrypting(false)
       setDecryptError(null)
       setDecryptedAccounts([])
+      decryptedSessionsRef.current = {}
     } else {
       stopCamera()
     }
@@ -296,17 +298,31 @@ export const AccountImportModal: React.FC<AccountImportModalProps> = ({
         throw new Error(t('account_import.err_no_valid_accounts'))
       }
 
-      const mappedAccounts: AccountInfo[] = rawAccounts.map((a: any) => ({
-        id: String(a.id),
-        phone: a.phone || '',
-        firstName: a.firstName || 'User',
-        lastName: a.lastName || '',
-        username: a.username,
-        isBot: Boolean(a.isBot),
-        status: 'connected' as const,
-        unreadTotal: 0,
-        proxyConfig: a.proxy,
-      }))
+      const nextSessions: Record<string, string> = {}
+      const mappedAccounts: AccountInfo[] = rawAccounts.map((a: any) => {
+        const id = String(a.id)
+        const sess =
+          typeof a.sessionString === 'string' && a.sessionString.trim()
+            ? a.sessionString.trim()
+            : typeof a.sessionData === 'string' && a.sessionData.trim()
+            ? a.sessionData.trim()
+            : ''
+        if (sess) {
+          nextSessions[id] = sess
+        }
+        return {
+          id,
+          phone: a.phone || '',
+          firstName: a.firstName || 'User',
+          lastName: a.lastName || '',
+          username: a.username,
+          isBot: Boolean(a.isBot),
+          status: 'connected' as const,
+          unreadTotal: 0,
+          proxyConfig: a.proxy,
+        }
+      })
+      decryptedSessionsRef.current = nextSessions
 
       setDecryptedAccounts(mappedAccounts)
       setStep('review')
@@ -323,10 +339,19 @@ export const AccountImportModal: React.FC<AccountImportModalProps> = ({
     if (decryptedAccounts.length === 0) return
 
     try {
-      if ((window.guidegram as any)?.saveImportedAccounts) {
-        await (window.guidegram as any).saveImportedAccounts(decryptedAccounts)
-      } else {
-        // LocalStorage fallback for mobile / web
+      const payload = decryptedAccounts.map((acc) => {
+        const sessionString = decryptedSessionsRef.current[acc.id]
+        return sessionString ? { ...acc, sessionString } : acc
+      })
+
+      let importedResult = decryptedAccounts
+      if (window.guidegram?.saveImportedAccounts) {
+        const saved = await window.guidegram.saveImportedAccounts(payload)
+        if (Array.isArray(saved) && saved.length > 0) {
+          importedResult = saved
+        }
+      } else if (getRuntimeShell() === 'web') {
+        // LocalStorage fallback exclusively for mobile / web builds
         const stored = localStorage.getItem('guidegram_mobile_accounts')
         const current: AccountInfo[] = stored ? JSON.parse(stored) : []
         const merged = [...current]
@@ -339,9 +364,12 @@ export const AccountImportModal: React.FC<AccountImportModalProps> = ({
           }
         }
         localStorage.setItem('guidegram_mobile_accounts', JSON.stringify(merged))
+      } else {
+        throw new Error('Desktop account import persistence handler (saveImportedAccounts) is unavailable.')
       }
 
-      onAccountsImported(decryptedAccounts)
+      decryptedSessionsRef.current = {}
+      onAccountsImported(importedResult)
       setStep('success')
       setTimeout(() => {
         onClose()

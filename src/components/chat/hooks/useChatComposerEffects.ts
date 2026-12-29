@@ -18,7 +18,12 @@ export function useChatComposerEffects({
 }: UseChatComposerEffectsParams) {
   useEffect(() => {
     if (chat?.id && canSendMessages) {
-      const tm = setTimeout(() => textareaRef.current?.focus(), 60)
+      const tm = setTimeout(() => {
+        const activeListbox = document.activeElement?.closest?.('[role="listbox"]') as HTMLElement | null
+        const keyboardNavUntil = Number(activeListbox?.dataset?.keyboardNavUntil || '0')
+        if (activeListbox && keyboardNavUntil > Date.now()) return
+        textareaRef.current?.focus()
+      }, 60)
       return () => clearTimeout(tm)
     }
   }, [chat?.id, canSendMessages])

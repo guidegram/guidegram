@@ -6,20 +6,20 @@ const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const DEFAULT_ROOT_DIR = path.resolve(__dirname, '..', '..')
 
-const DEFAULT_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'])
+const DEFAULT_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.rs'])
 
 const MODULAR_TREE_MAP = [
   {
-    suffix: 'electron/main.ts',
-    extraDirs: ['electron/main'],
+    suffix: 'src/platform/api/index.ts',
+    extraDirs: ['src/platform/api'],
   },
   {
-    suffix: 'electron/preload.ts',
-    extraDirs: ['electron/preload'],
+    suffix: 'src-tauri/src/lib.rs',
+    extraDirs: ['src-tauri/src'],
   },
   {
-    suffix: 'electron/telegram/accountManager.ts',
-    extraDirs: ['electron/telegram/managers', 'electron/telegram/helpers'],
+    suffix: 'src-tauri/src/ipc/router.rs',
+    extraDirs: ['src-tauri/src/ipc'],
   },
   {
     suffix: 'src/components/SettingsModal.tsx',
@@ -136,23 +136,23 @@ export function readSourceTree(entryOrPath, extraDirs = null, rootDir = DEFAULT_
     .join('\n')
 }
 
-export const readMainTree = (rootDir = DEFAULT_ROOT_DIR) =>
-  readSourceTree('electron/main.ts', ['electron/main'], rootDir)
-
-export const collectMainFiles = (rootDir = DEFAULT_ROOT_DIR) =>
-  collectSourceFiles('electron/main.ts', ['electron/main'], rootDir)
-
 export const readPreloadTree = (rootDir = DEFAULT_ROOT_DIR) =>
-  readSourceTree('electron/preload.ts', ['electron/preload'], rootDir)
+  readSourceTree('src/platform/api/index.ts', ['src/platform/api'], rootDir)
 
 export const collectPreloadFiles = (rootDir = DEFAULT_ROOT_DIR) =>
-  collectSourceFiles('electron/preload.ts', ['electron/preload'], rootDir)
+  collectSourceFiles('src/platform/api/index.ts', ['src/platform/api'], rootDir)
 
-export const readAccountManagerTree = (rootDir = DEFAULT_ROOT_DIR) =>
-  readSourceTree('electron/telegram/accountManager.ts', ['electron/telegram/managers', 'electron/telegram/helpers'], rootDir)
+export const readRustSrcTree = (rootDir = DEFAULT_ROOT_DIR) =>
+  readSourceTree('src-tauri/src/lib.rs', ['src-tauri/src'], rootDir)
 
-export const collectAccountManagerFiles = (rootDir = DEFAULT_ROOT_DIR) =>
-  collectSourceFiles('electron/telegram/accountManager.ts', ['electron/telegram/managers', 'electron/telegram/helpers'], rootDir)
+export const collectRustSrcFiles = (rootDir = DEFAULT_ROOT_DIR) =>
+  collectSourceFiles('src-tauri/src/lib.rs', ['src-tauri/src'], rootDir)
+
+export const readRustIpcTree = (rootDir = DEFAULT_ROOT_DIR) =>
+  readSourceTree('src-tauri/src/ipc/router.rs', ['src-tauri/src/ipc'], rootDir)
+
+export const collectRustIpcFiles = (rootDir = DEFAULT_ROOT_DIR) =>
+  collectSourceFiles('src-tauri/src/ipc/router.rs', ['src-tauri/src/ipc'], rootDir)
 
 export const readSettingsModalTree = (rootDir = DEFAULT_ROOT_DIR) =>
   readSourceTree('src/components/SettingsModal.tsx', ['src/components/settings'], rootDir)

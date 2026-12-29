@@ -154,7 +154,6 @@ fn main() {
     tauri_build::build();
 
     println!("cargo:rerun-if-changed=tl/api.tl");
-    println!("cargo:rerun-if-changed=../electron/mcp/data/mtprotoSchemaCompact.json");
 
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let api_tl_path = manifest_dir.join("tl").join("api.tl");

@@ -1,4 +1,4 @@
-import { MessageEntityItem, InlineButton, RichTextNode } from '../../../electron/telegram/types'
+import { MessageEntityItem, InlineButton, RichTextNode } from '../../types/telegramTypes'
 export type { RichTextNode }
 
 export type PageBlockType =

@@ -12,6 +12,7 @@ import { StagedAttachment } from './chatTypes'
 import { LiveLocationModal } from './LiveLocationModal'
 import { PaidMediaComposerModal } from './PaidMediaComposerModal'
 import { StarSubscriptionsModal } from './StarSubscriptionsModal'
+import { toPlatformMediaUrl } from '../../platform/transport'
 
 const InstantViewModal = React.lazy(() => import('../InstantViewModal').then((m) => ({ default: m.InstantViewModal })))
 const ExportChatModal = React.lazy(() => import('../ExportChatModal').then((m) => ({ default: m.ExportChatModal })))
@@ -150,7 +151,7 @@ export const ChatLazyModals: React.FC<ChatLazyModalsProps> = (p) => {
       {p.isBotMenuConfigModalOpen && <BotMenuButtonConfigModal isOpen={p.isBotMenuConfigModalOpen} accountId={chat.accountId} botId={chat.id} botTitle={chatDetails?.title || chat.title} onSaved={() => { window.guidegram?.getBotMenuButton?.(chat.accountId, chat.id).then((b) => b && p.setBotMenuButtonState(b as any)) }} onClose={() => p.setIsBotMenuConfigModalOpen(false)} />}
       {p.isPaidMediaComposerModalOpen && <PaidMediaComposerModal isOpen={p.isPaidMediaComposerModalOpen} accountId={chat.accountId} chatId={chat.id} chatTitle={chatDetails?.title || chat.title} onClose={() => p.setIsPaidMediaComposerModalOpen(false)} />}
       {p.isStarGiftsModalOpen && <StarGiftsModal isOpen={p.isStarGiftsModalOpen} accountId={chat.accountId} peerId={chat.id} userName={chatDetails?.title || chat.title} initialSelectedGift={p.selectedStarGift} onClose={() => { p.setIsStarGiftsModalOpen(false); p.setSelectedStarGift(null) }} />}
-      {p.editingAttachment && <ImageEditorModal isOpen={Boolean(p.editingAttachment)} imageSrc={p.editingAttachment.attachment.path.startsWith('data:') || p.editingAttachment.attachment.path.startsWith('blob:') || p.editingAttachment.attachment.path.startsWith('guidegram-media://') ? p.editingAttachment.attachment.path : `guidegram-media://local/${encodeURIComponent(p.editingAttachment.attachment.path)}`} fileName={p.editingAttachment.attachment.name} onClose={() => p.setEditingAttachment(null)} onSave={p.onSaveEditedImage} />}
+      {p.editingAttachment && <ImageEditorModal isOpen={Boolean(p.editingAttachment)} imageSrc={toPlatformMediaUrl(p.editingAttachment.attachment.path)} fileName={p.editingAttachment.attachment.name} onClose={() => p.setEditingAttachment(null)} onSave={p.onSaveEditedImage} />}
       {p.sendMediaModalState && <SendMediaPreviewModal isOpen={Boolean(p.sendMediaModalState)} items={p.sendMediaModalState.items} initialCaption={p.sendMediaModalState.initialCaption} onClose={() => p.setSendMediaModalState(null)} onSend={p.onSendFromPreviewModal} />}
     </React.Suspense>
   )

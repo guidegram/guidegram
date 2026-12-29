@@ -17,6 +17,7 @@ import {
 import { ImageEditorModal } from './ImageEditorModal'
 import { useI18n } from '../../i18n'
 import { isRTL } from '../../utils/textUtils'
+import { toPlatformMediaUrl } from '../../platform/transport'
 
 export interface SendMediaItem {
   path: string
@@ -42,15 +43,7 @@ export interface SendMediaPreviewModalProps {
 }
 
 function toMediaUrl(filePath: string): string {
-  if (!filePath) return ''
-  if (
-    filePath.startsWith('data:') ||
-    filePath.startsWith('blob:') ||
-    filePath.startsWith('guidegram-media://')
-  ) {
-    return filePath
-  }
-  return `guidegram-media://local/${encodeURIComponent(filePath)}`
+  return toPlatformMediaUrl(filePath)
 }
 
 function formatBytes(bytes?: number): string {

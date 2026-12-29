@@ -1,17 +1,18 @@
-use crate::models::{ContactChangeEvent, DialogItem, MessageItem};
+use crate::models::{AppConfig, ContactChangeEvent, DialogItem, MessageItem};
 use crate::mtproto::client_pool::{sanitize_account_info, MtprotoPool};
 use crate::mtproto::mappers::{
-    self, extract_stripped_thumb_from_user_photo, format_user_name, is_notify_settings_muted,
-    map_reactions, map_tl_draft, map_tl_entities, map_tl_message_to_item, map_user_status,
-    peer_id_from_tl_peer, TlPeerLookup,
+    self, extract_stripped_thumb_from_chat_photo, extract_stripped_thumb_from_user_photo,
+    format_user_name, is_notify_settings_muted, map_reactions, map_tl_draft, map_tl_entities,
+    map_tl_message_to_item, map_user_status, peer_id_from_tl_peer, TlPeerLookup,
 };
+use crate::mtproto::media_transfer;
 use crate::storage::activity_repo::{self, UserSnapshot};
 use crate::storage::{audit_repo, config_repo, dialogs_repo, messages_repo};
 use grammers_client::Client;
 use grammers_mtsender::UpdatesConfiguration;
 use grammers_session::updates::UpdatesLike;
 use grammers_tl_types as tl;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -72,7 +73,7 @@ pub fn spawn_updates_loop(
                     pool.cache_tl_peers(&account_id, &lookup).await;
 
                     let is_catch_up = is_catching_up.load(Ordering::Relaxed);
-                    handle_raw_update_logic(&pool, &account_id, &raw_update, &lookup, is_catch_up);
+                    handle_raw_update_with_pool(&pool, &account_id, &raw_update, &lookup, is_catch_up);
 
                     processed_since_sync += 1;
                     if processed_since_sync >= 10 {
@@ -171,6 +172,119 @@ fn send_message_action_str(action: &tl::enums::SendMessageAction) -> &'static st
     }
 }
 
+pub fn handle_raw_update_with_pool(
+    pool: &Arc<MtprotoPool>,
+    account_id: &str,
+    update: &tl::enums::Update,
+    lookup: &TlPeerLookup,
+    is_catch_up: bool,
+) {
+    match update {
+        tl::enums::Update::NewMessage(u) => {
+            if let Some(item) =
+                handle_new_message_logic(pool, account_id, &u.message, lookup, is_catch_up)
+            {
+                if !is_catch_up {
+                    maybe_spawn_auto_download(pool, account_id, &item);
+                }
+            }
+        }
+        tl::enums::Update::NewChannelMessage(u) => {
+            if let Some(item) =
+                handle_new_message_logic(pool, account_id, &u.message, lookup, is_catch_up)
+            {
+                if !is_catch_up {
+                    maybe_spawn_auto_download(pool, account_id, &item);
+                }
+            }
+        }
+        other => {
+            handle_raw_update_logic(pool, account_id, other, lookup, is_catch_up);
+        }
+    }
+}
+
+pub fn should_auto_download_incoming(
+    cfg: &AppConfig,
+    chat_id: &str,
+    item: &MessageItem,
+    is_channel_dialog: bool,
+) -> bool {
+    if item.is_outgoing || item.is_service.unwrap_or(false) {
+        return false;
+    }
+    let Some(ref media_type) = item.media_type else {
+        return false;
+    };
+    let auto = cfg.auto_download.clone().unwrap_or_default();
+    if !auto.enabled {
+        return false;
+    }
+
+    let is_channel = is_channel_dialog || (chat_id.starts_with("-100") && item.is_channel_post.unwrap_or(false));
+    let is_group = !is_channel && chat_id.starts_with('-');
+    let is_private = !is_channel && !is_group;
+    let size_bytes = item.media_file_size.unwrap_or(0);
+
+    match media_type.as_str() {
+        "photo" | "image" => {
+            let allowed = if is_private {
+                auto.photos_in_private
+            } else if is_group {
+                auto.photos_in_groups
+            } else {
+                auto.photos_in_channels
+            };
+            let max_bytes = (auto.max_photo_size_mb.max(1) as u64) * 1024 * 1024;
+            allowed && (size_bytes == 0 || size_bytes <= max_bytes)
+        }
+        "video" | "round_video" | "gif" => {
+            let allowed = if is_private {
+                auto.videos_in_private
+            } else if is_group {
+                auto.videos_in_groups
+            } else {
+                auto.videos_in_channels
+            };
+            let max_bytes = (auto.max_video_size_mb.max(1) as u64) * 1024 * 1024;
+            allowed && (size_bytes == 0 || size_bytes <= max_bytes)
+        }
+        "document" | "file" | "audio" | "voice" => {
+            let allowed = if is_private {
+                auto.files_in_private
+            } else if is_group {
+                auto.files_in_groups
+            } else {
+                auto.files_in_channels
+            };
+            let max_bytes = (auto.max_file_size_mb.max(1) as u64) * 1024 * 1024;
+            allowed && (size_bytes == 0 || size_bytes <= max_bytes)
+        }
+        _ => false,
+    }
+}
+
+fn maybe_spawn_auto_download(pool: &Arc<MtprotoPool>, account_id: &str, item: &MessageItem) {
+    let cfg = config_repo::get_config(&pool.db).unwrap_or_default();
+    let is_channel_dialog = dialogs_repo::get_dialog(&pool.db, account_id, &item.chat_id)
+        .ok()
+        .flatten()
+        .is_some_and(|d| d.is_channel && !d.is_group);
+    if !should_auto_download_incoming(&cfg, &item.chat_id, item, is_channel_dialog) {
+        return;
+    }
+    if pool.get_connected_client(account_id).is_err() {
+        return;
+    }
+    let pool_bg = Arc::clone(pool);
+    let acc_bg = account_id.to_string();
+    let chat_bg = item.chat_id.clone();
+    let msg_id = item.id;
+    tokio::spawn(async move {
+        let _ = media_transfer::download_media(&pool_bg, &acc_bg, &chat_bg, msg_id, false).await;
+    });
+}
+
 pub fn handle_raw_update_logic(
     pool: &MtprotoPool,
     account_id: &str,
@@ -240,7 +354,8 @@ pub fn handle_raw_update_logic(
                         "isMuted": muted,
                     });
                     pool.emit_event("telegram:dialog-mute", mute_payload.clone());
-                    pool.emit_event("telegram:dialog-mute-updated", mute_payload);
+                    pool.emit_event("telegram:dialog-mute-updated", mute_payload.clone());
+                    pool.emit_event("telegram:chat-mute-toggled", mute_payload);
                 }
             }
         }
@@ -252,6 +367,15 @@ pub fn handle_raw_update_logic(
                 json!({
                     "accountId": account_id,
                     "userId": uid,
+                    "userStatus": user_status,
+                }),
+            );
+            pool.emit_event(
+                "telegram:user-status-changed",
+                json!({
+                    "accountId": account_id,
+                    "userId": uid,
+                    "status": user_status.status,
                     "userStatus": user_status,
                 }),
             );
@@ -332,6 +456,10 @@ pub fn handle_raw_update_logic(
                         let _ = config_repo::save_config(&pool.db, &cfg);
                     }
                 } else {
+                    let photo_id = user.photo.as_ref().and_then(|p| match p {
+                        tl::enums::UserProfilePhoto::Photo(ph) => Some(ph.photo_id.to_string()),
+                        tl::enums::UserProfilePhoto::Empty => None,
+                    });
                     inspect_user_name_change(
                         pool,
                         account_id,
@@ -346,6 +474,16 @@ pub fn handle_raw_update_logic(
                                 "accountId": account_id,
                                 "userId": uid,
                                 "avatarUrl": av,
+                                "photoId": photo_id,
+                            }),
+                        );
+                    } else if matches!(user.photo, Some(tl::enums::UserProfilePhoto::Empty)) {
+                        pool.emit_event(
+                            "telegram:user-avatar-updated",
+                            json!({
+                                "accountId": account_id,
+                                "userId": uid,
+                                "avatarUrl": Value::Null,
                             }),
                         );
                     }
@@ -396,8 +534,114 @@ pub fn handle_raw_update_logic(
             let user_id = peer_id_from_tl_peer(&u.from_id);
             emit_typing_or_draft(pool, account_id, &chat_id, &user_id, u.top_msg_id, &u.action);
         }
-        tl::enums::Update::FolderPeers(_) => {
-            pool.emit_event("telegram:dialogs-updated", json!({ "accountId": account_id }));
+        tl::enums::Update::FolderPeers(u) => {
+            for tl::enums::FolderPeer::Peer(fp) in &u.folder_peers {
+                let cid = peer_id_from_tl_peer(&fp.peer);
+                if let Ok(Some(mut dlg)) = dialogs_repo::get_dialog(&pool.db, account_id, &cid) {
+                    dlg.folder_id = Some(fp.folder_id);
+                    let _ = dialogs_repo::upsert_dialogs(&pool.db, account_id, &[dlg]);
+                }
+            }
+            let dialogs = dialogs_repo::get_cached_dialogs(&pool.db, account_id, Some(200))
+                .unwrap_or_default();
+            pool.emit_event(
+                "telegram:dialogs-updated",
+                json!({ "accountId": account_id, "dialogs": dialogs }),
+            );
+        }
+        tl::enums::Update::PinnedMessages(u) => {
+            let chat_id = peer_id_from_tl_peer(&u.peer);
+            pool.emit_event(
+                "telegram:pinned-messages-updated",
+                json!({
+                    "accountId": account_id,
+                    "chatId": chat_id,
+                    "pinned": u.pinned,
+                    "messageIds": u.messages,
+                }),
+            );
+        }
+        tl::enums::Update::PinnedChannelMessages(u) => {
+            let chat_id = format!("-100{}", u.channel_id);
+            pool.emit_event(
+                "telegram:pinned-messages-updated",
+                json!({
+                    "accountId": account_id,
+                    "chatId": chat_id,
+                    "pinned": u.pinned,
+                    "messageIds": u.messages,
+                }),
+            );
+        }
+        tl::enums::Update::Chat(u) => {
+            let chat_id = format!("-{}", u.chat_id);
+            if let Some(chat) = lookup.chats.get(&u.chat_id) {
+                if let Ok(Some(mut dlg)) = dialogs_repo::get_dialog(&pool.db, account_id, &chat_id) {
+                    if let tl::enums::Chat::Chat(c) = chat {
+                        dlg.title = c.title.clone();
+                        if let Some(av) = extract_stripped_thumb_from_chat_photo(&c.photo) {
+                            dlg.avatar_url = Some(av);
+                        }
+                    }
+                    let _ = dialogs_repo::upsert_dialogs(&pool.db, account_id, &[dlg]);
+                }
+            }
+            let dialogs = dialogs_repo::get_cached_dialogs(&pool.db, account_id, Some(200))
+                .unwrap_or_default();
+            pool.emit_event(
+                "telegram:dialogs-updated",
+                json!({ "accountId": account_id, "dialogs": dialogs }),
+            );
+        }
+        tl::enums::Update::Channel(u) => {
+            let chat_id = format!("-100{}", u.channel_id);
+            if let Some(chat) = lookup.chats.get(&u.channel_id) {
+                if let Ok(Some(mut dlg)) = dialogs_repo::get_dialog(&pool.db, account_id, &chat_id) {
+                    if let tl::enums::Chat::Channel(c) = chat {
+                        dlg.title = c.title.clone();
+                        dlg.username = c.username.clone();
+                        if let Some(av) = extract_stripped_thumb_from_chat_photo(&c.photo) {
+                            dlg.avatar_url = Some(av);
+                        }
+                    }
+                    let _ = dialogs_repo::upsert_dialogs(&pool.db, account_id, &[dlg]);
+                }
+            }
+            let dialogs = dialogs_repo::get_cached_dialogs(&pool.db, account_id, Some(200))
+                .unwrap_or_default();
+            pool.emit_event(
+                "telegram:dialogs-updated",
+                json!({ "accountId": account_id, "dialogs": dialogs }),
+            );
+        }
+        tl::enums::Update::PhoneCall(u) => {
+            pool.emit_event(
+                "telegram:phone-call",
+                json!({
+                    "accountId": account_id,
+                    "phoneCall": serde_json::to_value(&u.phone_call).ok(),
+                }),
+            );
+        }
+        tl::enums::Update::Encryption(u) => {
+            pool.emit_event(
+                "telegram:secret-chat-updated",
+                json!({
+                    "accountId": account_id,
+                    "chat": serde_json::to_value(&u.chat).ok(),
+                    "date": u.date,
+                }),
+            );
+        }
+        tl::enums::Update::NewEncryptedMessage(u) => {
+            pool.emit_event(
+                "telegram:new-encrypted-message",
+                json!({
+                    "accountId": account_id,
+                    "message": serde_json::to_value(&u.message).ok(),
+                    "qts": u.qts,
+                }),
+            );
         }
         _ => {}
     }
@@ -780,7 +1024,9 @@ fn inspect_user_name_change(
                     ..Default::default()
                 };
                 let _ = activity_repo::record_contact_change(&pool.db, account_id, &ev);
-                pool.emit_event("telegram:contact-changes", json!({ "accountId": account_id, "event": ev }));
+                let payload = json!({ "accountId": account_id, "event": ev });
+                pool.emit_event("telegram:contact-change-detected", payload.clone());
+                pool.emit_event("telegram:contact-changes", payload);
             } else {
                 pool.emit_event(
                     "telegram:user-tracking-changed",
@@ -1102,5 +1348,121 @@ mod tests {
         assert!(emitted.iter().any(|(name, _)| name == "telegram:new-message"));
         assert!(emitted.iter().any(|(name, _)| name == "telegram:message-edited"));
         assert!(emitted.iter().any(|(name, _)| name == "telegram:message-deleted"));
+    }
+
+    #[test]
+    fn test_real_time_event_parity_updates() {
+        let (pool, events) = make_test_pool();
+        let lookup = TlPeerLookup::from_vecs(vec![], vec![]);
+
+        dialogs_repo::upsert_dialogs(
+            &pool.db,
+            "1001",
+            &[DialogItem {
+                id: "555".to_string(),
+                account_id: "1001".to_string(),
+                title: "Peer".to_string(),
+                is_user: true,
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+
+        // 1. UserStatus -> emits both telegram:user-status and telegram:user-status-changed
+        let status_upd = tl::enums::Update::UserStatus(tl::types::UpdateUserStatus {
+            user_id: 555,
+            status: tl::enums::UserStatus::Online(tl::types::UserStatusOnline {
+                expires: 1_800_000_000,
+            }),
+        });
+        handle_raw_update_logic(&pool, "1001", &status_upd, &lookup, false);
+
+        // 2. NotifySettings -> emits telegram:dialog-mute-updated and telegram:chat-mute-toggled
+        let mute_upd = tl::enums::Update::NotifySettings(tl::types::UpdateNotifySettings {
+            peer: tl::enums::NotifyPeer::Peer(tl::types::NotifyPeer {
+                peer: tl::enums::Peer::User(tl::types::PeerUser { user_id: 555 }),
+            }),
+            notify_settings: tl::enums::PeerNotifySettings::Settings(
+                tl::types::PeerNotifySettings {
+                    show_previews: None,
+                    silent: Some(true),
+                    mute_until: Some(2_000_000_000),
+                    ios_sound: None,
+                    android_sound: None,
+                    other_sound: None,
+                    stories_muted: None,
+                    stories_hide_sender: None,
+                    stories_ios_sound: None,
+                    stories_android_sound: None,
+                    stories_other_sound: None,
+                },
+            ),
+        });
+        handle_raw_update_logic(&pool, "1001", &mute_upd, &lookup, false);
+
+        // 3. FolderPeers -> emits telegram:dialogs-updated WITH non-empty dialogs array
+        let folder_upd = tl::enums::Update::FolderPeers(tl::types::UpdateFolderPeers {
+            folder_peers: vec![tl::enums::FolderPeer::Peer(tl::types::FolderPeer {
+                peer: tl::enums::Peer::User(tl::types::PeerUser { user_id: 555 }),
+                folder_id: 1,
+            })],
+            pts: 1,
+            pts_count: 1,
+        });
+        handle_raw_update_logic(&pool, "1001", &folder_upd, &lookup, false);
+
+        // 4. PinnedMessages & PinnedChannelMessages -> emits telegram:pinned-messages-updated
+        let pin_upd = tl::enums::Update::PinnedChannelMessages(
+            tl::types::UpdatePinnedChannelMessages {
+                pinned: true,
+                channel_id: 777,
+                messages: vec![10, 11],
+                pts: 2,
+                pts_count: 1,
+            },
+        );
+        handle_raw_update_logic(&pool, "1001", &pin_upd, &lookup, false);
+
+        // 5. UserName change -> emits telegram:contact-change-detected
+        activity_repo::upsert_user_snapshot(
+            &pool.db,
+            "1001",
+            &UserSnapshot {
+                id: "555".to_string(),
+                name: "Old Name".to_string(),
+                updated_at: 1700000000,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let uname_upd = tl::enums::Update::UserName(tl::types::UpdateUserName {
+            user_id: 555,
+            first_name: "New".to_string(),
+            last_name: "Name".to_string(),
+            usernames: vec![],
+        });
+        handle_raw_update_logic(&pool, "1001", &uname_upd, &lookup, false);
+
+        let emitted = events.lock().unwrap();
+        assert!(emitted.iter().any(|(n, p)| n == "telegram:user-status" && p["userId"] == "555"));
+        assert!(emitted.iter().any(|(n, p)| n == "telegram:user-status-changed" && p["userId"] == "555"));
+        assert!(emitted.iter().any(|(n, p)| n == "telegram:dialog-mute-updated" && p["isMuted"] == true));
+        assert!(emitted.iter().any(|(n, p)| n == "telegram:chat-mute-toggled" && p["chatId"] == "555" && p["isMuted"] == true));
+        assert!(emitted.iter().any(|(n, p)| n == "telegram:dialogs-updated" && p["dialogs"].is_array() && !p["dialogs"].as_array().unwrap().is_empty()));
+        assert!(emitted.iter().any(|(n, p)| n == "telegram:pinned-messages-updated" && p["chatId"] == "-100777"));
+        assert!(emitted.iter().any(|(n, p)| n == "telegram:contact-change-detected" && p["event"]["userId"] == "555"));
+
+        // 6. Auto-download gating check
+        let cfg = AppConfig::default();
+        let photo_item = MessageItem {
+            id: 99,
+            chat_id: "555".to_string(),
+            media_type: Some("photo".to_string()),
+            media_file_size: Some(1024),
+            is_outgoing: false,
+            ..Default::default()
+        };
+        assert!(should_auto_download_incoming(&cfg, "555", &photo_item, false));
+        assert!(!should_auto_download_incoming(&cfg, "-100999", &photo_item, true));
     }
 }

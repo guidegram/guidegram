@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useMemo, useRef } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { MessageItem } from '../../types/telegram'
 import { StreamingDraftItem } from '../chat/chatTypes'
 import { isSameDay } from '../chat/chatDateHelpers'
@@ -201,8 +201,88 @@ export const VirtualMessageList: React.FC<VirtualMessageListProps> = React.memo(
 
     const rowsRef = useRef(rows)
     rowsRef.current = rows
+    const chatScopeKeyRef = useRef(chatScopeKey)
+    chatScopeKeyRef.current = chatScopeKey
     const virtualizerRef = useRef(virtualizer)
     virtualizerRef.current = virtualizer
+
+    const captureAnchorSnapshot = useCallback((el: HTMLElement) => {
+      const curRows = rowsRef.current
+      const curVirtualizer = virtualizerRef.current
+      const firstMessageRow = curRows.find((r) => r.type === 'message')
+      const curFirstMsgKey = firstMessageRow ? firstMessageRow.key : null
+      const topScroll = el.scrollTop
+      const visStart = curVirtualizer.findIndexAtOffset(topScroll)
+      let nextAnchorKey: string | null = null
+      let nextAnchorOffset: number | null = null
+      const nextAnchorCandidates: Array<{ key: string; oldOffset: number }> = []
+
+      for (let i = Math.max(0, visStart); i < curRows.length; i++) {
+        if (curRows[i].type === 'message') {
+          const key = curRows[i].key
+          const offset = curVirtualizer.getItemOffset(i)
+          if (!nextAnchorKey) {
+            nextAnchorKey = key
+            nextAnchorOffset = offset
+          }
+          nextAnchorCandidates.push({ key, oldOffset: offset })
+          if (nextAnchorCandidates.length >= 12) break
+        }
+      }
+
+      if (!nextAnchorKey && firstMessageRow) {
+        nextAnchorKey = firstMessageRow.key
+        nextAnchorOffset = curVirtualizer.getKeyOffset(firstMessageRow.key)
+        if (nextAnchorOffset !== null) {
+          nextAnchorCandidates.push({ key: firstMessageRow.key, oldOffset: nextAnchorOffset })
+        }
+      } else if (firstMessageRow && !nextAnchorCandidates.some((c) => c.key === firstMessageRow.key)) {
+        const firstOffset = curVirtualizer.getKeyOffset(firstMessageRow.key)
+        if (firstOffset !== null) {
+          nextAnchorCandidates.push({ key: firstMessageRow.key, oldOffset: firstOffset })
+        }
+      }
+
+      prevSnapshotRef.current = {
+        chatScopeKey: chatScopeKeyRef.current,
+        firstMsgKey: curFirstMsgKey,
+        anchorMsgKey: nextAnchorKey,
+        anchorOldOffset: nextAnchorOffset,
+        anchorCandidates: nextAnchorCandidates,
+        prevScrollTop: topScroll,
+      }
+    }, [])
+
+    useEffect(() => {
+      const el = scrollElementRef.current
+      if (!el) return
+      let rafId = 0
+      let idleTimerId: ReturnType<typeof setTimeout> | null = null
+      const flushSnapshot = () => {
+        if (el.scrollTop !== prevSnapshotRef.current.prevScrollTop) {
+          captureAnchorSnapshot(el)
+        }
+      }
+      const handleScrollSnapshot = () => {
+        if (idleTimerId) clearTimeout(idleTimerId)
+        idleTimerId = setTimeout(() => {
+          idleTimerId = null
+          flushSnapshot()
+        }, 64)
+        if (el.scrollTop < 250 && !rafId) {
+          rafId = requestAnimationFrame(() => {
+            rafId = 0
+            flushSnapshot()
+          })
+        }
+      }
+      el.addEventListener('scroll', handleScrollSnapshot, { passive: true })
+      return () => {
+        el.removeEventListener('scroll', handleScrollSnapshot)
+        if (rafId) cancelAnimationFrame(rafId)
+        if (idleTimerId) clearTimeout(idleTimerId)
+      }
+    }, [scrollElementRef, captureAnchorSnapshot])
 
     const controller = useMemo<VirtualMessageController>(
       () => ({
@@ -278,45 +358,10 @@ export const VirtualMessageList: React.FC<VirtualMessageListProps> = React.memo(
       }
 
       // Capture current top-visible message key (+ fallback candidates) for the next render
-      const topScroll = el.scrollTop
-      const visStart = virtualizer.findIndexAtOffset(topScroll)
-      let nextAnchorKey: string | null = null
-      let nextAnchorOffset: number | null = null
-      const nextAnchorCandidates: Array<{ key: string; oldOffset: number }> = []
-      for (let i = Math.max(0, visStart); i < rows.length; i++) {
-        if (rows[i].type === 'message') {
-          const key = rows[i].key
-          const offset = virtualizer.getItemOffset(i)
-          if (!nextAnchorKey) {
-            nextAnchorKey = key
-            nextAnchorOffset = offset
-          }
-          nextAnchorCandidates.push({ key, oldOffset: offset })
-          if (nextAnchorCandidates.length >= 12) break
-        }
-      }
-      if (!nextAnchorKey && firstMessageRow) {
-        nextAnchorKey = firstMessageRow.key
-        nextAnchorOffset = virtualizer.getKeyOffset(firstMessageRow.key)
-        if (nextAnchorOffset !== null) {
-          nextAnchorCandidates.push({ key: firstMessageRow.key, oldOffset: nextAnchorOffset })
-        }
-      } else if (firstMessageRow && !nextAnchorCandidates.some((c) => c.key === firstMessageRow.key)) {
-        const firstOffset = virtualizer.getKeyOffset(firstMessageRow.key)
-        if (firstOffset !== null) {
-          nextAnchorCandidates.push({ key: firstMessageRow.key, oldOffset: firstOffset })
-        }
-      }
-
-      prevSnapshotRef.current = {
-        chatScopeKey,
-        firstMsgKey: curFirstMsgKey,
-        anchorMsgKey: nextAnchorKey,
-        anchorOldOffset: nextAnchorOffset,
-        anchorCandidates: nextAnchorCandidates,
-        prevScrollTop: el.scrollTop,
-      }
-    })
+      captureAnchorSnapshot(el)
+      // Run only when chatScopeKey or rows change — NOT on scroll frames
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [chatScopeKey, rows, controller, captureAnchorSnapshot])
 
     return (
       <div
@@ -324,6 +369,7 @@ export const VirtualMessageList: React.FC<VirtualMessageListProps> = React.memo(
           position: 'relative',
           width: '100%',
           height: `${virtualizer.totalSize}px`,
+          contain: 'layout style',
         }}
       >
         {virtualizer.virtualItems.map((vItem) => {
@@ -340,7 +386,8 @@ export const VirtualMessageList: React.FC<VirtualMessageListProps> = React.memo(
                 top: 0,
                 left: 0,
                 right: 0,
-                transform: `translateY(${vItem.start}px)`,
+                transform: `translate3d(0, ${vItem.start}px, 0)`,
+                contain: 'layout style',
               }}
             >
               {renderRow(row, vItem.index)}

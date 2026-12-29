@@ -30,6 +30,10 @@ pub struct WebPagePreview {
     pub domain: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub favicon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_instant_view: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instant_view_article: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone)]
@@ -236,6 +240,8 @@ async fn fetch_and_parse_preview(target_url: &str, initial_url: Url) -> Option<W
             photo_url: Some(target_url.to_string()),
             description: None,
             favicon: None,
+            has_instant_view: None,
+            instant_view_article: None,
         });
     }
 
@@ -305,6 +311,8 @@ pub fn parse_html_preview(
         site_name: Some(og_site_name),
         domain: Some(clean_domain.to_string()),
         favicon,
+        has_instant_view: None,
+        instant_view_article: None,
     })
 }
 

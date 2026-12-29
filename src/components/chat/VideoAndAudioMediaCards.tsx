@@ -5,6 +5,7 @@ import { useI18n } from '../../i18n'
 import { computeMediaBoxDimensions } from '../../utils/mediaDimensions'
 import { formatDuration, formatFileSize } from '../../utils/textUtils'
 import { VideoPlayer } from '../VideoPlayer'
+import { toPlatformMediaUrl } from '../../platform/transport'
 
 interface VideoMediaCardProps {
   msg: MessageItem
@@ -27,7 +28,9 @@ export const VideoMediaCard: React.FC<VideoMediaCardProps> = ({
   activeVideoId, setActiveVideoId, autoDownloadedIdsRef, onRequestMediaDownload, onCancelDownload, onSaveMedia, onShowToast,
 }) => {
   const { t } = useI18n()
-  const fullVideoUrl = downloadedMedia[`${msg.id}`] || (msg.mediaFilePath ? `guidegram-media://local/${encodeURIComponent(msg.mediaFilePath)}` : null)
+  const fullVideoUrl =
+    (downloadedMedia[`${msg.id}`] ? toPlatformMediaUrl(downloadedMedia[`${msg.id}`]) : null) ||
+    (msg.mediaFilePath ? toPlatformMediaUrl(msg.mediaFilePath) : null)
   const highResThumb = downloadedMedia[`${msg.id}_thumb`]
   const thumbUrl = highResThumb || msg.mediaUrl || msg.strippedThumb
 

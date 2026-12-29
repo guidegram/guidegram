@@ -55,7 +55,7 @@ fn upsert_dialogs_tx(
             normalized.is_user = true;
         }
         if let Some(ref av) = normalized.avatar_url {
-            if av.len() > 1000 && av.starts_with("data:image/") {
+            if av.len() > 2048 && av.starts_with("data:image/") {
                 normalized.avatar_url = None;
             }
         }
@@ -337,5 +337,36 @@ mod tests {
         assert_eq!(list[0].id, "200");
         update_dialog_unread(&db, "1", "100", 3, Some(42)).unwrap();
         assert_eq!(get_dialog(&db, "1", "100").unwrap().unwrap().unread_count, 3);
+    }
+
+    #[test]
+    fn test_dialogs_repo_retains_stripped_thumbnails_up_to_2048_bytes() {
+        let db = SqliteDb::open_in_memory().unwrap();
+        let small_thumb = format!("data:image/jpeg;base64,{}", "A".repeat(1500));
+        let oversized_thumb = format!("data:image/jpeg;base64,{}", "B".repeat(2200));
+
+        let d_small = DialogItem {
+            id: "101".to_string(),
+            account_id: "1".to_string(),
+            title: "Small Thumb".to_string(),
+            avatar_url: Some(small_thumb.clone()),
+            is_user: true,
+            ..Default::default()
+        };
+        let d_large = DialogItem {
+            id: "102".to_string(),
+            account_id: "1".to_string(),
+            title: "Large Thumb".to_string(),
+            avatar_url: Some(oversized_thumb),
+            is_user: true,
+            ..Default::default()
+        };
+        upsert_dialogs(&db, "1", &[d_small, d_large]).unwrap();
+
+        let got_small = get_dialog(&db, "1", "101").unwrap().unwrap();
+        assert_eq!(got_small.avatar_url.as_deref(), Some(small_thumb.as_str()));
+
+        let got_large = get_dialog(&db, "1", "102").unwrap().unwrap();
+        assert!(got_large.avatar_url.is_none());
     }
 }

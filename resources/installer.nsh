@@ -100,3 +100,96 @@
   Delete "$INSTDIR\vulkan-1.dll"
   Delete "$INSTDIR\Uninstall Guidegram.exe"
 !macroend
+
+; ====================================================================
+; Tauri v2 NSIS Lifecycle Hooks
+; Automatically terminates old instances, preserves user data/sessions,
+; and removes all legacy Electron runtime artifacts before extraction.
+; ====================================================================
+
+!macro NSIS_HOOK_PREINSTALL
+  nsExec::Exec 'taskkill /F /IM Guidegram.exe /T'
+  Pop $0
+  nsExec::Exec 'taskkill /F /IM guidegram-tauri.exe /T'
+  Pop $0
+  Sleep 300
+
+  ; Snapshot user data/sessions before removing legacy Electron runtime files
+  ${If} $INSTDIR != ""
+    ${If} ${FileExists} "$INSTDIR\data\config.json"
+      DetailPrint "Guidegram Data Shield: Backing up user data before upgrade..."
+      CreateDirectory "$TEMP\Guidegram_Data_Upgrade_Backup\data"
+      CreateDirectory "$TEMP\Guidegram_Data_Upgrade_Backup\data\sessions"
+      CopyFiles /SILENT "$INSTDIR\data\config.json" "$TEMP\Guidegram_Data_Upgrade_Backup\data\"
+      CopyFiles /SILENT "$INSTDIR\data\sessions\*.*" "$TEMP\Guidegram_Data_Upgrade_Backup\data\sessions\"
+
+      CreateDirectory "$APPDATA\Guidegram\safe_backup"
+      CreateDirectory "$APPDATA\Guidegram\safe_backup\sessions"
+      CopyFiles /SILENT "$INSTDIR\data\config.json" "$APPDATA\Guidegram\safe_backup\"
+      CopyFiles /SILENT "$INSTDIR\data\sessions\*.*" "$APPDATA\Guidegram\safe_backup\sessions\"
+    ${EndIf}
+
+    ; Remove legacy Electron runtime leftovers (NEVER touches $INSTDIR\data or downloads)
+    DetailPrint "Guidegram: Cleaning legacy Electron runtime files..."
+    RMDir /r "$INSTDIR\locales"
+    RMDir /r "$INSTDIR\resources"
+    Delete "$INSTDIR\chrome_100_percent.pak"
+    Delete "$INSTDIR\chrome_200_percent.pak"
+    Delete "$INSTDIR\resources.pak"
+    Delete "$INSTDIR\d3dcompiler_47.dll"
+    Delete "$INSTDIR\ffmpeg.dll"
+    Delete "$INSTDIR\libEGL.dll"
+    Delete "$INSTDIR\libGLESv2.dll"
+    Delete "$INSTDIR\vk_swiftshader.dll"
+    Delete "$INSTDIR\vk_swiftshader_icd.json"
+    Delete "$INSTDIR\vulkan-1.dll"
+    Delete "$INSTDIR\icudtl.dat"
+    Delete "$INSTDIR\snapshot_blob.bin"
+    Delete "$INSTDIR\v8_context_snapshot.bin"
+    Delete "$INSTDIR\LICENSE.electron.txt"
+    Delete "$INSTDIR\LICENSES.chromium.html"
+    Delete "$INSTDIR\version"
+    Delete "$INSTDIR\Uninstall Guidegram.exe"
+    Delete "$INSTDIR\Guidegram.exe"
+  ${EndIf}
+!macroend
+
+!macro NSIS_HOOK_POSTINSTALL
+  DetailPrint "Guidegram Data Shield: Verifying preserved user data..."
+  CreateDirectory "$INSTDIR\data"
+  CreateDirectory "$INSTDIR\data\sessions"
+
+  ${IfNot} ${FileExists} "$INSTDIR\data\config.json"
+    ${If} ${FileExists} "$TEMP\Guidegram_Data_Upgrade_Backup\data\config.json"
+      CopyFiles /SILENT "$TEMP\Guidegram_Data_Upgrade_Backup\data\config.json" "$INSTDIR\data\"
+      CopyFiles /SILENT "$TEMP\Guidegram_Data_Upgrade_Backup\data\sessions\*.*" "$INSTDIR\data\sessions\"
+    ${ElseIf} ${FileExists} "$APPDATA\Guidegram\safe_backup\config.json"
+      CopyFiles /SILENT "$APPDATA\Guidegram\safe_backup\config.json" "$INSTDIR\data\"
+      CopyFiles /SILENT "$APPDATA\Guidegram\safe_backup\sessions\*.*" "$INSTDIR\data\sessions\"
+    ${EndIf}
+  ${Else}
+    CreateDirectory "$APPDATA\Guidegram\safe_backup"
+    CreateDirectory "$APPDATA\Guidegram\safe_backup\sessions"
+    CopyFiles /SILENT "$INSTDIR\data\config.json" "$APPDATA\Guidegram\safe_backup\"
+    CopyFiles /SILENT "$INSTDIR\data\sessions\*.*" "$APPDATA\Guidegram\safe_backup\sessions\"
+  ${EndIf}
+
+  ${If} ${FileExists} "$TEMP\Guidegram_Data_Upgrade_Backup"
+    RMDir /r "$TEMP\Guidegram_Data_Upgrade_Backup"
+  ${EndIf}
+!macroend
+
+!macro NSIS_HOOK_PREUNINSTALL
+  nsExec::Exec 'taskkill /F /IM Guidegram.exe /T'
+  Pop $0
+  nsExec::Exec 'taskkill /F /IM guidegram-tauri.exe /T'
+  Pop $0
+  Sleep 300
+
+  ${If} ${FileExists} "$INSTDIR\data\config.json"
+    CreateDirectory "$APPDATA\Guidegram\safe_backup"
+    CreateDirectory "$APPDATA\Guidegram\safe_backup\sessions"
+    CopyFiles /SILENT "$INSTDIR\data\config.json" "$APPDATA\Guidegram\safe_backup\"
+    CopyFiles /SILENT "$INSTDIR\data\sessions\*.*" "$APPDATA\Guidegram\safe_backup\sessions\"
+  ${EndIf}
+!macroend

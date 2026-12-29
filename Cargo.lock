@@ -1918,7 +1918,7 @@ dependencies = [
 
 [[package]]
 name = "guidegram-core"
-version = "3.0.0-rc.4"
+version = "3.0.0-rc.5"
 dependencies = [
  "aes-gcm",
  "aho-corasick",
@@ -1941,7 +1941,7 @@ dependencies = [
 
 [[package]]
 name = "guidegram-tauri"
-version = "3.0.0-rc.4"
+version = "3.0.0-rc.5"
 dependencies = [
  "arboard",
  "axum",
@@ -1980,7 +1980,7 @@ dependencies = [
 
 [[package]]
 name = "guidegram-wasm"
-version = "3.0.0-rc.4"
+version = "3.0.0-rc.5"
 
 [[package]]
 name = "half"

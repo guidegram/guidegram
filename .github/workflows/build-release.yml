@@ -7,13 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release Tag (e.g. v1.2.1)"
+        description: "Release Tag (e.g. v3.0.0)"
         required: true
-        default: "v1.2.1"
+        default: "v3.0.0"
       release_title:
-        description: "Release Title (e.g. Guidegram v1.2.1)"
+        description: "Release Title (e.g. Guidegram v3.0.0)"
         required: true
-        default: "Guidegram v1.2.1"
+        default: "Guidegram v3.0.0"
 
 permissions:
   contents: write
@@ -43,10 +43,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   # -------------------------------------------------------------
-  # Job 2: Windows Build (Setup Installer EXE + Standalone ZIP)
+  # Job 2: Windows Build (Native Tauri v2 Desktop)
   # -------------------------------------------------------------
   build-windows:
-    name: 🪟 Windows Build (EXE & Portable ZIP)
+    name: 🪟 Windows Build (Tauri v2 Native)
     needs: init-release
     runs-on: windows-latest
     steps:
@@ -69,100 +69,40 @@ jobs:
       - name: Install Dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Compile and Bundle Frontend & Electron
-        run: pnpm run build
+      - name: Build WASM Engine & MCP Schema
+        run: |
+          node scripts/build-rust.mjs --wasm-only
+          node scripts/generate-mcp-schema.mjs
 
-      - name: Build Tauri v2 Native Shell & Sidecar (Windows)
+      - name: Build Native Tauri v2 NSIS Installer (Windows)
         shell: pwsh
         run: |
-          pnpm run build:tauri-map
-          pnpm run build:sidecar
-          cargo build --release -p guidegram-tauri
-          New-Item -ItemType Directory -Force -Path 'release/tauri-win-x64/sidecar','release/tauri-win-x64/native' | Out-Null
-          Copy-Item 'target/release/guidegram-tauri.exe' 'release/tauri-win-x64/guidegram-tauri.exe' -Force
-          Copy-Item 'dist-sidecar/*' 'release/tauri-win-x64/sidecar/' -Recurse -Force
-          Copy-Item 'native/*.node' 'release/tauri-win-x64/native/' -Force
-          Compress-Archive -Path 'release/tauri-win-x64/*' -DestinationPath 'release/Guidegram-Tauri-Windows-x64-PreRelease.zip' -Force
-
-      - name: Build Windows Installer & Unpacked Binary
-        run: pnpm exec electron-builder --win nsis dir --publish never
-
-      - name: Compress Portable Standalone ZIP
-        shell: pwsh
-        run: |
-          if (Get-Command 7z -ErrorAction SilentlyContinue) {
-            7z a -tzip -mx=9 'release/Guidegram-Windows-x64-Portable.zip' '.\release\win-unpacked\*'
-          } else {
-            Compress-Archive -Path 'release/win-unpacked/*' -DestinationPath 'release/Guidegram-Windows-x64-Portable.zip' -Force
-          }
+          pnpm dlx @tauri-apps/cli@2 build --bundles nsis
+          New-Item -ItemType Directory -Force -Path 'release' | Out-Null
+          $setup = Get-ChildItem 'target/release/bundle/nsis/*-setup.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'Tauri NSIS setup executable not found in target/release/bundle/nsis' }
+          Copy-Item $setup.FullName "release/$($setup.Name)" -Force
+          New-Item -ItemType Directory -Force -Path 'release/tauri-win-x64' | Out-Null
+          Copy-Item 'target/release/guidegram-tauri.exe' 'release/tauri-win-x64/Guidegram.exe' -Force
+          Compress-Archive -Path 'release/tauri-win-x64/*' -DestinationPath 'release/Guidegram-Tauri-Windows-x64.zip' -Force
 
       - name: Attach Windows Assets to Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
           files: |
-            release/*.exe
-            release/Guidegram-Windows-x64-Portable.zip
-            release/Guidegram-Tauri-Windows-x64-PreRelease.zip
+            release/*-setup.exe
+            release/Guidegram-Tauri-Windows-x64.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   # -------------------------------------------------------------
-  # Job 3: macOS Universal Build (Universal DMG)
+  # Job 3: macOS Build (Native Tauri v2 Desktop)
   # -------------------------------------------------------------
   build-macos:
-    name: 🍏 macOS Build (Universal DMG)
+    name: 🍏 macOS Build (Tauri v2 Native)
     needs: init-release
     runs-on: macos-latest
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Setup Rust Toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown, x86_64-apple-darwin, aarch64-apple-darwin
-
-      - name: Install Dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Compile and Bundle Frontend & Electron
-        run: pnpm run build
-
-      - name: Build Both macOS Native Rust Addons (arm64 + x64)
-        run: |
-          cargo build -p guidegram-core --release --target aarch64-apple-darwin
-          cargo build -p guidegram-core --release --target x86_64-apple-darwin
-          mkdir -p native
-          cp target/aarch64-apple-darwin/release/libguidegram_core.dylib native/guidegram_core.darwin-arm64.node
-          cp target/x86_64-apple-darwin/release/libguidegram_core.dylib native/guidegram_core.darwin-x64.node
-
-      - name: Build macOS Universal DMG
-        run: pnpm exec electron-builder --mac dmg --universal --publish never
-
-      - name: Attach macOS Assets to Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
-          files: release/*.dmg
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  # -------------------------------------------------------------
-  # Job 4: Linux Build (AppImage & Standalone)
-  # -------------------------------------------------------------
-  build-linux:
-    name: 🐧 Linux Build (AppImage)
-    needs: init-release
-    runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -183,17 +123,75 @@ jobs:
       - name: Install Dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Compile and Bundle Frontend & Electron
-        run: pnpm run build
+      - name: Build WASM & Tauri v2 Frontend
+        run: |
+          node scripts/build-rust.mjs --wasm-only
+          pnpm run build:tauri-frontend
 
-      - name: Build Linux Standalone AppImage
-        run: pnpm exec electron-builder --linux AppImage --publish never
+      - name: Build Native Tauri v2 Desktop (macOS)
+        run: |
+          pnpm run build:tauri
+          mkdir -p release/tauri-macos
+          cp target/release/guidegram-tauri release/tauri-macos/guidegram-tauri
+          tar -czf release/Guidegram-Tauri-macOS.tar.gz -C release/tauri-macos .
+
+      - name: Attach macOS Assets to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
+          files: release/Guidegram-Tauri-macOS.tar.gz
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # -------------------------------------------------------------
+  # Job 4: Linux Build (Native Tauri v2 Desktop)
+  # -------------------------------------------------------------
+  build-linux:
+    name: 🐧 Linux Build (Tauri v2 Native)
+    needs: init-release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Install Tauri Linux Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - name: Install Dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build WASM & Tauri v2 Frontend
+        run: |
+          node scripts/build-rust.mjs --wasm-only
+          pnpm run build:tauri-frontend
+
+      - name: Build Native Tauri v2 Desktop (Linux)
+        run: |
+          pnpm run build:tauri
+          mkdir -p release/tauri-linux
+          cp target/release/guidegram-tauri release/tauri-linux/guidegram-tauri
+          tar -czf release/Guidegram-Tauri-Linux-x64.tar.gz -C release/tauri-linux .
 
       - name: Attach Linux Assets to Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
-          files: release/*.AppImage
+          files: release/Guidegram-Tauri-Linux-x64.tar.gz
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -288,7 +286,7 @@ jobs:
           - Timestamp: $(date -u +"%Y-%m-%dT%H:%M:%SZ")
           - Audit Status: Completed
           - Source Repository: ${{ github.repository }}
-          - Target Pipeline: Independent Platform Matrix
+          - Target Pipeline: Native Tauri v2 + Android Matrix
           EOF
 
       - name: Attach Security Reports to Release

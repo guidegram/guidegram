@@ -1,59 +1,63 @@
 <#
 .SYNOPSIS
-    Automated Release Packaging and Cryptographic Attestation for Guidegram.
+    Automated Release Packaging and Cryptographic Attestation for Guidegram (Native Tauri v2).
 .DESCRIPTION
-    Builds the production portable binary, compresses it into a clean portable archive,
+    Builds the native Tauri v2 Windows binary and frontend, packages it into a clean portable archive,
     and computes SHA256 and SHA512 checksums for GitHub Releases.
 #>
 
 [CmdletBinding()]
 param(
-    [string]$Version = "1.8.0",
+    [string]$Version = "3.0.0",
     [switch]$SkipBuild = $false
 )
 
 $ErrorActionPreference = "Stop"
 Write-Host "====================================================" -ForegroundColor Cyan
-Write-Host "  Guidegram Portable Release Packaging Pipeline     " -ForegroundColor Cyan
+Write-Host "  Guidegram Tauri v2 Release Packaging Pipeline     " -ForegroundColor Cyan
 Write-Host "  Version: $Version                                " -ForegroundColor Cyan
 Write-Host "====================================================" -ForegroundColor Cyan
 
 $RootDir = Get-Location
 $ReleaseDir = Join-Path $RootDir "release"
-$UnpackedDir = Join-Path $ReleaseDir "win-unpacked"
+$StagingDir = Join-Path $ReleaseDir "tauri-win-x64"
 $ArchiveName = "Guidegram-v$Version-Windows-x64-Portable.zip"
 $ArchivePath = Join-Path $ReleaseDir $ArchiveName
+$BinaryPath = Join-Path $RootDir "target\release\guidegram-tauri.exe"
 
 if (-not $SkipBuild) {
-    Write-Host "`n[1/4] Running TypeScript validation and Vite build..." -ForegroundColor Yellow
-    pnpm exec tsc --noEmit
+    Write-Host "`n[1/4] Building WASM engine and Tauri v2 frontend..." -ForegroundColor Yellow
+    node scripts/build-rust.mjs --wasm-only
     if ($LASTEXITCODE -ne 0) {
-        Write-Error "TypeScript check failed."
+        Write-Error "WASM build failed."
     }
-    pnpm run build
+    pnpm run build:tauri-frontend
     if ($LASTEXITCODE -ne 0) {
-        Write-Error "Vite build failed."
+        Write-Error "Tauri frontend build failed."
     }
 
-    Write-Host "`n[2/4] Packaging portable Windows x64 directory with electron-builder..." -ForegroundColor Yellow
-    pnpm exec electron-builder --win dir
+    Write-Host "`n[2/4] Building native Tauri v2 desktop binary (guidegram-tauri)..." -ForegroundColor Yellow
+    pnpm run build:tauri
     if ($LASTEXITCODE -ne 0) {
-        Write-Error "electron-builder packaging failed."
+        Write-Error "Tauri native Rust build failed."
     }
 } else {
     Write-Host "`n[SKIP] Skipping compilation step as requested." -ForegroundColor Gray
 }
 
-if (-not (Test-Path $UnpackedDir)) {
-    Write-Error "Unpacked directory not found at: $UnpackedDir"
+if (-not (Test-Path $BinaryPath)) {
+    Write-Error "Compiled Tauri binary not found at: $BinaryPath"
 }
+
+New-Item -ItemType Directory -Force -Path $StagingDir | Out-Null
+Copy-Item $BinaryPath (Join-Path $StagingDir "guidegram-tauri.exe") -Force
 
 Write-Host "`n[3/4] Creating standalone ZIP archive: $ArchiveName..." -ForegroundColor Yellow
 if (Test-Path $ArchivePath) {
     Remove-Item -Path $ArchivePath -Force
 }
 
-Compress-Archive -Path "$UnpackedDir\*" -DestinationPath $ArchivePath -CompressionLevel Optimal
+Compress-Archive -Path "$StagingDir\*" -DestinationPath $ArchivePath -CompressionLevel Optimal
 $ArchiveSizeMB = [math]::Round(((Get-Item $ArchivePath).Length / 1MB), 2)
 Write-Host "  -> Archive created: $ArchivePath ($ArchiveSizeMB MB)" -ForegroundColor Green
 

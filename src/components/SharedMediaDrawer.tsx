@@ -22,6 +22,7 @@ import { useI18n } from '../i18n'
 import type { SharedMediaItem, SharedMediaFilterType, DialogItem } from '../types/telegram'
 import { audioLifecycleGuard } from '../utils/audioLifecycleGuard'
 import { safeOpenExternalUrl } from '../utils/telegramLink'
+import { toPlatformMediaUrl } from '../platform/transport'
 
 interface SharedMediaDrawerProps {
   isOpen: boolean
@@ -241,9 +242,13 @@ export const SharedMediaDrawer: React.FC<SharedMediaDrawerProps> = ({
       const filePath = await window.guidegram.downloadMedia(chat.accountId, chat.id, item.id, false).catch(() => null)
       setDownloadingId(null)
       if (filePath) {
-        const mediaUrl = filePath.startsWith('http') || filePath.startsWith('guidegram-media://') || filePath.startsWith('blob:')
+        const mediaUrl = filePath.startsWith('http') || filePath.startsWith('blob:') || filePath.startsWith('data:')
           ? filePath
-          : `guidegram-media://${encodeURIComponent(filePath.replace(/\\/g, '/'))}`
+          : toPlatformMediaUrl(
+              filePath.startsWith('guidegram-media://')
+                ? filePath
+                : `guidegram-media://${encodeURIComponent(filePath.replace(/\\/g, '/'))}`
+            )
         const session = audioLifecycleGuard.playVoice({
           id: String(item.id),
           src: mediaUrl,

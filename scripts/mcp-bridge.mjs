@@ -105,13 +105,21 @@ async function findAndLaunchGuidegramHeadless() {
     }
   }
 
-  // 1.5 Check relative installation directory (e.g. <app>/resources/scripts/mcp-bridge.mjs)
+  // 1.5 Check relative installation directory and local Tauri target builds
   if (!exePath) {
     const candidatePaths = [
+      path.resolve(__dirname, '../../guidegram-tauri.exe'),
+      path.resolve(__dirname, '../guidegram-tauri.exe'),
+      path.resolve(__dirname, '../../guidegram-tauri'),
+      path.resolve(__dirname, '../guidegram-tauri'),
       path.resolve(__dirname, '../../Guidegram.exe'),
       path.resolve(__dirname, '../Guidegram.exe'),
       path.resolve(__dirname, '../../Guidegram'),
       path.resolve(__dirname, '../Guidegram'),
+      path.join(repoRoot, 'src-tauri', 'target', 'release', 'guidegram-tauri.exe'),
+      path.join(repoRoot, 'src-tauri', 'target', 'release', 'guidegram-tauri'),
+      path.join(repoRoot, 'target', 'release', 'guidegram-tauri.exe'),
+      path.join(repoRoot, 'target', 'release', 'guidegram-tauri'),
     ]
     for (const p of candidatePaths) {
       if (fs.existsSync(p)) {
@@ -123,7 +131,7 @@ async function findAndLaunchGuidegramHeadless() {
 
   // 2. Spawn process if executable found
   if (exePath) {
-    logDebug(`Spawning Guidegram executable: ${exePath} --headless`)
+    logDebug(`Spawning Guidegram Tauri executable: ${exePath} --headless`)
     const child = spawn(exePath, ['--headless'], {
       detached: true,
       stdio: 'ignore',
@@ -131,22 +139,10 @@ async function findAndLaunchGuidegramHeadless() {
     })
     child.unref()
   } else {
-    // 3. Fallback to local dev electron launcher using absolute repoRoot
-    const packageJsonPath = path.join(repoRoot, 'package.json')
-    if (fs.existsSync(packageJsonPath)) {
-      logDebug(`Starting Guidegram via npm dev in headless mode from ${repoRoot}...`)
-      const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm'
-      const child = spawn(npmCmd, ['run', 'dev', '--', '--headless'], {
-        cwd: repoRoot,
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true,
-        shell: true,
-      })
-      child.unref()
-    } else {
-      logDebug('Guidegram executable not found. Please ensure Guidegram desktop app is running.')
-    }
+    logDebug(
+      'Guidegram Tauri executable not found. Start the native desktop app (`pnpm exec cargo run --manifest-path src-tauri/Cargo.toml -- --headless` or launch Guidegram) and retry.'
+    )
+    return false
   }
 
   // Wait for server to become responsive (up to 15 seconds)

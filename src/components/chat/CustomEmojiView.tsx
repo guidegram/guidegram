@@ -69,7 +69,10 @@ export const CustomEmojiView = React.memo<{
   documentId: string
   fallback?: string
   className?: string
-}>(({ accountId, documentId, fallback, className = 'inline-block w-[1.25em] h-[1.25em] align-[-0.2em] object-contain mx-0.5 select-none' }) => {
+  compact?: boolean
+  renderer?: 'svg' | 'canvas'
+}>(({ accountId, documentId, fallback, className = 'inline-block w-[1.25em] h-[1.25em] align-[-0.2em] object-contain mx-0.5 select-none', compact = false, renderer }) => {
+  const effectiveRenderer = renderer ?? (compact ? 'canvas' : 'svg')
   const cacheKey = `${accountId}_${documentId}`
   const [payload, setPayload] = useState<CustomEmojiPayload | null>(() => getBoundedCustomEmojiCache(cacheKey) || null)
   const [hasError, setHasError] = useState(false)
@@ -145,7 +148,7 @@ export const CustomEmojiView = React.memo<{
           try {
             const loadedAnim = lottie.loadAnimation({
               container,
-              renderer: 'svg',
+              renderer: effectiveRenderer,
               loop: true,
               autoplay: true,
               animationData: cloneLottieData(lottieData),
@@ -183,7 +186,7 @@ export const CustomEmojiView = React.memo<{
         anim = null
       }
     }
-  }, [payload])
+  }, [payload, effectiveRenderer])
 
   const emojiTitle = fallback ? `${fallback} (ID: ${documentId})` : `Custom Emoji (ID: ${documentId})`
 

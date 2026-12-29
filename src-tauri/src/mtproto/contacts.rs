@@ -1,14 +1,18 @@
-use crate::models::{ContactItem, DialogItem};
+use crate::models::{ContactChangeEvent, ContactItem, DialogItem};
 use crate::mtproto::client_pool::MtprotoPool;
 use crate::mtproto::mappers::{
     chat_title, extract_stripped_thumb_from_chat_photo, extract_stripped_thumb_from_user_photo,
     format_user_name, map_user_status, peer_id_from_tl_peer, TlPeerLookup,
 };
-use crate::storage::dialogs_repo;
+use crate::storage::activity_repo::{self, UserSnapshot};
+use crate::storage::db::SqliteDb;
+use crate::storage::{config_repo, dialogs_repo};
 use grammers_tl_types as tl;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use tauri::Emitter;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -501,4 +505,289 @@ pub async fn get_common_chats(
         }
     }
     Ok(out)
+}
+
+pub fn diff_contact_snapshot(
+    pool: &MtprotoPool,
+    db: &SqliteDb,
+    account_id: &str,
+    contact: &ContactItem,
+    now_sec: i64,
+    auditor_enabled: bool,
+) -> Vec<ContactChangeEvent> {
+    if contact.id == account_id {
+        return Vec::new();
+    }
+    let full_name = format!(
+        "{} {}",
+        contact.first_name,
+        contact.last_name.as_deref().unwrap_or("")
+    )
+    .trim()
+    .to_string();
+    let prev = activity_repo::get_user_snapshot(db, account_id, &contact.id)
+        .ok()
+        .flatten();
+    let mut events = Vec::new();
+
+    if auditor_enabled {
+        if let Some(ref old_snap) = prev {
+            if !old_snap.name.is_empty() && !full_name.is_empty() && old_snap.name != full_name {
+                let excluded = pool
+                    .clock_tracker
+                    .record_and_check(db, account_id, &contact.id, &old_snap.name, &full_name)
+                    .unwrap_or(false);
+                if !excluded {
+                    events.push(ContactChangeEvent {
+                        id: format!("chg_name_{now_sec}_{}", contact.id),
+                        account_id: account_id.to_string(),
+                        user_id: contact.id.clone(),
+                        timestamp: now_sec,
+                        change_type: "name_change".to_string(),
+                        title: "Name Changed".to_string(),
+                        old_value: Some(old_snap.name.clone()),
+                        new_value: Some(full_name.clone()),
+                        user_name: Some(full_name.clone()),
+                        user_username: contact.username.clone(),
+                        user_avatar_url: contact.avatar_url.clone(),
+                        ..Default::default()
+                    });
+                }
+            }
+
+            let old_un = old_snap.username.as_deref().unwrap_or("").trim();
+            let new_un = contact.username.as_deref().unwrap_or("").trim();
+            if old_un != new_un && (!old_un.is_empty() || !new_un.is_empty()) {
+                events.push(ContactChangeEvent {
+                    id: format!("chg_uname_{now_sec}_{}", contact.id),
+                    account_id: account_id.to_string(),
+                    user_id: contact.id.clone(),
+                    timestamp: now_sec,
+                    change_type: "username_change".to_string(),
+                    title: "Username Changed".to_string(),
+                    old_value: if old_un.is_empty() {
+                        None
+                    } else {
+                        Some(old_un.to_string())
+                    },
+                    new_value: if new_un.is_empty() {
+                        None
+                    } else {
+                        Some(new_un.to_string())
+                    },
+                    user_name: if full_name.is_empty() {
+                        None
+                    } else {
+                        Some(full_name.clone())
+                    },
+                    user_username: contact.username.clone(),
+                    user_avatar_url: contact.avatar_url.clone(),
+                    ..Default::default()
+                });
+            }
+
+            let old_ph = old_snap.phone.as_deref().unwrap_or("").trim();
+            let new_ph = contact.phone.as_deref().unwrap_or("").trim();
+            if old_ph != new_ph && !old_ph.is_empty() && !new_ph.is_empty() {
+                events.push(ContactChangeEvent {
+                    id: format!("chg_phone_{now_sec}_{}", contact.id),
+                    account_id: account_id.to_string(),
+                    user_id: contact.id.clone(),
+                    timestamp: now_sec,
+                    change_type: "phone_change".to_string(),
+                    title: "Phone Changed".to_string(),
+                    old_value: Some(old_ph.to_string()),
+                    new_value: Some(new_ph.to_string()),
+                    user_name: if full_name.is_empty() {
+                        None
+                    } else {
+                        Some(full_name.clone())
+                    },
+                    user_username: contact.username.clone(),
+                    user_avatar_url: contact.avatar_url.clone(),
+                    ..Default::default()
+                });
+            }
+        }
+    }
+
+    for ev in &events {
+        let _ = activity_repo::record_contact_change(db, account_id, ev);
+    }
+
+    let snap = UserSnapshot {
+        id: contact.id.clone(),
+        name: if full_name.is_empty() {
+            prev.as_ref().map(|p| p.name.clone()).unwrap_or_default()
+        } else {
+            full_name
+        },
+        username: contact.username.clone(),
+        phone: contact
+            .phone
+            .clone()
+            .or_else(|| prev.as_ref().and_then(|p| p.phone.clone())),
+        avatar_url: contact
+            .avatar_url
+            .clone()
+            .or_else(|| prev.as_ref().and_then(|p| p.avatar_url.clone())),
+        is_contact: Some(true),
+        updated_at: now_sec,
+        ..prev.unwrap_or_default()
+    };
+    let _ = activity_repo::upsert_user_snapshot(db, account_id, &snap);
+    events
+}
+
+pub async fn sync_contacts_audit(
+    pool: &MtprotoPool,
+    db: &Arc<SqliteDb>,
+    app: &tauri::AppHandle,
+    account_id: &str,
+) -> Result<Value, String> {
+    if let Some(info) = pool.get_account_info(account_id) {
+        if info.is_bot.unwrap_or(false) {
+            return Ok(json!({
+                "ok": true,
+                "totalContacts": 0,
+                "newEventsCount": 0,
+                "events": [],
+            }));
+        }
+    }
+
+    let contacts = get_contacts(pool, account_id).await?;
+    let cfg = config_repo::get_config(db).unwrap_or_default();
+    let auditor_enabled = cfg.profile_change_auditor_enabled.unwrap_or(true);
+    let ignored = cfg.ignored_user_tracking_ids.unwrap_or_default();
+    let now_sec = chrono::Utc::now().timestamp();
+
+    let mut new_events: Vec<ContactChangeEvent> = Vec::new();
+    let mut contact_names: HashMap<String, String> = HashMap::with_capacity(contacts.len());
+    for c in &contacts {
+        let full_name = format!(
+            "{} {}",
+            c.first_name,
+            c.last_name.as_deref().unwrap_or("")
+        )
+        .trim()
+        .to_string();
+        if !full_name.is_empty() {
+            contact_names.insert(c.id.clone(), full_name);
+        } else if let Some(ref un) = c.username {
+            contact_names.insert(c.id.clone(), format!("@{un}"));
+        }
+
+        if ignored.iter().any(|id| id == &c.id) {
+            continue;
+        }
+
+        let detected = diff_contact_snapshot(pool, db, account_id, c, now_sec, auditor_enabled);
+        for ev in detected {
+            let _ = app.emit(
+                "telegram:contact-change-detected",
+                json!({ "accountId": account_id, "event": ev }),
+            );
+            new_events.push(ev);
+        }
+    }
+
+    if let Ok(mut cached_dialogs) = dialogs_repo::get_cached_dialogs(db, account_id, None) {
+        let mut modified = Vec::new();
+        for dlg in &mut cached_dialogs {
+            if let Some(cname) = contact_names.get(&dlg.id) {
+                let mut changed = false;
+                if dlg.is_contact != Some(true) {
+                    dlg.is_contact = Some(true);
+                    changed = true;
+                }
+                if dlg.title.is_empty()
+                    || dlg.title.starts_with("User ")
+                    || dlg.title.starts_with("Chat ")
+                    || dlg.title.starts_with("کاربر ")
+                {
+                    dlg.title = cname.clone();
+                    changed = true;
+                }
+                if changed {
+                    modified.push(dlg.clone());
+                }
+            }
+        }
+        if !modified.is_empty() {
+            let _ = dialogs_repo::upsert_dialogs(db, account_id, &modified);
+            let _ = app.emit(
+                "telegram:dialogs-updated",
+                json!({ "accountId": account_id, "dialogs": cached_dialogs }),
+            );
+        }
+    }
+
+    Ok(json!({
+        "ok": true,
+        "totalContacts": contacts.len(),
+        "newEventsCount": new_events.len(),
+        "events": new_events,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{AccountInfo, AccountStatus};
+    use crate::net::proxy::ProxyManager;
+    use crate::net::warp::WarpManager;
+    use crate::security::ipc_guard::IpcSecurityFilter;
+    use crate::storage::activity_repo::ClockExclusionTracker;
+    use crate::storage::locator::DataPaths;
+
+    #[test]
+    fn test_diff_contact_snapshot_detects_name_and_username_changes() {
+        let db = Arc::new(SqliteDb::open_in_memory().unwrap());
+        config_repo::upsert_account(
+            &db,
+            &AccountInfo {
+                id: "1001".to_string(),
+                first_name: "Tester".to_string(),
+                status: AccountStatus::Connected,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let paths = DataPaths::from_data_dir(std::env::temp_dir().join("guidegram_contacts_test"));
+        let pool = MtprotoPool::new(
+            Arc::clone(&db),
+            paths,
+            Arc::new(ProxyManager::new()),
+            Arc::new(WarpManager::new()),
+            Arc::new(IpcSecurityFilter::new()),
+            Arc::new(ClockExclusionTracker::new()),
+        );
+
+        let initial = ContactItem {
+            id: "2002".to_string(),
+            first_name: "Alice".to_string(),
+            last_name: Some("Smith".to_string()),
+            username: Some("alice_old".to_string()),
+            phone: Some("+123456789".to_string()),
+            ..Default::default()
+        };
+        assert!(diff_contact_snapshot(&pool, &db, "1001", &initial, 1000, true).is_empty());
+
+        let updated = ContactItem {
+            id: "2002".to_string(),
+            first_name: "Alice".to_string(),
+            last_name: Some("Johnson".to_string()),
+            username: Some("alice_new".to_string()),
+            phone: Some("+123456789".to_string()),
+            ..Default::default()
+        };
+        let events = diff_contact_snapshot(&pool, &db, "1001", &updated, 2000, true);
+        assert_eq!(events.len(), 2);
+        assert!(events.iter().any(|e| e.change_type == "name_change"));
+        assert!(events.iter().any(|e| e.change_type == "username_change"));
+
+        let stored = activity_repo::get_contact_changes(&db, "1001", None, None, 50).unwrap();
+        assert_eq!(stored.len(), 2);
+    }
 }

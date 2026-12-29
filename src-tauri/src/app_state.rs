@@ -13,15 +13,13 @@ use crate::security::safe_fs::StorageGuardrails;
 use crate::services::link_preview::{self, WebPagePreview};
 use crate::services::notifications::NotificationHub;
 use crate::services::updater::UpdateManager;
-use crate::storage::activity_repo::{self, ClockExclusionTracker};
-use crate::storage::config_repo;
-use crate::storage::db::SqliteDb;
-use crate::storage::locator::{self, DataPaths};
+use crate::storage::{activity_repo::{self, ClockExclusionTracker}, config_repo, db::SqliteDb, kv_repo, locator::{self, DataPaths}};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use tauri::async_runtime::JoinHandle;
@@ -29,6 +27,12 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Mutex as TokioMutex;
 
 const MAX_IN_MEMORY_LOGS: usize = 1000;
+const MAX_GUIDEGRAM_LOG_BYTES: u64 = 5 * 1024 * 1024;
+const MAX_ERROR_LOG_BYTES: u64 = 2 * 1024 * 1024;
+const RSS_WARNING_MB: f64 = 420.0;
+const RSS_ELEVATED_MB: f64 = 520.0;
+const RSS_CRITICAL_MB: f64 = 680.0;
+const IDEMPOTENCY_TTL_MS: i64 = 5 * 60 * 1000;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -38,6 +42,60 @@ pub struct DragDropTelemetry {
     pub executable_extensions_blocked: u64,
     pub dangerous_uris_blocked: u64,
     pub path_traversals_blocked: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PowerLifecycleTelemetry {
+    pub total_suspends: u64,
+    pub total_resumes: u64,
+    pub total_locks: u64,
+    pub total_unlocks: u64,
+    pub is_suspended: bool,
+    pub last_suspend_timestamp: Option<i64>,
+    pub last_resume_timestamp: Option<i64>,
+    pub last_sleep_duration_ms: u64,
+    pub zombie_sockets_torn_down: u64,
+    pub proxy_pings_conducted: u64,
+    pub reconnect_waves_triggered: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OfflineQueueEntry {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub task_type: String,
+    pub account_id: String,
+    pub payload: Value,
+    pub attempts: u32,
+    pub max_attempts: u32,
+    pub created_at: i64,
+    pub next_attempt_at: i64,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct MemoryPressureState {
+    pub pressure_events_count: u64,
+    pub elevated_evictions_count: u64,
+    pub critical_evictions_count: u64,
+    pub last_eviction_timestamp: Option<i64>,
+    pub last_pressure_level: String,
+}
+
+impl Default for MemoryPressureState {
+    fn default() -> Self {
+        Self {
+            pressure_events_count: 0,
+            elevated_evictions_count: 0,
+            critical_evictions_count: 0,
+            last_eviction_timestamp: None,
+            last_pressure_level: "normal".to_string(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -91,6 +149,19 @@ pub struct AppRuntime {
     pub ephemeral_media: Mutex<HashMap<String, EphemeralMediaEntry>>,
     pub tracked_users: Mutex<HashSet<String>>,
     pub renderer_logs: Mutex<VecDeque<String>>,
+    pub log_file_lock: Mutex<()>,
+    pub memory_pressure_state: Mutex<MemoryPressureState>,
+    pub memory_evicting: AtomicBool,
+    pub power_telemetry: Mutex<PowerLifecycleTelemetry>,
+    pub vault_reads: AtomicU64,
+    pub vault_writes: AtomicU64,
+    pub vault_purges: AtomicU64,
+    pub isolation_violations_blocked: AtomicU64,
+    pub offline_queue: Mutex<Vec<OfflineQueueEntry>>,
+    pub offline_flushing: AtomicBool,
+    pub idempotency_cache: Mutex<HashMap<String, i64>>,
+    pub integrity_report: Mutex<Value>,
+    pub pending_deep_link: Mutex<Option<Value>>,
 }
 
 impl AppRuntime {
@@ -178,6 +249,25 @@ impl AppRuntime {
             ephemeral_media: Mutex::new(HashMap::new()),
             tracked_users: Mutex::new(HashSet::new()),
             renderer_logs: Mutex::new(VecDeque::with_capacity(256)),
+            log_file_lock: Mutex::new(()),
+            memory_pressure_state: Mutex::new(MemoryPressureState::default()),
+            memory_evicting: AtomicBool::new(false),
+            power_telemetry: Mutex::new(PowerLifecycleTelemetry::default()),
+            vault_reads: AtomicU64::new(0),
+            vault_writes: AtomicU64::new(0),
+            vault_purges: AtomicU64::new(0),
+            isolation_violations_blocked: AtomicU64::new(0),
+            offline_queue: Mutex::new(Vec::new()),
+            offline_flushing: AtomicBool::new(false),
+            idempotency_cache: Mutex::new(HashMap::new()),
+            integrity_report: Mutex::new(json!({
+                "isTampered": false,
+                "reasons": [],
+                "inspectedFlags": [],
+                "detectedEnvThreats": [],
+                "timestamp": chrono::Utc::now().timestamp_millis(),
+            })),
+            pending_deep_link: Mutex::new(None),
         })
     }
 
@@ -191,6 +281,14 @@ impl AppRuntime {
     }
 
     pub fn push_log(&self, line: &str) {
+        self.append_log_internal(line, false);
+    }
+
+    pub fn push_error_log(&self, line: &str) {
+        self.append_log_internal(line, true);
+    }
+
+    fn append_log_internal(&self, line: &str, is_error: bool) {
         let sanitized = self.ipc_filter.sanitize_error(line, false);
         let entry = format!(
             "[{}] {}",
@@ -201,8 +299,479 @@ impl AppRuntime {
             if logs.len() >= MAX_IN_MEMORY_LOGS {
                 logs.pop_front();
             }
-            logs.push_back(entry);
+            logs.push_back(entry.clone());
         }
+
+        let log_dir = self.paths.data_dir.join("logs");
+        let _guard = self.log_file_lock.lock();
+        if std::fs::create_dir_all(&log_dir).is_ok() {
+            let main_log = log_dir.join("guidegram.log");
+            append_rotated_log(&main_log, &entry, MAX_GUIDEGRAM_LOG_BYTES);
+            if is_error {
+                let err_log = log_dir.join("error.log");
+                append_rotated_log(&err_log, &entry, MAX_ERROR_LOG_BYTES);
+            }
+        }
+    }
+
+    pub fn read_recent_logs(&self, limit: usize) -> Value {
+        let effective_limit = if limit == 0 { 200 } else { limit.min(5000) };
+        let log_path = self.paths.data_dir.join("logs").join("guidegram.log");
+        let content = if log_path.is_file() {
+            if let Ok(raw) = std::fs::read_to_string(&log_path) {
+                let lines: Vec<&str> = raw.lines().collect();
+                let start = lines.len().saturating_sub(effective_limit);
+                lines[start..].join("\n")
+            } else {
+                String::new()
+            }
+        } else {
+            self.renderer_logs
+                .lock()
+                .map(|q| {
+                    let start = q.len().saturating_sub(effective_limit);
+                    q.iter().skip(start).cloned().collect::<Vec<_>>().join("\n")
+                })
+                .unwrap_or_default()
+        };
+        json!({
+            "logPath": log_path.to_string_lossy(),
+            "content": content,
+        })
+    }
+
+    pub fn set_integrity_report(&self, report: Value) {
+        if let Ok(mut guard) = self.integrity_report.lock() {
+            *guard = report;
+        }
+    }
+
+    pub fn get_integrity_report(&self) -> Value {
+        self.integrity_report
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| {
+                json!({
+                    "isTampered": false,
+                    "reasons": [],
+                    "inspectedFlags": [],
+                    "detectedEnvThreats": [],
+                    "timestamp": chrono::Utc::now().timestamp_millis(),
+                })
+            })
+    }
+
+    pub fn set_pending_deep_link(&self, payload: Option<Value>) {
+        if let Ok(mut guard) = self.pending_deep_link.lock() {
+            *guard = payload;
+        }
+    }
+
+    pub fn take_pending_deep_link(&self) -> Option<Value> {
+        self.pending_deep_link
+            .lock()
+            .ok()
+            .and_then(|mut g| g.take())
+    }
+
+    pub fn record_vault_read(&self) {
+        self.vault_reads.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_vault_write(&self) {
+        self.vault_writes.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_vault_purge(&self) {
+        self.vault_purges.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_isolation_violation(&self) {
+        self.isolation_violations_blocked
+            .fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn get_account_vault_telemetry(&self) -> Value {
+        let count = config_repo::list_accounts(&self.db)
+            .map(|a| a.len())
+            .unwrap_or(0);
+        self.vault_reads.fetch_add(1, Ordering::Relaxed);
+        json!({
+            "vaultBackend": "sqlite-wal",
+            "accountsCount": count,
+            "activeAccountCount": count,
+            "totalReads": self.vault_reads.load(Ordering::Relaxed),
+            "totalWrites": self.vault_writes.load(Ordering::Relaxed),
+            "totalPurges": self.vault_purges.load(Ordering::Relaxed),
+            "isolationViolationsBlocked": self.isolation_violations_blocked.load(Ordering::Relaxed),
+        })
+    }
+
+    pub fn check_or_insert_idempotency(&self, key: &str) -> bool {
+        let clean = key.trim();
+        if clean.is_empty() {
+            return true;
+        }
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        if let Ok(mut guard) = self.idempotency_cache.lock() {
+            if guard.len() > 2048 {
+                guard.retain(|_, exp| *exp > now_ms);
+            }
+            if let Some(&expires_at) = guard.get(clean) {
+                if expires_at > now_ms {
+                    return false;
+                }
+            }
+            guard.insert(clean.to_string(), now_ms + IDEMPOTENCY_TTL_MS);
+        }
+        true
+    }
+
+    pub fn enqueue_offline_task(&self, task_type: &str, account_id: &str, payload: Value) -> String {
+        let now = chrono::Utc::now().timestamp_millis();
+        let id = format!(
+            "off_{}_{}",
+            now,
+            rand::random::<u32>()
+        );
+        let entry = OfflineQueueEntry {
+            id: id.clone(),
+            task_type: task_type.to_string(),
+            account_id: account_id.to_string(),
+            payload,
+            attempts: 0,
+            max_attempts: 5,
+            created_at: now,
+            next_attempt_at: now,
+            status: "queued".to_string(),
+            last_error: None,
+        };
+        if let Ok(mut q) = self.offline_queue.lock() {
+            q.push(entry);
+        }
+        id
+    }
+
+    pub fn get_offline_stats(&self) -> Value {
+        let pending_count = self
+            .offline_queue
+            .lock()
+            .map(|q| q.iter().filter(|e| e.status == "queued" || e.status == "processing").count())
+            .unwrap_or(0);
+        let dead_count = kv_repo::kv_get(&self.db, "offline_dead_letters")
+            .ok()
+            .flatten()
+            .and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok())
+            .map(|v| v.len())
+            .unwrap_or(0);
+        let is_online = !self.power_suspended.load(Ordering::Relaxed)
+            && !self.mtproto_pool.list_connected_accounts().is_empty();
+        json!({
+            "pendingCount": pending_count,
+            "deadLetterCount": dead_count,
+            "isOnline": is_online,
+            "flushing": self.offline_flushing.load(Ordering::Relaxed),
+        })
+    }
+
+    pub fn retry_dead_letter(&self, id: &str) -> bool {
+        let mut items = kv_repo::kv_get(&self.db, "offline_dead_letters")
+            .ok()
+            .flatten()
+            .and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok())
+            .unwrap_or_default();
+        let mut found_item: Option<Value> = None;
+        items.retain(|v| {
+            if found_item.is_none() && v.get("id").and_then(|x| x.as_str()) == Some(id) {
+                found_item = Some(v.clone());
+                false
+            } else {
+                true
+            }
+        });
+        let Some(item) = found_item else {
+            return false;
+        };
+
+        let _ = kv_repo::kv_set(
+            &self.db,
+            "offline_dead_letters",
+            &serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string()),
+        );
+
+        let now = chrono::Utc::now().timestamp_millis();
+        let task_type = item
+            .get("type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("send-message")
+            .to_string();
+        let account_id = item
+            .get("accountId")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let payload = item.get("payload").cloned().unwrap_or_else(|| json!({}));
+
+        if let Ok(mut q) = self.offline_queue.lock() {
+            q.push(OfflineQueueEntry {
+                id: id.to_string(),
+                task_type,
+                account_id,
+                payload,
+                attempts: 0,
+                max_attempts: 5,
+                created_at: now,
+                next_attempt_at: now,
+                status: "queued".to_string(),
+                last_error: None,
+            });
+        }
+        true
+    }
+
+    pub fn evaluate_memory_pressure(&self, app: Option<&AppHandle>) -> Value {
+        let rss_mb = query_process_rss_mb();
+        let level = classify_rss_level(rss_mb);
+        let now_ms = chrono::Utc::now().timestamp_millis();
+
+        if let Ok(mut st) = self.memory_pressure_state.lock() {
+            st.last_pressure_level = level.to_string();
+            if level != "normal" {
+                st.pressure_events_count += 1;
+            }
+        }
+
+        if (level == "elevated" || level == "critical")
+            && self
+                .memory_evicting
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+        {
+            self.trim_in_memory_buffers(if level == "critical" { 200 } else { 500 });
+            if let Ok(mut st) = self.memory_pressure_state.lock() {
+                if level == "critical" {
+                    st.critical_evictions_count += 1;
+                } else {
+                    st.elevated_evictions_count += 1;
+                }
+                st.last_eviction_timestamp = Some(now_ms);
+            }
+            if let Some(handle) = app {
+                let reason = if level == "critical" {
+                    "critical-pressure"
+                } else {
+                    "elevated-pressure"
+                };
+                let _ = handle.emit("system:memory-trim", json!({ "reason": reason }));
+            }
+            self.memory_evicting.store(false, Ordering::SeqCst);
+        }
+
+        self.get_memory_pressure_telemetry()
+    }
+
+    pub fn get_memory_pressure_telemetry(&self) -> Value {
+        let rss_mb = query_process_rss_mb();
+        let live_level = classify_rss_level(rss_mb);
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let st = self
+            .memory_pressure_state
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        json!({
+            "pressureLevel": live_level,
+            "pressureEventsCount": st.pressure_events_count,
+            "elevatedEvictionsCount": st.elevated_evictions_count,
+            "criticalEvictionsCount": st.critical_evictions_count,
+            "lastEvictionTimestamp": st.last_eviction_timestamp,
+            "lastPressureLevel": st.last_pressure_level,
+            "currentUsage": {
+                "rssMb": rss_mb,
+                "level": live_level,
+                "timestamp": now_ms,
+            },
+            "nativeShell": "tauri-v2",
+        })
+    }
+
+    pub fn force_memory_cleanup(&self, app: Option<&AppHandle>) -> Value {
+        let trimmed = self.trim_in_memory_buffers(200);
+        let _ = self.db.checkpoint_wal_passive();
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        if let Ok(mut st) = self.memory_pressure_state.lock() {
+            st.critical_evictions_count += 1;
+            st.last_eviction_timestamp = Some(now_ms);
+        }
+        if let Some(handle) = app {
+            let _ = handle.emit("system:memory-trim", json!({ "reason": "force-cleanup" }));
+        }
+        json!({
+            "ok": true,
+            "trimmedEntries": trimmed,
+            "rssMb": query_process_rss_mb(),
+        })
+    }
+
+    fn trim_in_memory_buffers(&self, keep_logs: usize) -> usize {
+        let mut trimmed = 0usize;
+        if let Ok(mut logs) = self.renderer_logs.lock() {
+            while logs.len() > keep_logs {
+                logs.pop_front();
+                trimmed += 1;
+            }
+        }
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        if let Ok(mut cache) = self.idempotency_cache.lock() {
+            let before = cache.len();
+            cache.retain(|_, exp| *exp > now_ms);
+            trimmed += before.saturating_sub(cache.len());
+        }
+        let expired_tokens: Vec<String> = self
+            .ephemeral_media
+            .lock()
+            .map(|g| {
+                g.iter()
+                    .filter(|(_, e)| e.expires_at <= now_ms)
+                    .map(|(k, _)| k.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for tok in expired_tokens {
+            if self.purge_ephemeral_media(&tok) {
+                trimmed += 1;
+            }
+        }
+        trimmed
+    }
+
+    pub fn handle_power_suspend(&self, app: Option<&AppHandle>) -> Value {
+        self.power_suspended.store(true, Ordering::SeqCst);
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let _ = self.db.checkpoint_wal_passive();
+
+        if let Ok(mut pt) = self.power_telemetry.lock() {
+            pt.total_suspends += 1;
+            pt.is_suspended = true;
+            pt.last_suspend_timestamp = Some(now_ms);
+        }
+        if let Ok(mut info) = self.last_resume_info.lock() {
+            if let Some(obj) = info.as_object_mut() {
+                obj.insert("suspended".to_string(), Value::Bool(true));
+                obj.insert("lastSuspendAt".to_string(), Value::Number(now_ms.into()));
+            }
+        }
+        if let Some(handle) = app {
+            let _ = handle.emit(
+                "system:power-suspended",
+                json!({ "suspendedAt": now_ms }),
+            );
+        }
+        json!({ "ok": true, "suspendedAt": now_ms })
+    }
+
+    pub async fn handle_power_resume(
+        &self,
+        app: Option<&AppHandle>,
+        sleep_duration_override_ms: Option<u64>,
+    ) -> Value {
+        self.power_suspended.store(false, Ordering::SeqCst);
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        self.doh_resolver.clear_cache();
+
+        let active_proxies: Vec<ProxyConfig> = config_repo::get_config(&self.db)
+            .map(|c| c.proxies.into_iter().filter(|p| p.enabled).collect())
+            .unwrap_or_default();
+        let mut pings = 0u64;
+        if !active_proxies.is_empty() {
+            let _ = crate::net::proxy::ProxyManager::benchmark_proxies(&active_proxies).await;
+            pings = active_proxies.len() as u64;
+        }
+
+        let connected_count = self.mtproto_pool.list_connected_accounts().len() as u64;
+        let pool_recon = Arc::clone(&self.mtproto_pool);
+        tauri::async_runtime::spawn(async move {
+            let _ = pool_recon.initialize_all_accounts().await;
+        });
+
+        let sleep_ms = {
+            let mut pt = self
+                .power_telemetry
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let computed = sleep_duration_override_ms.unwrap_or_else(|| {
+                pt.last_suspend_timestamp
+                    .map(|s| (now_ms - s).max(0) as u64)
+                    .unwrap_or(0)
+            });
+            pt.total_resumes += 1;
+            pt.is_suspended = false;
+            pt.last_resume_timestamp = Some(now_ms);
+            pt.last_sleep_duration_ms = computed;
+            pt.zombie_sockets_torn_down += connected_count;
+            pt.proxy_pings_conducted += pings;
+            pt.reconnect_waves_triggered += 1;
+            computed
+        };
+
+        if let Ok(mut info) = self.last_resume_info.lock() {
+            if let Some(obj) = info.as_object_mut() {
+                let prev_count = obj
+                    .get("resumeCount")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                obj.insert("suspended".to_string(), Value::Bool(false));
+                obj.insert("resumeCount".to_string(), Value::Number((prev_count + 1).into()));
+                obj.insert("lastResumeAt".to_string(), Value::Number(now_ms.into()));
+                obj.insert("lastSleepDurationMs".to_string(), Value::Number(sleep_ms.into()));
+            }
+        }
+
+        if let Some(handle) = app {
+            let _ = handle.emit(
+                "system:power-resumed",
+                json!({
+                    "resumedAt": now_ms,
+                    "sleepDurationMs": sleep_ms,
+                }),
+            );
+        }
+
+        self.get_power_lifecycle_telemetry()
+    }
+
+    pub fn get_power_lifecycle_telemetry(&self) -> Value {
+        let pt = self
+            .power_telemetry
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        let legacy = self
+            .last_resume_info
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| json!({}));
+        let resume_count = legacy
+            .get("resumeCount")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(pt.total_resumes);
+        json!({
+            "totalSuspends": pt.total_suspends,
+            "totalResumes": pt.total_resumes,
+            "totalLocks": pt.total_locks,
+            "totalUnlocks": pt.total_unlocks,
+            "isSuspended": pt.is_suspended,
+            "lastSuspendTimestamp": pt.last_suspend_timestamp,
+            "lastResumeTimestamp": pt.last_resume_timestamp,
+            "lastSleepDurationMs": pt.last_sleep_duration_ms,
+            "zombieSocketsTornDown": pt.zombie_sockets_torn_down,
+            "proxyPingsConducted": pt.proxy_pings_conducted,
+            "reconnectWavesTriggered": pt.reconnect_waves_triggered,
+            "suspended": pt.is_suspended,
+            "resumeCount": resume_count,
+            "lastSuspendAt": pt.last_suspend_timestamp,
+            "lastResumeAt": pt.last_resume_timestamp,
+        })
     }
 
     pub fn start_background_services(self: &Arc<Self>, app: AppHandle) {
@@ -360,6 +929,21 @@ impl AppRuntime {
         });
         self.push_background_task(backup_handle);
 
+        //    f) Periodic OS memory-pressure monitor (30s interval)
+        let rt_mem = Arc::clone(self);
+        let app_mem = app.clone();
+        let mem_handle = tauri::async_runtime::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(30));
+            loop {
+                interval.tick().await;
+                if rt_mem.is_quitting.load(Ordering::Relaxed) {
+                    break;
+                }
+                let _ = rt_mem.evaluate_memory_pressure(Some(&app_mem));
+            }
+        });
+        self.push_background_task(mem_handle);
+
         // 4. Emit update_completed marker if present
         let marker_path = self.paths.temp_dir.join("update_completed.json");
         if marker_path.exists() {
@@ -509,6 +1093,93 @@ pub fn shred_and_unlink(path: &std::path::Path) {
     let _ = std::fs::remove_file(path);
 }
 
+fn append_rotated_log(path: &std::path::Path, entry: &str, max_bytes: u64) {
+    if let Ok(meta) = std::fs::metadata(path) {
+        if meta.len() > max_bytes {
+            let old_path = path.with_extension("log.old");
+            let _ = std::fs::remove_file(&old_path);
+            let _ = std::fs::rename(path, &old_path);
+        }
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(f, "{entry}");
+    }
+}
+
+fn classify_rss_level(rss_mb: f64) -> &'static str {
+    if rss_mb >= RSS_CRITICAL_MB {
+        "critical"
+    } else if rss_mb >= RSS_ELEVATED_MB {
+        "elevated"
+    } else if rss_mb >= RSS_WARNING_MB {
+        "warning"
+    } else {
+        "normal"
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub fn query_process_rss_mb() -> f64 {
+    #[repr(C)]
+    #[allow(non_snake_case)]
+    struct ProcessMemoryCounters {
+        cb: u32,
+        PageFaultCount: u32,
+        PeakWorkingSetSize: usize,
+        WorkingSetSize: usize,
+        QuotaPeakPagedPoolUsage: usize,
+        QuotaPagedPoolUsage: usize,
+        QuotaPeakNonPagedPoolUsage: usize,
+        QuotaNonPagedPoolUsage: usize,
+        PagefileUsage: usize,
+        PeakPagefileUsage: usize,
+    }
+
+    extern "system" {
+        fn GetCurrentProcess() -> *mut core::ffi::c_void;
+        fn K32GetProcessMemoryInfo(
+            process: *mut core::ffi::c_void,
+            ppsmem_counters: *mut ProcessMemoryCounters,
+            cb: u32,
+        ) -> i32;
+    }
+
+    let mut pmc = std::mem::MaybeUninit::<ProcessMemoryCounters>::zeroed();
+    let cb = std::mem::size_of::<ProcessMemoryCounters>() as u32;
+    unsafe {
+        (*pmc.as_mut_ptr()).cb = cb;
+        let handle = GetCurrentProcess();
+        if K32GetProcessMemoryInfo(handle, pmc.as_mut_ptr(), cb) != 0 {
+            let counters = pmc.assume_init();
+            let mb = (counters.WorkingSetSize as f64) / (1024.0 * 1024.0);
+            return (mb * 100.0).round() / 100.0;
+        }
+    }
+    0.0
+}
+
+#[cfg(all(not(target_os = "windows"), target_os = "linux"))]
+pub fn query_process_rss_mb() -> f64 {
+    if let Ok(statm) = std::fs::read_to_string("/proc/self/statm") {
+        if let Some(pages_str) = statm.split_whitespace().nth(1) {
+            if let Ok(pages) = pages_str.parse::<u64>() {
+                let mb = (pages as f64 * 4096.0) / (1024.0 * 1024.0);
+                return (mb * 100.0).round() / 100.0;
+            }
+        }
+    }
+    0.0
+}
+
+#[cfg(all(not(target_os = "windows"), not(target_os = "linux")))]
+pub fn query_process_rss_mb() -> f64 {
+    0.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -535,6 +1206,32 @@ mod tests {
         assert!(rt.purge_ephemeral_media("tok_1"));
         assert!(!secret_file.exists());
         assert!(!rt.purge_ephemeral_media("tok_1"));
+
+        // Disk log & read_recent_logs
+        rt.push_log("hello disk log");
+        rt.push_error_log("error disk log");
+        let logs = rt.read_recent_logs(20);
+        assert!(logs["content"].as_str().unwrap().contains("hello disk log"));
+        assert!(dir.join("logs").join("guidegram.log").is_file());
+        assert!(dir.join("logs").join("error.log").is_file());
+
+        // Memory pressure & force cleanup
+        let mem = rt.get_memory_pressure_telemetry();
+        assert_eq!(mem["nativeShell"], "tauri-v2");
+        assert!(mem["currentUsage"]["rssMb"].as_f64().is_some());
+        let cleaned = rt.force_memory_cleanup(None);
+        assert_eq!(cleaned["ok"], true);
+
+        // Power lifecycle & vault telemetry & idempotency
+        let susp = rt.handle_power_suspend(None);
+        assert_eq!(susp["ok"], true);
+        let res = rt.handle_power_resume(None, Some(1500)).await;
+        assert_eq!(res["totalSuspends"], 1);
+        assert_eq!(res["totalResumes"], 1);
+        assert_eq!(res["lastSleepDurationMs"], 1500);
+        assert!(rt.check_or_insert_idempotency("msg_key_1"));
+        assert!(!rt.check_or_insert_idempotency("msg_key_1"));
+        assert_eq!(rt.get_account_vault_telemetry()["vaultBackend"], "sqlite-wal");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

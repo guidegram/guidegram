@@ -1,4 +1,4 @@
-import type { GuidegramAPI } from '../../electron/preload'
+import type { GuidegramAPI } from '../platform/api'
 import type {
   AccountInfo,
   DialogItem,
@@ -143,7 +143,7 @@ import type {
   AccountOnlineTimelineData,
   PreparedExportResult,
   ExportedAccountPayload,
-} from '../../electron/telegram/types'
+} from './telegramTypes'
 
 declare global {
   interface Window {

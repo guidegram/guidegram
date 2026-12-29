@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { useI18n } from '../i18n'
 import type { StoryPrivacy } from '../types/telegram'
+import { toPlatformMediaUrl } from '../platform/transport'
 
 interface StoryComposerModalProps {
   isOpen: boolean
@@ -35,7 +36,7 @@ const VIDEO_MEDIA = /\.(mp4|mov|m4v|webm)$/i
 const MAX_VIDEO_SECONDS = 60
 
 const toMediaUrl = (filePath: string) =>
-  `guidegram-media://local/?path=${encodeURIComponent(filePath)}`
+  toPlatformMediaUrl(`guidegram-media://local/?path=${encodeURIComponent(filePath)}`)
 
 export const StoryComposerModal: React.FC<StoryComposerModalProps> = ({
   isOpen,

@@ -16,9 +16,7 @@ fn main() {
     let schema_path = manifest_dir
         .join("..")
         .join("..")
-        .join("electron")
-        .join("mcp")
-        .join("data")
+        .join("scripts")
         .join("mtprotoSchemaCompact.json");
 
     println!("cargo:rerun-if-changed={}", schema_path.display());

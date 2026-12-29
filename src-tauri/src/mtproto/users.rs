@@ -2,6 +2,7 @@ use crate::models::{
     ChatBotInfo, ChatDetails, ChatPermissionsMatrix, DialogItem, MyFullProfile, PinnedMessageItem,
 };
 use crate::mtproto::client_pool::{sanitize_account_info, MtprotoPool};
+use crate::mtproto::media_transfer;
 use crate::mtproto::mappers::{
     chat_title, extract_emoji_status_id, extract_stripped_thumb_from_chat_photo,
     extract_stripped_thumb_from_photo, extract_stripped_thumb_from_user_photo, format_user_name,
@@ -882,6 +883,69 @@ pub async fn resolve_username(
             })
         }
     }
+}
+
+pub async fn get_user_profile_photos(
+    pool: &MtprotoPool,
+    account_id: &str,
+    user_id: &str,
+    limit: usize,
+) -> Result<Vec<String>, String> {
+    let client = pool.get_connected_client(account_id)?;
+    let lim = limit.clamp(1, 20);
+    let mut results = Vec::new();
+    let is_bot = pool
+        .get_account_info(account_id)
+        .and_then(|a| a.is_bot)
+        .unwrap_or(false);
+
+    if !is_bot && !user_id.trim().starts_with('-') {
+        if let Ok(input_user) = pool.resolve_input_user(account_id, user_id).await {
+            if let Ok(res) = client
+                .invoke(&tl::functions::photos::GetUserPhotos {
+                    user_id: input_user,
+                    offset: 0,
+                    max_id: 0,
+                    limit: lim as i32,
+                })
+                .await
+            {
+                let photos = match res {
+                    tl::enums::photos::Photos::Photos(p) => p.photos,
+                    tl::enums::photos::Photos::Slice(p) => p.photos,
+                };
+                for ph_enum in photos.into_iter().take(lim) {
+                    if let tl::enums::Photo::Photo(photo) = ph_enum {
+                        let safe_uid: String = user_id
+                            .chars()
+                            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+                            .collect();
+                        let dest = pool.paths.avatars_dir.join(format!(
+                            "photo_{account_id}_{safe_uid}_{}.jpg",
+                            photo.id
+                        ));
+                        if let Ok(Some(url)) =
+                            media_transfer::download_photo_to_cache(pool, account_id, &photo, &dest)
+                                .await
+                        {
+                            if !results.contains(&url) {
+                                results.push(url);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if results.is_empty() {
+        if let Ok(Some(url)) = media_transfer::download_avatar(pool, account_id, user_id, true).await
+        {
+            results.push(url);
+        }
+    }
+
+    Ok(results)
 }
 
 #[cfg(test)]

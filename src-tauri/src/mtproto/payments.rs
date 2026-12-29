@@ -4,8 +4,10 @@ use crate::mtproto::mappers::{
     extract_stripped_thumb_from_document, peer_id_from_tl_peer, text_with_entities_str,
     TlPeerLookup,
 };
+use crate::mtproto::raw_rpc_norm::normalize_rpc_response;
 use grammers_tl_types as tl;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 
 fn stars_amount_value(amount: &tl::enums::StarsAmount) -> i64 {
     match amount {
@@ -340,7 +342,207 @@ pub async fn send_star_gift(
         .await
         .map_err(|e| format!("payments.sendStarsForm failed: {e}"))?;
 
-    serde_json::to_value(&res).map_err(|e| e.to_string())
+    let val = serde_json::to_value(&res).map_err(|e| e.to_string())?;
+    Ok(normalize_rpc_response(val))
+}
+
+fn rarity_percent_from_tl(rarity: &tl::enums::StarGiftAttributeRarity) -> f64 {
+    match rarity {
+        tl::enums::StarGiftAttributeRarity::Rarity(r) => (r.permille as f64) / 10.0,
+        tl::enums::StarGiftAttributeRarity::Uncommon => 2.0,
+        tl::enums::StarGiftAttributeRarity::Rare => 1.0,
+        tl::enums::StarGiftAttributeRarity::Epic => 0.5,
+        tl::enums::StarGiftAttributeRarity::Legendary => 0.1,
+    }
+}
+
+fn color_int_to_hex(color: i32) -> String {
+    format!("#{:06X}", (color as u32) & 0x00FF_FFFF)
+}
+
+fn extract_traits_from_attributes(
+    attrs: &[tl::enums::StarGiftAttribute],
+    selected_model: Option<&str>,
+    selected_backdrop: Option<&str>,
+    selected_symbol: Option<&str>,
+) -> Value {
+    let mut models = Vec::new();
+    let mut backdrops = Vec::new();
+    let mut symbols = Vec::new();
+    let mut seen_models = HashSet::new();
+    let mut seen_backdrops = HashSet::new();
+    let mut seen_symbols = HashSet::new();
+
+    for attr in attrs {
+        match attr {
+            tl::enums::StarGiftAttribute::Model(m) => {
+                if seen_models.insert(m.name.clone()) {
+                    let doc_id = match &m.document {
+                        tl::enums::Document::Document(d) => Some(d.id.to_string()),
+                        _ => None,
+                    };
+                    models.push(json!({
+                        "name": m.name,
+                        "rarityPercent": rarity_percent_from_tl(&m.rarity),
+                        "documentId": doc_id,
+                        "isSelected": selected_model == Some(m.name.as_str()),
+                    }));
+                }
+            }
+            tl::enums::StarGiftAttribute::Backdrop(b) => {
+                if seen_backdrops.insert(b.name.clone()) {
+                    backdrops.push(json!({
+                        "name": b.name,
+                        "rarityPercent": rarity_percent_from_tl(&b.rarity),
+                        "centerColor": color_int_to_hex(b.center_color),
+                        "edgeColor": color_int_to_hex(b.edge_color),
+                        "isSelected": selected_backdrop == Some(b.name.as_str()),
+                    }));
+                }
+            }
+            tl::enums::StarGiftAttribute::Pattern(p) => {
+                if seen_symbols.insert(p.name.clone()) {
+                    let doc_id = match &p.document {
+                        tl::enums::Document::Document(d) => Some(d.id.to_string()),
+                        _ => None,
+                    };
+                    symbols.push(json!({
+                        "name": p.name,
+                        "rarityPercent": rarity_percent_from_tl(&p.rarity),
+                        "documentId": doc_id,
+                        "isSelected": selected_symbol == Some(p.name.as_str()),
+                    }));
+                }
+            }
+            tl::enums::StarGiftAttribute::OriginalDetails(_) => {}
+        }
+    }
+
+    json!({
+        "models": models,
+        "backdrops": backdrops,
+        "symbols": symbols,
+    })
+}
+
+pub async fn get_star_gift_collection_traits(
+    pool: &MtprotoPool,
+    account_id: &str,
+    slug: Option<&str>,
+) -> Result<Value, String> {
+    let client = pool.get_connected_client(account_id)?;
+    let mut selected_model: Option<String> = None;
+    let mut selected_backdrop: Option<String> = None;
+    let mut selected_symbol: Option<String> = None;
+    let mut gift_id: Option<i64> = None;
+    let mut fallback_attrs: Vec<tl::enums::StarGiftAttribute> = Vec::new();
+
+    if let Some(clean_slug) = slug.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Ok(tl::enums::payments::UniqueStarGift::Gift(ug)) = client
+            .invoke(&tl::functions::payments::GetUniqueStarGift {
+                slug: clean_slug.to_string(),
+            })
+            .await
+        {
+            if let tl::enums::StarGift::Unique(u) = ug.gift {
+                gift_id = Some(u.gift_id);
+                for attr in &u.attributes {
+                    match attr {
+                        tl::enums::StarGiftAttribute::Model(m) => {
+                            selected_model = Some(m.name.clone());
+                        }
+                        tl::enums::StarGiftAttribute::Backdrop(b) => {
+                            selected_backdrop = Some(b.name.clone());
+                        }
+                        tl::enums::StarGiftAttribute::Pattern(p) => {
+                            selected_symbol = Some(p.name.clone());
+                        }
+                        _ => {}
+                    }
+                }
+                fallback_attrs = u.attributes;
+            }
+        }
+    }
+
+    if let Some(gid) = gift_id {
+        if let Ok(tl::enums::payments::ResaleStarGifts::Gifts(rsg)) = client
+            .invoke(&tl::functions::payments::GetResaleStarGifts {
+                sort_by_price: false,
+                sort_by_num: false,
+                for_craft: false,
+                stars_only: false,
+                attributes_hash: Some(0),
+                gift_id: gid,
+                attributes: None,
+                offset: String::new(),
+                limit: 1,
+            })
+            .await
+        {
+            if let Some(attrs) = rsg.attributes {
+                if !attrs.is_empty() {
+                    return Ok(extract_traits_from_attributes(
+                        &attrs,
+                        selected_model.as_deref(),
+                        selected_backdrop.as_deref(),
+                        selected_symbol.as_deref(),
+                    ));
+                }
+            }
+        }
+    }
+
+    if !fallback_attrs.is_empty() {
+        return Ok(extract_traits_from_attributes(
+            &fallback_attrs,
+            selected_model.as_deref(),
+            selected_backdrop.as_deref(),
+            selected_symbol.as_deref(),
+        ));
+    }
+
+    // Catalog / resale fallback when slug is absent or unique gift lookup yielded no catalog traits
+    if let Ok(tl::enums::payments::StarGifts::Gifts(sg)) = client
+        .invoke(&tl::functions::payments::GetStarGifts { hash: 0 })
+        .await
+    {
+        let candidate_ids: Vec<i64> = sg
+            .gifts
+            .into_iter()
+            .filter_map(|g| match g {
+                tl::enums::StarGift::Unique(u) => Some(u.gift_id),
+                tl::enums::StarGift::Gift(base) if base.upgrade_stars.is_some() => Some(base.id),
+                _ => None,
+            })
+            .take(5)
+            .collect();
+
+        for cid in candidate_ids {
+            if let Ok(tl::enums::payments::ResaleStarGifts::Gifts(rsg)) = client
+                .invoke(&tl::functions::payments::GetResaleStarGifts {
+                    sort_by_price: false,
+                    sort_by_num: false,
+                    for_craft: false,
+                    stars_only: false,
+                    attributes_hash: Some(0),
+                    gift_id: cid,
+                    attributes: None,
+                    offset: String::new(),
+                    limit: 1,
+                })
+                .await
+            {
+                if let Some(attrs) = rsg.attributes {
+                    if !attrs.is_empty() {
+                        return Ok(extract_traits_from_attributes(&attrs, None, None, None));
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(json!({ "models": [], "backdrops": [], "symbols": [] }))
 }
 
 pub async fn convert_star_gift(
@@ -385,12 +587,62 @@ pub async fn resolve_input_invoice(
             slug: slug.trim().to_string(),
         }));
     }
+    if let Some(gift_val) = invoice.get("giftId").or_else(|| invoice.get("gift_id")) {
+        let gid = match gift_val {
+            Value::Number(n) => n.as_i64().unwrap_or(0),
+            Value::String(s) => s.trim().parse::<i64>().unwrap_or(0),
+            _ => 0,
+        };
+        if gid > 0 {
+            let pid = invoice
+                .get("peerId")
+                .or_else(|| invoice.get("peer_id"))
+                .or_else(|| invoice.get("peer"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("me");
+            let peer = pool.resolve_input_peer(account_id, pid).await?;
+            let hide_name = invoice
+                .get("hideName")
+                .or_else(|| invoice.get("hide_name"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let include_upgrade = invoice
+                .get("includeUpgrade")
+                .or_else(|| invoice.get("include_upgrade"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let msg = invoice
+                .get("message")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| {
+                    tl::enums::TextWithEntities::Entities(tl::types::TextWithEntities {
+                        text: s.to_string(),
+                        entities: Vec::new(),
+                    })
+                });
+            return Ok(tl::enums::InputInvoice::StarGift(
+                tl::types::InputInvoiceStarGift {
+                    hide_name,
+                    include_upgrade,
+                    peer,
+                    gift_id: gid,
+                    message: msg,
+                },
+            ));
+        }
+    }
     if let (Some(chat_id), Some(msg_id)) = (
         invoice
             .get("chatId")
             .or_else(|| invoice.get("peerId"))
+            .or_else(|| invoice.get("peer_id"))
             .and_then(|v| v.as_str()),
-        invoice.get("msgId").and_then(|v| v.as_i64()),
+        invoice
+            .get("msgId")
+            .or_else(|| invoice.get("msg_id"))
+            .and_then(|v| v.as_i64()),
     ) {
         let peer = pool.resolve_input_peer(account_id, chat_id).await?;
         return Ok(tl::enums::InputInvoice::Message(
@@ -424,7 +676,22 @@ pub async fn get_payment_form(
         .await
         .map_err(|e| format!("payments.getPaymentForm failed: {e}"))?;
 
-    serde_json::to_value(&form).map_err(|e| e.to_string())
+    let val = serde_json::to_value(&form).map_err(|e| e.to_string())?;
+    Ok(normalize_rpc_response(val))
+}
+
+pub async fn get_payment_form_with_theme(
+    pool: &MtprotoPool,
+    account_id: &str,
+    invoice: &Value,
+    theme_params: Option<&Value>,
+) -> Result<Value, String> {
+    let theme_str = match theme_params {
+        Some(Value::String(s)) if !s.trim().is_empty() => Some(s.clone()),
+        Some(Value::Object(obj)) if !obj.is_empty() => serde_json::to_string(obj).ok(),
+        _ => None,
+    };
+    get_payment_form(pool, account_id, invoice, theme_str.as_deref()).await
 }
 
 pub async fn send_payment_form(
@@ -476,5 +743,6 @@ pub async fn send_payment_form(
         .await
         .map_err(|e| format!("payments.sendPaymentForm failed: {e}"))?;
 
-    serde_json::to_value(&res).map_err(|e| e.to_string())
+    let val = serde_json::to_value(&res).map_err(|e| e.to_string())?;
+    Ok(normalize_rpc_response(val))
 }

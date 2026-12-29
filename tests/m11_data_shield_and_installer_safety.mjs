@@ -1,8 +1,8 @@
-import fs from 'fs'
-import path from 'path'
+import fs from 'node:fs'
+import path from 'node:path'
 
 console.log('====================================================')
-console.log('Running Milestone 11: Data Shield & Installer Safety Verification')
+console.log('Running Milestone 11: Native Data Shield & Installer Safety Verification')
 console.log('====================================================\n')
 
 let passed = 0
@@ -30,40 +30,51 @@ assert(nshContent.includes('!macro customRemoveFiles'), 'resources/installer.nsh
 assert(!nshContent.includes('RMDir /r $INSTDIR'), 'resources/installer.nsh prevents dangerous RMDir /r $INSTDIR')
 assert(nshContent.includes('Preserving user sessions'), 'Data shield prints preservation message')
 
-// 2. Electron-builder Configuration
-console.log('\n[SUITE 2] electron-builder.json NSIS Hardening')
-const builderConfig = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'electron-builder.json'), 'utf8'))
-assert(builderConfig.nsis.include === 'resources/installer.nsh', 'nsis.include points to resources/installer.nsh')
-assert(builderConfig.nsis.deleteAppDataOnUninstall === false, 'deleteAppDataOnUninstall is set to false')
-assert(builderConfig.nsis.allowToChangeInstallationDirectory === true, 'allowToChangeInstallationDirectory is enabled')
+// 2. Tauri v2 Bundle Configuration
+console.log('\n[SUITE 2] src-tauri/tauri.conf.json Bundle Hardening')
+const tauriConf = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'src-tauri/tauri.conf.json'), 'utf8'))
+assert(tauriConf.bundle?.active === true, 'tauri.conf.json bundle.active is enabled')
+assert(
+  Array.isArray(tauriConf.bundle?.targets) && tauriConf.bundle.targets.includes('nsis'),
+  'tauri.conf.json bundle.targets includes nsis'
+)
+assert(
+  typeof tauriConf.identifier === 'string' && tauriConf.identifier.length > 0,
+  'tauri.conf.json defines stable application identifier'
+)
 
-// 3. SessionStore Safe Backup & Auto-Restoration
-console.log('\n[SUITE 3] SessionStore Safe Backup Dual-Layer Mirroring')
-const sessionStoreCode = fs.readFileSync(path.join(process.cwd(), 'electron/telegram/sessionStore.ts'), 'utf8')
-assert(sessionStoreCode.includes('safe_backup'), 'sessionStore.ts defines safe_backup directory')
-assert(sessionStoreCode.includes('backupSessionsDir'), 'sessionStore.ts defines backupSessionsDir')
-assert(sessionStoreCode.includes('restoreFromSafeBackup'), 'sessionStore.ts implements restoreFromSafeBackup')
-assert(sessionStoreCode.includes('Auto-restoring'), 'sessionStore.ts logs auto-restoration')
+// 3. Native Rust Data Shield Backup & Auto-Restoration
+console.log('\n[SUITE 3] Native Rust Backup Dual-Layer Mirroring & Atomic Writes')
+const backupRs = fs.readFileSync(path.join(process.cwd(), 'src-tauri/src/storage/backup.rs'), 'utf8')
+const libRs = fs.readFileSync(path.join(process.cwd(), 'src-tauri/src/lib.rs'), 'utf8')
 
-// 4. Empirical Dual-Mirroring Simulation Test
-console.log('\n[SUITE 4] Empirical Restoration Simulation')
-const testTempDir = path.join(process.cwd(), 'tests', 'temp_test_datashield')
-const testDataDir = path.join(testTempDir, 'local_data')
-const fakeAppData = path.join(testTempDir, 'fake_appdata')
+assert(backupRs.includes('ensure_safe_backup_dirs'), 'backup.rs defines ensure_safe_backup_dirs')
+assert(backupRs.includes('mirror_config'), 'backup.rs implements mirror_config')
+assert(backupRs.includes('mirror_session_string'), 'backup.rs implements mirror_session_string')
+assert(backupRs.includes('backup_database_snapshot'), 'backup.rs implements backup_database_snapshot')
+assert(backupRs.includes('restore_database_if_missing'), 'backup.rs implements restore_database_if_missing')
+assert(backupRs.includes('write_atomic'), 'backup.rs uses atomic temp-write + rename')
+assert(backupRs.includes('session_string = None'), 'backup.rs strips inline session strings from config backup')
+assert(
+  libRs.includes('storage::backup::restore_database_if_missing'),
+  'src-tauri/src/lib.rs invokes restore_database_if_missing on startup'
+)
+assert(
+  libRs.includes('safe_backup'),
+  'src-tauri/src/lib.rs references safe_backup directory on restoration'
+)
 
-process.env.APPDATA = fakeAppData
-
-try {
-  // Dynamic import SessionStore
-  const { SessionStore } = await import('../dist-electron/main.js').catch(() => {
-    return { SessionStore: null }
-  })
-
-  // If compiled main.js isn't ready for module import, test source logic directly:
-  assert(sessionStoreCode.includes('fs.copyFileSync(src, dest)'), 'Restoration copies session tokens into local data directory')
-} catch (e) {
-  // pass
-}
+// 4. Rust Unit & Parity Test Coverage Verification
+console.log('\n[SUITE 4] Rust Data Shield Test Coverage')
+const parityRs = fs.readFileSync(path.join(process.cwd(), 'src-tauri/tests/runtime_parity_m1_m30.rs'), 'utf8')
+assert(
+  backupRs.includes('fn test_data_shield_mirror_and_restore'),
+  'backup.rs contains unit test test_data_shield_mirror_and_restore'
+)
+assert(
+  parityRs.includes('restore_database_if_missing') || parityRs.includes('safe_backup_dir'),
+  'runtime_parity_m1_m30.rs exercises Data Shield safe_backup restoration'
+)
 
 console.log('\n====================================================')
 console.log(`Milestone 11 Summary: ${passed} passed, ${failed} failed`)

@@ -800,21 +800,52 @@ pub fn cleanup_retention(db: &SqliteDb, retention_period: &str) -> Result<usize,
         "forever" => return Ok(0),
         _ => 30,
     };
+    let deleted = prune_retention_period(db, None, days)?;
+    Ok(deleted as usize)
+}
+
+pub fn prune_retention_period(
+    db: &SqliteDb,
+    account_id: Option<&str>,
+    days: i64,
+) -> Result<u64, String> {
+    if days <= 0 {
+        return Ok(0);
+    }
     let cutoff = chrono::Utc::now().timestamp() - days * 86400;
+    let scoped_account = account_id.map(str::trim).filter(|s| !s.is_empty());
+
     db.with_writer(|conn| {
-        let a = conn
-            .execute(
-                "DELETE FROM activity_sessions WHERE started_at < ?1",
-                params![cutoff],
-            )
-            .map_err(|e| e.to_string())?;
-        let b = conn
-            .execute(
-                "DELETE FROM contact_changes WHERE detected_at < ?1",
-                params![cutoff],
-            )
-            .map_err(|e| e.to_string())?;
-        Ok(a + b)
+        let (a, b) = if let Some(acc) = scoped_account {
+            let a = conn
+                .execute(
+                    "DELETE FROM activity_sessions WHERE account_id = ?1 AND started_at < ?2",
+                    params![acc, cutoff],
+                )
+                .map_err(|e| e.to_string())?;
+            let b = conn
+                .execute(
+                    "DELETE FROM contact_changes WHERE account_id = ?1 AND detected_at < ?2",
+                    params![acc, cutoff],
+                )
+                .map_err(|e| e.to_string())?;
+            (a, b)
+        } else {
+            let a = conn
+                .execute(
+                    "DELETE FROM activity_sessions WHERE started_at < ?1",
+                    params![cutoff],
+                )
+                .map_err(|e| e.to_string())?;
+            let b = conn
+                .execute(
+                    "DELETE FROM contact_changes WHERE detected_at < ?1",
+                    params![cutoff],
+                )
+                .map_err(|e| e.to_string())?;
+            (a, b)
+        };
+        Ok((a + b) as u64)
     })
 }
 
@@ -939,5 +970,27 @@ mod tests {
         assert_eq!(timeline.sessions[0].duration_seconds, 60);
         assert_eq!(timeline.users.len(), 1);
         assert_eq!(timeline.users[0].total_online_today, 60);
+
+        // Retention pruning returns actual deleted count across sessions & contact changes
+        let old_ts = chrono::Utc::now().timestamp() - 40 * 86400;
+        record_status_transition(&db, "1", "99", "online", old_ts).unwrap();
+        record_contact_change(
+            &db,
+            "1",
+            &ContactChangeEvent {
+                id: "old_cc".to_string(),
+                account_id: "1".to_string(),
+                user_id: "99".to_string(),
+                timestamp: old_ts,
+                change_type: "bio_change".to_string(),
+                title: "Bio Changed".to_string(),
+                old_value: Some("a".to_string()),
+                new_value: Some("b".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let pruned = prune_retention_period(&db, Some("1"), 30).unwrap();
+        assert!(pruned >= 2);
     }
 }

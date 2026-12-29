@@ -158,12 +158,12 @@ export const App: React.FC = () => {
   const NON_ACTIVE_CHAT_TAIL_LIMIT = 40
   const ACTIVE_CHAT_REALTIME_TAIL_LIMIT = 500
   const chatMessagesKey = (accountId: string, chatId: string): string => `${accountId}:${chatId}`
-  const touchRecentChatOrder = (msgKey: string): string[] => {
+  const touchRecentChatOrder = useCallback((msgKey: string): string[] => {
     const nextOrder = [msgKey, ...recentChatOrderRef.current.filter((k) => k !== msgKey)].slice(0, MAX_RECENT_CHATS_IN_MEMORY)
     recentChatOrderRef.current = nextOrder
     return nextOrder
-  }
-  const pruneMessagesByChat = (
+  }, [])
+  const pruneMessagesByChat = useCallback((
     map: Record<string, MessageItem[]>,
     activeKey: string
   ): Record<string, MessageItem[]> => {
@@ -185,7 +185,7 @@ export const App: React.FC = () => {
       }
     }
     return changed ? next : map
-  }
+  }, [touchRecentChatOrder])
   const findAccountMessageKeys = (keys: string[], accountId: string, chatId?: string): string[] => {
     const prefix = `${accountId}:`
     return keys.filter((k) => {
@@ -396,7 +396,7 @@ export const App: React.FC = () => {
     } catch (_) {}
   }, [notificationHistory])
 
-  // Sync active notifications with Electron dedicated monitor corner window
+  // Sync active notifications with desktop monitor corner window
   useEffect(() => {
     if (window.guidegram?.syncDesktopNotifications) {
       window.guidegram.syncDesktopNotifications({
@@ -453,15 +453,26 @@ export const App: React.FC = () => {
     }
   }
 
-  // Defer ChatViewport chunk prefetch past the 0..2s startup + initial ChatList sweep window
+  // Defer ChatViewport chunk prefetch past startup + initial ChatList scroll window
   useEffect(() => {
     let cancelled = false
+    let idleId: number | null = null
     const timerId = window.setTimeout(() => {
-      if (!cancelled) void import('./components/ChatViewport')
-    }, 2200)
+      if (cancelled) return
+      const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback
+      if (typeof ric === 'function') {
+        idleId = ric(() => {
+          if (!cancelled) void import('./components/ChatViewport')
+        }, { timeout: 2000 })
+      } else {
+        void import('./components/ChatViewport')
+      }
+    }, 5500)
     return () => {
       cancelled = true
       window.clearTimeout(timerId)
+      const cic = (window as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback
+      if (idleId !== null && typeof cic === 'function') cic(idleId)
     }
   }, [])
 
@@ -638,9 +649,20 @@ export const App: React.FC = () => {
         setIsLoaded(true)
 
         if (primaryAccount) {
-          warmSecondaryCachedDialogs(accs, primaryAccount.id)
-          if (primaryAccount.status === 'connected') {
-            void loadDialogsForAccount(primaryAccount.id)
+          const hasHydratedPrimary = Boolean(bootstrapDialogs && bootstrapDialogs.length > 0)
+          const runPostPaintSync = () => {
+            warmSecondaryCachedDialogs(accs, primaryAccount!.id)
+            if (primaryAccount!.status === 'connected') {
+              void loadDialogsForAccount(primaryAccount!.id)
+            }
+          }
+          if (hasHydratedPrimary) {
+            // Let initial virtualized list paint first frame before background MTProto dialog refresh & sort
+            requestAnimationFrame(() => {
+              setTimeout(runPostPaintSync, 350)
+            })
+          } else {
+            runPostPaintSync()
           }
         }
         checkWhatsNewVersion()
@@ -1912,17 +1934,16 @@ export const App: React.FC = () => {
     }
   }
 
-  const handleLoadMoreDialogs = async () => {
+  const handleLoadMoreDialogs = useCallback(async () => {
     if (
       !activeAccountId ||
       !window.guidegram?.getDialogs ||
       isLoadingMoreDialogsRef.current ||
-      isLoadingMoreDialogs ||
       !hasMoreDialogsRef.current
     ) {
       return
     }
-    const currentList = dialogsByAccount[activeAccountId] || []
+    const currentList = dialogsByAccountRef.current[activeAccountId] || []
     if (currentList.length === 0) return
 
     isLoadingMoreDialogsRef.current = true
@@ -1961,7 +1982,7 @@ export const App: React.FC = () => {
       isLoadingMoreDialogsRef.current = false
       setIsLoadingMoreDialogs(false)
     }
-  }
+  }, [activeAccountId])
 
   const handleUpdateUnreadCount = (chatId: string, unreadCount: number) => {
     if (!activeAccountId) return
@@ -1976,7 +1997,7 @@ export const App: React.FC = () => {
     })
   }
 
-  const loadMessages = async (accountId: string, chatId: string) => {
+  const loadMessages = useCallback(async (accountId: string, chatId: string) => {
     if (!window.guidegram?.getMessages) return
     try {
       const dialog = (dialogsByAccountRef.current[accountId] || []).find((d) => d.id === chatId || isPeerMatch(d.id, chatId))
@@ -2012,7 +2033,7 @@ export const App: React.FC = () => {
         return pruneMessagesByChat({ ...prev, [msgKey]: merged }, msgKey)
       })
 
-      if (!ghostModeRef.current && !ghostMode && unreadCount === 0 && msgs.length > 0) {
+      if (!ghostModeRef.current && unreadCount === 0 && msgs.length > 0) {
         const lastMsgId = Math.max(...msgs.map((m) => m.id))
         window.guidegram.markAsRead(accountId, chatId, lastMsgId)
       }
@@ -2047,7 +2068,7 @@ export const App: React.FC = () => {
     } catch (err) {
       console.error('Failed to load messages:', err)
     }
-  }
+  }, [pruneMessagesByChat])
 
 
   const handleMergeHistoricalMessages = (newMsgs: MessageItem[]) => {
@@ -2103,7 +2124,7 @@ export const App: React.FC = () => {
     loadDialogsForAccount(accountId)
   }
 
-  const handleSelectChat = (
+  const handleSelectChat = useCallback((
     chatId: string,
     targetMsgId?: number,
     provisionalPeer?: Partial<DialogItem>,
@@ -2153,7 +2174,7 @@ export const App: React.FC = () => {
     if (accId) {
       loadMessages(accId, chatId)
     }
-  }
+  }, [activeAccountId, loadMessages, pruneMessagesByChat])
 
   const navigateToChat = (accountId: string, chatId: string, messageId?: number) => {
     window.guidegram?.focusWindow?.()
@@ -2629,13 +2650,13 @@ export const App: React.FC = () => {
     setViewingUserProfile({ peerId, initialDetails })
   }
 
-  const handleSelectUserOrChat = async (
+  const handleSelectUserOrChat = useCallback(async (
     target: string,
     targetMsgId?: number,
     initialMeta?: Partial<DialogItem>
   ) => {
     if (!activeAccountId) return
-    const dialogs = dialogsByAccount[activeAccountId] || []
+    const dialogs = dialogsByAccountRef.current[activeAccountId] || []
     const cleanTarget = target.replace(/^@/, '').trim()
     const targetDigits = cleanTarget.replace(/^-100/, '').replace(/^-/, '')
     const isTargetNumeric = /^\d+$/.test(targetDigits)
@@ -2680,7 +2701,7 @@ export const App: React.FC = () => {
       return
     }
 
-    // Attempt peer resolution via GramJS if window.guidegram.resolvePeer exists
+    // Attempt peer resolution via MTProto if window.guidegram.resolvePeer exists
     if (window.guidegram?.resolvePeer) {
       try {
         const resolved = await window.guidegram.resolvePeer(activeAccountId, cleanTarget)
@@ -2721,7 +2742,7 @@ export const App: React.FC = () => {
     }
 
     setSearchQuery(cleanTarget)
-  }
+  }, [activeAccountId, handleSelectChat])
 
   // Open Saved Messages for current active account
   const handleOpenSavedMessages = () => {
@@ -2854,6 +2875,14 @@ export const App: React.FC = () => {
     })
     setActiveNotifications((prev) => prev.filter((n) => !(n.chatId === chatId && n.accountId === accountId)))
   }
+
+  const handleOpenProxyModal = useCallback(() => {
+    setIsProxyModalOpen(true)
+  }, [])
+
+  const handleFoldersUpdated = useCallback((updated: CloudFolderItem[]) => {
+    setCloudFolders(updated)
+  }, [])
 
   const handleToggleMuteChat = useCallback((accountId: string, chatId: string, nextMuted: boolean) => {
     // 1. Immediately invoke MTProto backend to sync with Telegram server & update local session cache
@@ -3037,73 +3066,100 @@ export const App: React.FC = () => {
     return false
   }, [isUnifiedInboxOpen, activeChatId, currentChat, currentAccount])
 
-  // Compute archived unread count
-  const archivedUnreadCount = useMemo(() => {
-    return currentDialogs
-      .filter((d) => d.folderId === 1 || (d as any).archived)
-      .reduce((acc, d) => acc + (d.unreadCount || 0), 0)
-  }, [currentDialogs])
+  // Compute archived + tab unread counts in a single pass over currentDialogs
+  const { archivedUnreadCount, unreadCounts } = useMemo<{
+    archivedUnreadCount: number
+    unreadCounts: Record<TabCategory, number>
+  }>(() => {
+    let archived = 0
+    let all = 0
+    let users = 0
+    let groups = 0
+    let channels = 0
+    let bots = 0
+    let unread = 0
+
+    const folderCount = cloudFolders.length
+    const folderTotals = folderCount > 0 ? new Array<number>(folderCount).fill(0) : []
+    const peerMatches = (list?: string[], targetId?: string): boolean => {
+      if (!list || list.length === 0 || !targetId) return false
+      if (list.includes(targetId)) return true
+      const cleanTarget = targetId.replace(/^-100/, '').replace(/^-/, '')
+      for (let k = 0; k < list.length; k++) {
+        if (list[k].replace(/^-100/, '').replace(/^-/, '') === cleanTarget) return true
+      }
+      return false
+    }
+
+    for (let i = 0; i < currentDialogs.length; i++) {
+      const d = currentDialogs[i]
+      const u = d.unreadCount || 0
+      const isArchived = d.folderId === 1 || Boolean((d as any).archived)
+      const isBroadcast = d.isBroadcast ?? (d.isChannel && !d.isGroup)
+      const isGroup = d.isGroup || (d.isChannel && !isBroadcast)
+
+      if (isArchived) {
+        archived += u
+      } else {
+        all += u
+        if (u > 0) unread += 1
+        if (d.isUser && !d.isBot) users += u
+        if (isGroup) groups += u
+        if (isBroadcast) channels += u
+        if (d.isBot) bots += u
+      }
+
+      if (folderCount > 0 && u > 0) {
+        for (let fi = 0; fi < folderCount; fi++) {
+          const f = cloudFolders[fi]
+          if (peerMatches(f.excludePeerIds, d.id)) continue
+          if (f.excludeMuted && d.isMuted) continue
+          if (f.excludeArchived && isArchived) continue
+          const isIncluded = peerMatches(f.includePeerIds, d.id) || peerMatches(f.pinnedPeerIds, d.id)
+          if (
+            isIncluded ||
+            (f.broadcasts && isBroadcast) ||
+            (f.groups && isGroup) ||
+            (f.bots && d.isBot) ||
+            ((f.contacts || f.nonContacts) && d.isUser && !d.isBot)
+          ) {
+            folderTotals[fi] += u
+          }
+        }
+      }
+    }
+
+    const counts: Record<TabCategory, number> = {
+      all,
+      users,
+      groups,
+      channels,
+      bots,
+      unread,
+      archived,
+    }
+    for (let fi = 0; fi < folderCount; fi++) {
+      counts[`folder:${cloudFolders[fi].id}`] = folderTotals[fi]
+    }
+    return { archivedUnreadCount: archived, unreadCounts: counts }
+  }, [currentDialogs, cloudFolders])
 
   // Compute unread counts per account for multi-account switcher (excluding muted chats)
   const unreadCountsByAccount = useMemo(() => {
     const map: Record<string, number> = {}
     for (const acc of accounts) {
       const dList = dialogsByAccount[acc.id] || []
-      map[acc.id] = dList
-        .filter((d) => !d.isMuted && !d.isSavedMessages && d.folderId !== 1 && !(d as any).archived)
-        .reduce((sum, d) => sum + (d.unreadCount || 0), 0)
+      let sum = 0
+      for (let i = 0; i < dList.length; i++) {
+        const d = dList[i]
+        if (!d.isMuted && !d.isSavedMessages && d.folderId !== 1 && !(d as any).archived) {
+          sum += d.unreadCount || 0
+        }
+      }
+      map[acc.id] = sum
     }
     return map
   }, [accounts, dialogsByAccount])
-
-  // Compute unread counts for tabs (Memoized to prevent CPU churning during renders)
-  const unreadCounts = useMemo<Record<TabCategory, number>>(() => {
-    const counts: Record<TabCategory, number> = {
-      all: currentDialogs.filter((d) => d.folderId !== 1 && !(d as any).archived).reduce((acc, d) => acc + d.unreadCount, 0),
-      users: currentDialogs.filter((d) => d.isUser && !d.isBot && d.folderId !== 1 && !(d as any).archived).reduce((acc, d) => acc + d.unreadCount, 0),
-      groups: currentDialogs
-        .filter((d) => (d.isGroup || (d.isChannel && !(d.isBroadcast ?? !d.isGroup))) && d.folderId !== 1 && !(d as any).archived)
-        .reduce((acc, d) => acc + d.unreadCount, 0),
-      channels: currentDialogs
-        .filter((d) => (d.isBroadcast ?? (d.isChannel && !d.isGroup)) && d.folderId !== 1 && !(d as any).archived)
-        .reduce((acc, d) => acc + d.unreadCount, 0),
-      bots: currentDialogs.filter((d) => d.isBot && d.folderId !== 1 && !(d as any).archived).reduce((acc, d) => acc + d.unreadCount, 0),
-      unread: currentDialogs.filter((d) => d.unreadCount > 0 && d.folderId !== 1 && !(d as any).archived).length,
-      archived: archivedUnreadCount,
-    }
-
-    // Cloud folders unread counts
-    if (cloudFolders.length > 0) {
-      const peerMatches = (list?: string[], targetId?: string): boolean => {
-        if (!list || list.length === 0 || !targetId) return false
-        if (list.includes(targetId)) return true
-        const cleanTarget = targetId.replace(/^-100/, '').replace(/^-/, '')
-        return list.some((id) => id.replace(/^-100/, '').replace(/^-/, '') === cleanTarget)
-      }
-
-      for (const f of cloudFolders) {
-        counts[`folder:${f.id}`] = currentDialogs
-          .filter((d) => {
-            if (peerMatches(f.excludePeerIds, d.id)) return false
-            if (f.excludeMuted && d.isMuted) return false
-            if (f.excludeRead && d.unreadCount === 0) return false
-            if (f.excludeArchived && (d.folderId === 1 || (d as any).archived)) return false
-            const isIncluded = peerMatches(f.includePeerIds, d.id) || peerMatches(f.pinnedPeerIds, d.id)
-            const isBroadcast = d.isBroadcast ?? (d.isChannel && !d.isGroup)
-            const isGroup = d.isGroup || (d.isChannel && !isBroadcast)
-            if (isIncluded) return true
-            if (f.broadcasts && isBroadcast) return true
-            if (f.groups && isGroup) return true
-            if (f.bots && d.isBot) return true
-            if ((f.contacts || f.nonContacts) && d.isUser && !d.isBot) return true
-            return false
-          })
-          .reduce((acc, d) => acc + d.unreadCount, 0)
-      }
-    }
-
-    return counts
-  }, [currentDialogs, archivedUnreadCount, cloudFolders])
 
   // Global keyboard shortcut handler (Escape key)
   useEffect(() => {
@@ -3359,8 +3415,8 @@ export const App: React.FC = () => {
                   onSelectPeer={handleSelectUserOrChat}
                   isLoadingMoreDialogs={isLoadingMoreDialogs}
                   onLoadMoreDialogs={handleLoadMoreDialogs}
-                  onOpenProxyModal={() => setIsProxyModalOpen(true)}
-                  onFoldersUpdated={(updated) => setCloudFolders(updated)}
+                  onOpenProxyModal={handleOpenProxyModal}
+                  onFoldersUpdated={handleFoldersUpdated}
                   onToggleMute={handleToggleMuteChat}
                 />
               </div>
@@ -3482,8 +3538,8 @@ export const App: React.FC = () => {
                   onSelectPeer={handleSelectUserOrChat}
                   isLoadingMoreDialogs={isLoadingMoreDialogs}
                   onLoadMoreDialogs={handleLoadMoreDialogs}
-                  onOpenProxyModal={() => setIsProxyModalOpen(true)}
-                  onFoldersUpdated={(updated) => setCloudFolders(updated)}
+                  onOpenProxyModal={handleOpenProxyModal}
+                  onFoldersUpdated={handleFoldersUpdated}
                   onToggleMute={handleToggleMuteChat}
                 />
               </aside>
@@ -3897,7 +3953,7 @@ export const App: React.FC = () => {
             accountId={currentAccount?.id}
             folders={cloudFolders}
             onClose={() => setIsFolderManagerOpen(false)}
-            onFoldersUpdated={(updated) => setCloudFolders(updated)}
+            onFoldersUpdated={handleFoldersUpdated}
           />
         )}
       </React.Suspense>

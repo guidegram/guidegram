@@ -1,10 +1,11 @@
 use guidegram_core::ipc_redactor::redact_text_secrets_impl;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use url::Url;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RateLimitTier {
@@ -202,6 +203,15 @@ pub struct IpcRedactionTelemetry {
     pub errors_sanitized: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct IpcSecurityTelemetry {
+    pub total_checked: u64,
+    pub total_allowed: u64,
+    pub total_blocked: u64,
+    pub violations_by_channel: BTreeMap<String, u64>,
+}
+
 const SENSITIVE_KEYS: &[&str] = &[
     "sessionstring",
     "session",
@@ -233,6 +243,10 @@ pub struct IpcSecurityFilter {
     secret_patterns_redacted: AtomicU64,
     prototype_pollution_blocked: AtomicU64,
     errors_sanitized: AtomicU64,
+    sec_total_checked: AtomicU64,
+    sec_total_allowed: AtomicU64,
+    sec_total_blocked: AtomicU64,
+    sec_violations_by_channel: Mutex<BTreeMap<String, u64>>,
 }
 
 impl Default for IpcSecurityFilter {
@@ -250,7 +264,86 @@ impl IpcSecurityFilter {
             secret_patterns_redacted: AtomicU64::new(0),
             prototype_pollution_blocked: AtomicU64::new(0),
             errors_sanitized: AtomicU64::new(0),
+            sec_total_checked: AtomicU64::new(0),
+            sec_total_allowed: AtomicU64::new(0),
+            sec_total_blocked: AtomicU64::new(0),
+            sec_violations_by_channel: Mutex::new(BTreeMap::new()),
         }
+    }
+
+    pub fn check_caller_origin(
+        &self,
+        label: &str,
+        url: Option<&str>,
+        channel: &str,
+    ) -> Result<(), String> {
+        self.sec_total_checked.fetch_add(1, Ordering::Relaxed);
+        let clean_label = label.trim();
+        let ch_key = if channel.trim().is_empty() {
+            "unknown"
+        } else {
+            channel.trim()
+        };
+
+        if clean_label.starts_with("miniapp-") {
+            self.record_security_violation(ch_key);
+            return Err(format!(
+                "[SecurityViolation] IPC denied for sandboxed Mini App window '{clean_label}'"
+            ));
+        }
+
+        if let Some(raw_url) = url {
+            let trimmed_url = raw_url.trim();
+            if !is_allowed_tauri_origin(trimmed_url) {
+                self.record_security_violation(ch_key);
+                return Err(format!(
+                    "[SecurityViolation] Untrusted caller origin rejected on '{ch_key}': {trimmed_url}"
+                ));
+            }
+        } else if clean_label != "main"
+            && clean_label != "notifications"
+            && !clean_label.starts_with("account-")
+        {
+            self.record_security_violation(ch_key);
+            return Err(format!(
+                "[SecurityViolation] Missing caller URL for non-core window '{clean_label}'"
+            ));
+        }
+
+        self.sec_total_allowed.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn record_security_violation(&self, channel: &str) {
+        self.sec_total_blocked.fetch_add(1, Ordering::Relaxed);
+        if let Ok(mut map) = self.sec_violations_by_channel.lock() {
+            *map.entry(channel.to_string()).or_insert(0) += 1;
+        }
+    }
+
+    pub fn get_security_telemetry(&self) -> IpcSecurityTelemetry {
+        let violations = self
+            .sec_violations_by_channel
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        IpcSecurityTelemetry {
+            total_checked: self.sec_total_checked.load(Ordering::Relaxed),
+            total_allowed: self.sec_total_allowed.load(Ordering::Relaxed),
+            total_blocked: self.sec_total_blocked.load(Ordering::Relaxed),
+            violations_by_channel: violations,
+        }
+    }
+
+    pub fn get_telemetry_json(&self) -> Value {
+        serde_json::to_value(self.get_security_telemetry()).unwrap_or_else(|_| {
+            serde_json::json!({
+                "totalChecked": 0,
+                "totalAllowed": 0,
+                "totalBlocked": 0,
+                "violationsByChannel": {}
+            })
+        })
     }
 
     pub fn rate_limiter(&self) -> &RateLimiter {
@@ -370,6 +463,31 @@ pub fn redact_text_secrets(text: &str, mask_phone_numbers: bool) -> (String, u32
     redact_text_secrets_impl(text, mask_phone_numbers)
 }
 
+fn is_allowed_tauri_origin(raw_url: &str) -> bool {
+    is_allowed_tauri_origin_for_mode(raw_url, cfg!(debug_assertions))
+}
+
+fn is_allowed_tauri_origin_for_mode(raw_url: &str, allow_dev_localhost: bool) -> bool {
+    let Ok(parsed) = Url::parse(raw_url) else {
+        return false;
+    };
+    let scheme = parsed.scheme().to_ascii_lowercase();
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let host_low = host.to_ascii_lowercase();
+    match scheme.as_str() {
+        "tauri" => host_low == "localhost",
+        "http" | "https" => {
+            if host_low == "tauri.localhost" {
+                return true;
+            }
+            allow_dev_localhost && (host_low == "localhost" || host_low == "127.0.0.1")
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,5 +530,55 @@ mod tests {
         assert_eq!(tel_after.secret_patterns_redacted, 0);
         assert_eq!(tel_after.prototype_pollution_blocked, 0);
         assert_eq!(tel_after.errors_sanitized, 0);
+    }
+
+    #[test]
+    fn test_caller_origin_guard_and_security_telemetry() {
+        let filter = IpcSecurityFilter::new();
+
+        assert!(filter
+            .check_caller_origin("main", Some("tauri://localhost/index.html"), "app:get-version")
+            .is_ok());
+        assert!(filter
+            .check_caller_origin("main", Some("http://tauri.localhost/index.html"), "app:get-version")
+            .is_ok());
+        assert!(filter
+            .check_caller_origin("account-1", Some("https://tauri.localhost/"), "telegram:get-dialogs")
+            .is_ok());
+        assert!(filter
+            .check_caller_origin("main", Some("http://localhost:5173/"), "app:get-version")
+            .is_ok());
+        assert!(filter
+            .check_caller_origin("main", Some("http://127.0.0.1:5173/"), "app:get-version")
+            .is_ok());
+
+        // Reject miniapp-* and external origins
+        assert!(filter
+            .check_caller_origin("miniapp-1", Some("https://evil.example/app"), "telegram:get-dialogs")
+            .is_err());
+        assert!(filter
+            .check_caller_origin("miniapp-2", Some("http://tauri.localhost/"), "app:get-version")
+            .is_err());
+        assert!(filter
+            .check_caller_origin("main", Some("https://evil.example/"), "passcode:unlock")
+            .is_err());
+
+        let tel = filter.get_telemetry_json();
+        assert_eq!(tel["totalChecked"], 8);
+        assert_eq!(tel["totalAllowed"], 5);
+        assert_eq!(tel["totalBlocked"], 3);
+        assert_eq!(tel["violationsByChannel"]["telegram:get-dialogs"], 1);
+        assert_eq!(tel["violationsByChannel"]["app:get-version"], 1);
+        assert_eq!(tel["violationsByChannel"]["passcode:unlock"], 1);
+
+        // Release mode strictly disallows arbitrary localhost/127.0.0.1 ports
+        assert!(is_allowed_tauri_origin_for_mode("tauri://localhost/index.html", false));
+        assert!(is_allowed_tauri_origin_for_mode("http://tauri.localhost/index.html", false));
+        assert!(is_allowed_tauri_origin_for_mode("https://tauri.localhost/index.html", false));
+        assert!(!is_allowed_tauri_origin_for_mode("http://localhost:5173/", false));
+        assert!(!is_allowed_tauri_origin_for_mode("https://localhost:5173/", false));
+        assert!(!is_allowed_tauri_origin_for_mode("http://127.0.0.1:5173/", false));
+        assert!(is_allowed_tauri_origin_for_mode("http://localhost:5173/", true));
+        assert!(is_allowed_tauri_origin_for_mode("http://127.0.0.1:5173/", true));
     }
 }

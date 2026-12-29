@@ -1,3 +1,5 @@
+import { isPlatformMediaUrl } from '../platform/transport'
+
 export interface CopyClipboardOptions {
   isSensitive?: boolean
   ttlMs?: number
@@ -59,7 +61,7 @@ export async function copyImageToClipboard(imageUrl: string): Promise<boolean> {
         const ok = await window.guidegram.copyImageToClipboard({ dataUrl: imageUrl })
         if (ok) return true
       } else if (
-        imageUrl.startsWith('guidegram-media://') ||
+        isPlatformMediaUrl(imageUrl) ||
         imageUrl.includes(':\\') ||
         imageUrl.startsWith('/') ||
         imageUrl.startsWith('file://')

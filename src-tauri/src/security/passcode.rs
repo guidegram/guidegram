@@ -2,6 +2,7 @@ use crate::models::PasscodeStatus;
 use guidegram_core::vault_crypto::pbkdf2_sha256_impl;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha512};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -213,8 +214,18 @@ impl PasscodeGuard {
         } else {
             PASSCODE_ITERATIONS
         };
-        let Ok(mut computed) = pbkdf2_sha256_impl(input.as_bytes(), &salt, iterations, expected.len()) else {
-            return false;
+        let algo = cfg.algorithm.trim().to_ascii_lowercase();
+        let mut computed = if algo == "sha512" || algo == "pbkdf2-sha512" || algo == "pbkdf2-hmac-sha512"
+        {
+            match pbkdf2_sha512_impl(input.as_bytes(), &salt, iterations, expected.len()) {
+                Ok(dk) => dk,
+                Err(_) => return false,
+            }
+        } else {
+            match pbkdf2_sha256_impl(input.as_bytes(), &salt, iterations, expected.len()) {
+                Ok(dk) => dk,
+                Err(_) => return false,
+            }
         };
         let matched = constant_time_eq(&computed, &expected);
         computed.fill(0);
@@ -440,6 +451,76 @@ impl PasscodeGuard {
     }
 }
 
+fn hmac_sha512(key: &[u8], data: &[u8]) -> [u8; 64] {
+    const BLOCK_SIZE: usize = 128;
+    let mut k_pad = [0u8; BLOCK_SIZE];
+    if key.len() > BLOCK_SIZE {
+        let digest = Sha512::digest(key);
+        k_pad[..64].copy_from_slice(&digest);
+    } else {
+        k_pad[..key.len()].copy_from_slice(key);
+    }
+
+    let mut ipad = [0x36u8; BLOCK_SIZE];
+    let mut opad = [0x5cu8; BLOCK_SIZE];
+    for i in 0..BLOCK_SIZE {
+        ipad[i] ^= k_pad[i];
+        opad[i] ^= k_pad[i];
+    }
+
+    let mut inner = Sha512::new();
+    inner.update(&ipad);
+    inner.update(data);
+    let inner_hash = inner.finalize();
+
+    let mut outer = Sha512::new();
+    outer.update(&opad);
+    outer.update(&inner_hash);
+    let outer_hash = outer.finalize();
+
+    k_pad.fill(0);
+    ipad.fill(0);
+    opad.fill(0);
+
+    let mut out = [0u8; 64];
+    out.copy_from_slice(&outer_hash);
+    out
+}
+
+pub fn pbkdf2_sha512_impl(
+    password: &[u8],
+    salt: &[u8],
+    iterations: u32,
+    key_len: usize,
+) -> Result<Vec<u8>, String> {
+    if iterations == 0 {
+        return Err("PBKDF2 iterations must be >= 1".to_string());
+    }
+    if key_len == 0 || key_len > 1024 * 1024 {
+        return Err(format!("PBKDF2 key_len out of range: {key_len}"));
+    }
+
+    let blocks = key_len.div_ceil(64);
+    let mut out = Vec::with_capacity(blocks * 64);
+    for block_idx in 1..=(blocks as u32) {
+        let mut salt_block = Vec::with_capacity(salt.len() + 4);
+        salt_block.extend_from_slice(salt);
+        salt_block.extend_from_slice(&block_idx.to_be_bytes());
+
+        let mut u = hmac_sha512(password, &salt_block);
+        let mut t = u;
+        for _ in 1..iterations {
+            u = hmac_sha512(password, &u);
+            for (ti, ui) in t.iter_mut().zip(u.iter()) {
+                *ti ^= *ui;
+            }
+        }
+        out.extend_from_slice(&t);
+    }
+    out.truncate(key_len);
+    Ok(out)
+}
+
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
@@ -515,6 +596,46 @@ mod tests {
         assert!(!guard.disable_passcode("bad").success);
         assert!(guard.disable_passcode("123456").success);
         assert!(!guard.is_passcode_set());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_electron_sha512_passcode_vault_unlock_compatibility() {
+        let dir = std::env::temp_dir().join(format!("guidegram_passcode_sha512_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let salt = [0x42u8; 32];
+        let hash = pbkdf2_sha512_impl(b"ElectronPass!99", &salt, 10_000, 64).unwrap();
+        assert_eq!(hash.len(), 64);
+
+        let vault = PasscodeConfig {
+            is_enabled: true,
+            salt_hex: hex::encode(salt),
+            hash_hex: hex::encode(&hash),
+            iterations: 10_000,
+            algorithm: "sha512".to_string(),
+            auto_lock_minutes: 5,
+            updated_at: 1_766_900_000_000,
+        };
+        fs::write(
+            dir.join("passcode_vault.json"),
+            serde_json::to_string_pretty(&vault).unwrap(),
+        )
+        .unwrap();
+
+        let mut guard = PasscodeGuard::new(Some(&dir));
+        assert!(guard.is_passcode_set());
+        assert!(guard.is_locked());
+
+        let bad = guard.unlock("wrong-pass");
+        assert!(!bad.success);
+        assert!(guard.is_locked());
+
+        let ok = guard.unlock("ElectronPass!99");
+        assert!(ok.success, "{:?}", ok.error);
+        assert!(!guard.is_locked());
 
         let _ = fs::remove_dir_all(&dir);
     }

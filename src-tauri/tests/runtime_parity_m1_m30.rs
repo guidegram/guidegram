@@ -7,7 +7,9 @@ use guidegram_core::warp_crypto::{x25519_keypair_impl, x25519_shared_secret_impl
 use guidegram_tauri_lib::app_state::AppRuntime;
 use guidegram_tauri_lib::ipc::is_channel_supported;
 use guidegram_tauri_lib::mcp::{McpEventBus, McpServer};
-use guidegram_tauri_lib::media::protocol::handle_guidegram_media_request;
+use guidegram_tauri_lib::media::protocol::{
+    handle_guidegram_media_request, media_stream_telemetry_json,
+};
 use guidegram_tauri_lib::media::stickers::{
     detect_sticker_media_from_buffer, process_downloaded_sticker, validate_cached_sticker_file,
     StickerKind,
@@ -25,7 +27,9 @@ use guidegram_tauri_lib::net::proxy::ProxyManager;
 use guidegram_tauri_lib::net::warp::{WarpManager, WireGuardCrypto};
 use guidegram_tauri_lib::security::account_export::AccountExportService;
 use guidegram_tauri_lib::security::ipc_guard::IpcSecurityFilter;
-use guidegram_tauri_lib::security::passcode::{PasscodeGuard, MAX_FAILED_ATTEMPTS};
+use guidegram_tauri_lib::security::passcode::{
+    pbkdf2_sha512_impl, PasscodeConfig, PasscodeGuard, MAX_FAILED_ATTEMPTS,
+};
 use guidegram_tauri_lib::security::privacy::PrivacyProtectionGuard;
 use guidegram_tauri_lib::security::safe_fs::StorageGuardrails;
 use guidegram_tauri_lib::security::secret_chat::SecretChatCrypto;
@@ -1197,4 +1201,162 @@ fn test_startup_latency_budget_under_500ms_with_14_accounts() {
         "Warm startup budget exceeded: {} ms (expected < 150 ms)",
         t_warm_startup.as_millis()
     );
+}
+
+#[test]
+fn test_remediation_parity_security_media_passcode_sqlite_runtime() {
+    let tmp = TempDir::new("remediation_parity");
+    let paths = isolated_data_paths(tmp.path());
+    let guardrails = StorageGuardrails::from_data_paths(&paths);
+
+    // 1. IpcSecurityFilter::check_caller_origin + telemetry
+    let filter = IpcSecurityFilter::new();
+    assert!(filter
+        .check_caller_origin("miniapp-1", Some("http://tauri.localhost/"), "telegram:get-dialogs")
+        .is_err());
+    assert!(filter
+        .check_caller_origin("main", Some("https://evil.example/steal"), "passcode:unlock")
+        .is_err());
+    assert!(filter
+        .check_caller_origin("main", Some("http://tauri.localhost/"), "app:get-version")
+        .is_ok());
+    let sec_tel = filter.get_telemetry_json();
+    assert_eq!(sec_tel["totalChecked"], json!(3));
+    assert_eq!(sec_tel["totalAllowed"], json!(1));
+    assert_eq!(sec_tel["totalBlocked"], json!(2));
+    assert_eq!(
+        sec_tel["violationsByChannel"]["telegram:get-dialogs"],
+        json!(1)
+    );
+    assert_eq!(sec_tel["violationsByChannel"]["passcode:unlock"], json!(1));
+
+    // 2. handle_guidegram_media_request with wry-reverted guidegram-media://localhost/local/<percent-encoded-path>
+    let media_file = paths.media_cache_dir.join("parity clip+1.mp4");
+    fs::write(&media_file, b"0123456789ABCDEF").unwrap();
+    let slash_path = media_file.to_string_lossy().replace('\\', "/");
+    let encoded_path: String = slash_path
+        .trim_start_matches('/')
+        .bytes()
+        .flat_map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'/' => {
+                vec![b as char]
+            }
+            _ => format!("%{b:02X}").chars().collect(),
+        })
+        .collect();
+    let wry_uri = format!("guidegram-media://localhost/local/{encoded_path}");
+
+    let before_tel = media_stream_telemetry_json();
+    let before_total = before_tel["totalRequests"].as_u64().unwrap_or(0);
+    let before_range = before_tel["rangeRequests"].as_u64().unwrap_or(0);
+
+    let full_req = Request::builder().uri(&wry_uri).body(Vec::new()).unwrap();
+    let full_resp = handle_guidegram_media_request(&full_req, &guardrails);
+    assert_eq!(full_resp.status(), StatusCode::OK);
+    assert_eq!(full_resp.body(), b"0123456789ABCDEF");
+    assert_eq!(
+        full_resp
+            .headers()
+            .get("access-control-allow-origin")
+            .and_then(|v| v.to_str().ok()),
+        Some("*")
+    );
+    let expose = full_resp
+        .headers()
+        .get("access-control-expose-headers")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(
+        expose.contains("Content-Range"),
+        "Expected Access-Control-Expose-Headers to contain Content-Range, got: {expose}"
+    );
+
+    let range_req = Request::builder()
+        .uri(&wry_uri)
+        .header(header::RANGE, "bytes=2-5")
+        .body(Vec::new())
+        .unwrap();
+    let range_resp = handle_guidegram_media_request(&range_req, &guardrails);
+    assert_eq!(range_resp.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(range_resp.body(), b"2345");
+
+    let after_tel = media_stream_telemetry_json();
+    assert!(
+        after_tel["totalRequests"].as_u64().unwrap_or(0) >= before_total + 2,
+        "media_stream_telemetry_json totalRequests should increment"
+    );
+    assert!(
+        after_tel["rangeRequests"].as_u64().unwrap_or(0) >= before_range + 1,
+        "media_stream_telemetry_json rangeRequests should increment"
+    );
+
+    // 3. PasscodeGuard Electron-style "algorithm": "sha512" vault compatibility
+    let sha512_dir = tmp.path().join("passcode_sha512");
+    fs::create_dir_all(&sha512_dir).unwrap();
+    let salt = [0x5Au8; 32];
+    let dk = pbkdf2_sha512_impl(b"778899", &salt, 1000, 64).expect("pbkdf2 sha512");
+    let electron_vault = PasscodeConfig {
+        is_enabled: true,
+        salt_hex: hex::encode(salt),
+        hash_hex: hex::encode(dk),
+        iterations: 1000,
+        algorithm: "sha512".to_string(),
+        auto_lock_minutes: 5,
+        updated_at: 1_766_000_000_000,
+    };
+    fs::write(
+        sha512_dir.join("passcode_vault.json"),
+        serde_json::to_string_pretty(&electron_vault).unwrap(),
+    )
+    .unwrap();
+    let mut guard512 = PasscodeGuard::new(Some(&sha512_dir));
+    assert!(guard512.is_passcode_set());
+    assert!(guard512.is_locked());
+    assert!(!guard512.unlock("000000").success);
+    let unlock_ok = guard512.unlock("778899");
+    assert!(unlock_ok.success, "sha512 Electron vault must unlock cleanly");
+    assert!(!guard512.is_locked());
+
+    // 4. SqliteDb::deadlock_telemetry_json() tracks real reads & writes
+    let db = Arc::new(SqliteDb::open(&paths.db_path).expect("open db"));
+    let rt = AppRuntime::new(Arc::clone(&db), paths.clone());
+    kv_repo::kv_set(&rt.db, "remediation_probe", r#""ok""#).unwrap();
+    assert_eq!(
+        kv_repo::kv_get(&rt.db, "remediation_probe")
+            .unwrap()
+            .as_deref(),
+        Some(r#""ok""#)
+    );
+    let db_tel = rt.db.deadlock_telemetry_json();
+    assert!(
+        db_tel["totalOperations"].as_u64().unwrap_or(0) > 0,
+        "deadlock_telemetry_json totalOperations must be > 0 after reads/writes"
+    );
+
+    // 5. AppRuntime telemetry, log file writing, and idempotency dedup
+    let mem_tel = rt.get_memory_pressure_telemetry();
+    assert_eq!(mem_tel["nativeShell"], json!("tauri-v2"));
+    assert!(mem_tel["currentUsage"]["rssMb"].is_number());
+
+    let vault_tel = rt.get_account_vault_telemetry();
+    assert_eq!(vault_tel["vaultBackend"], json!("sqlite-wal"));
+    assert!(vault_tel["totalReads"].as_u64().unwrap_or(0) >= 1);
+
+    let power_tel = rt.get_power_lifecycle_telemetry();
+    assert_eq!(power_tel["isSuspended"], json!(false));
+
+    let integrity = rt.get_integrity_report();
+    assert_eq!(integrity["isTampered"], json!(false));
+
+    rt.push_log("remediation parity log check token ghp_1234567890abcdef1234567890abcdef1234");
+    let log_file = paths.data_dir.join("logs").join("guidegram.log");
+    assert!(log_file.is_file(), "push_log must persist logs/guidegram.log");
+    let recent_logs = rt.read_recent_logs(50);
+    let log_content = recent_logs["content"].as_str().unwrap_or("");
+    assert!(log_content.contains("remediation parity log check"));
+    assert!(!log_content.contains("ghp_1234567890"));
+
+    assert!(rt.check_or_insert_idempotency("msg:acc1:42"));
+    assert!(!rt.check_or_insert_idempotency("msg:acc1:42"));
+    assert!(rt.check_or_insert_idempotency("msg:acc1:43"));
 }

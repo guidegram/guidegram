@@ -6,7 +6,7 @@ import './index.css'
 import { initTauriTransport } from './platform/transport'
 import { initMobileBridge } from './services/mobileBridge'
 
-// Install Tauri v2 Rust transport bridge first (no-op on Electron / Android)
+// Install Tauri v2 Rust transport bridge first (no-op on Android / Web)
 initTauriTransport()
 
 // Ensure window.guidegram is robustly defined for Mobile/Capacitor/Web before anything else

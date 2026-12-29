@@ -369,9 +369,106 @@ for (const pragma of expectedPragmas) {
   assert(dbRs.includes(pragma), `db.rs missing required SQLite WAL pragma: ${pragma}`)
 }
 
+// ---------------------------------------------------------------------------
+// 7. Event Producer Parity Gate: subscribed window.guidegram.on(...) events
+//    must have real emit/emit_to/emit_event producers in non-test src-tauri/src/
+// ---------------------------------------------------------------------------
+function collectRsFiles(dir) {
+  const results = []
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) {
+      results.push(...collectRsFiles(full))
+    } else if (entry.isFile() && entry.name.endsWith('.rs')) {
+      results.push(full)
+    }
+  }
+  return results
+}
+
+const rustSrcFiles = collectRsFiles(path.join(rootDir, 'src-tauri', 'src'))
+const nonTestRustCorpus = rustSrcFiles
+  .map((f) => {
+    const raw = fs.readFileSync(f, 'utf-8')
+    const cfgTestIdx = raw.indexOf('#[cfg(test)]')
+    return cfgTestIdx === -1 ? raw : raw.slice(0, cfgTestIdx)
+  })
+  .join('\n')
+
+const requiredEmittedEvents = [
+  'protocol:deep-link',
+  'system:memory-trim',
+  'telegram:media-downloaded',
+  'telegram:chat-mute-toggled',
+  'telegram:user-status-changed',
+  'telegram:contact-change-detected',
+  'telegram:pinned-messages-updated',
+  'telegram:user-avatar-updated',
+]
+
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+const missingEventProducers = []
+for (const ev of requiredEmittedEvents) {
+  const re = new RegExp(
+    `(?:\\.emit|\\.emit_to|emit_event)\\s*\\(\\s*(?:[^,;)]*,\\s*)?"${escapeRegExp(ev)}"`,
+    'm'
+  )
+  if (!re.test(nonTestRustCorpus)) {
+    missingEventProducers.push(ev)
+  }
+}
+assert.deepEqual(
+  missingEventProducers,
+  [],
+  `Missing native Rust event producers (.emit/.emit_to/emit_event) for subscribed events: ${missingEventProducers.join(', ')}`
+)
+
+// ---------------------------------------------------------------------------
+// 8. Anti-Stub / Inversion Gate on router.rs handlers
+// ---------------------------------------------------------------------------
+const reportNotSpamStart = routerRs.indexOf('"telegram:messages:report-not-spam-raw" =>')
+assert(reportNotSpamStart !== -1, 'router.rs must handle telegram:messages:report-not-spam-raw')
+const reportNotSpamNextArm = routerRs.indexOf(
+  '"telegram:payments:get-resale-star-gifts-merged-raw" =>',
+  reportNotSpamStart
+)
+assert(reportNotSpamNextArm !== -1, 'router.rs must contain following raw arm after report-not-spam-raw')
+const reportNotSpamArm = routerRs.slice(reportNotSpamStart, reportNotSpamNextArm)
+
+assert(
+  !reportNotSpamArm.includes('messages.reportSpam'),
+  'telegram:messages:report-not-spam-raw must NOT invoke messages.reportSpam (inverted logic regression)'
+)
+assert(
+  !/Ok\s*\(\s*Value::Bool\s*\(\s*true\s*\)\s*\)/.test(reportNotSpamArm),
+  'telegram:messages:report-not-spam-raw must NOT silently fall back to Ok(Value::Bool(true))'
+)
+assert(
+  reportNotSpamArm.includes('messages.hidePeerSettingsBar'),
+  'telegram:messages:report-not-spam-raw must invoke messages.hidePeerSettingsBar'
+)
+
+const forceCleanupStart = routerRs.indexOf('"system:force-memory-cleanup" =>')
+assert(forceCleanupStart !== -1, 'router.rs must handle system:force-memory-cleanup')
+const forceCleanupNextArm = routerRs.indexOf('"system:get-ipc-redaction-telemetry" =>', forceCleanupStart)
+assert(forceCleanupNextArm !== -1, 'router.rs must contain arm after system:force-memory-cleanup')
+const forceCleanupArm = routerRs.slice(forceCleanupStart, forceCleanupNextArm)
+
+assert(
+  forceCleanupArm.includes('force_memory_cleanup'),
+  'system:force-memory-cleanup must delegate to runtime.force_memory_cleanup'
+)
+assert(
+  !/json!\(\s*\{\s*"ok":\s*true\s*\}\s*\)/.test(forceCleanupArm),
+  'system:force-memory-cleanup must NOT return a hardcoded { "ok": true } no-op'
+)
+
 console.log(
   `  ✅ [PASS] 100% IPC parity verified: ${stats.total} channels (${stats.nonRaw} non-raw, ${stats.raw} raw | local=${stats.byLocalHandler}, alias=${stats.byTlAlias}, tlMeta=${stats.byTlFunctionMeta}, tlBare=${stats.byBareTlMethod})`
 )
 console.log(
-  `  ✅ [PASS] Layer 233 TL (${tlFunctions.size} functions), MCP (${definedTools.length} tools), SQLite WAL (${definedTables.size} tables, ${definedIndexes.length} indexes) verified`
+  `  ✅ [PASS] Layer 233 TL (${tlFunctions.size} functions), MCP (${definedTools.length} tools), SQLite WAL (${definedTables.size} tables, ${definedIndexes.length} indexes), ${requiredEmittedEvents.length} event producers & anti-stub gates verified`
 )

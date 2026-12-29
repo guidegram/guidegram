@@ -1,71 +1,125 @@
-import assert from 'assert'
-import fs from 'fs'
-import path from 'path'
-import { fileURLToPath } from 'url'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-import { collectMainFiles, readMainTree } from './helpers/readSourceTree.mjs'
+import { collectRustIpcFiles, readRustIpcTree } from './helpers/readSourceTree.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const rootDir = path.resolve(__dirname, '..')
 
-console.log('🧪 Starting IPC Handlers Uniqueness & Resilience Verification...')
+console.log('🧪 Starting Native Rust IPC Handlers Uniqueness & Resilience Verification...')
 
-const mainTsPath = path.join(rootDir, 'electron', 'main.ts')
-assert(fs.existsSync(mainTsPath), 'electron/main.ts must exist')
-const mainFiles = collectMainFiles(rootDir)
-assert(mainFiles.length >= 2, 'electron/main modular directory must contain handler modules')
+const routerRsPath = path.join(rootDir, 'src-tauri', 'src', 'ipc', 'router.rs')
+const windowRsPath = path.join(rootDir, 'src-tauri', 'src', 'ipc', 'window.rs')
+assert.ok(fs.existsSync(routerRsPath), 'src-tauri/src/ipc/router.rs must exist')
+assert.ok(fs.existsSync(windowRsPath), 'src-tauri/src/ipc/window.rs must exist')
 
-const regex = /(?:ipcMain\.(?:handle|on)|registerUniqueIpc(?:Handle|On))\s*\(\s*['"]([^'"]+)['"]/g
-const counts = {}
-const locations = {}
-for (const file of mainFiles) {
-  if (file.relPath.endsWith('ipcRegistry.ts')) continue
-  regex.lastIndex = 0
-  let match
-  while ((match = regex.exec(file.content)) !== null) {
-    const channel = match[1]
-    counts[channel] = (counts[channel] || 0) + 1
-    const lineNum = file.content.substring(0, match.index).split('\n').length
-    locations[channel] = locations[channel] || []
-    locations[channel].push(`${file.relPath}:${lineNum}`)
+const ipcFiles = collectRustIpcFiles(rootDir)
+assert.ok(ipcFiles.length >= 3, 'src-tauri/src/ipc must contain router.rs, window.rs, and args.rs')
+
+const routerContent = fs.readFileSync(routerRsPath, 'utf-8')
+const windowContent = fs.readFileSync(windowRsPath, 'utf-8')
+const ipcTreeContent = readRustIpcTree(rootDir)
+
+// 1. Check LOCAL_AND_HIGH_LEVEL_CHANNELS and LAYER_234_COMPAT_RAW_CHANNELS uniqueness
+const localStart = routerContent.indexOf('const LOCAL_AND_HIGH_LEVEL_CHANNELS:')
+const localEnd = routerContent.indexOf('];', localStart)
+const compatStart = routerContent.indexOf('const LAYER_234_COMPAT_RAW_CHANNELS:')
+const compatEnd = routerContent.indexOf('];', compatStart)
+const aliasStart = routerContent.indexOf('static CHANNEL_TL_ALIASES:')
+const aliasEnd = routerContent.indexOf('fn lookup_tl_alias(')
+assert.ok(
+  localStart !== -1 && localEnd !== -1 && compatStart !== -1 && compatEnd !== -1 && aliasStart !== -1 && aliasEnd !== -1,
+  'router.rs must define channel registries'
+)
+
+const localBlock = routerContent.slice(localStart, localEnd)
+const localChannels = [...localBlock.matchAll(/"([^"]+)"/g)].map((m) => m[1])
+const localSeen = new Set()
+const localDupes = []
+for (const ch of localChannels) {
+  if (localSeen.has(ch)) localDupes.push(ch)
+  localSeen.add(ch)
+}
+assert.deepEqual(localDupes, [], `Duplicate entries in LOCAL_AND_HIGH_LEVEL_CHANNELS: ${localDupes.join(', ')}`)
+assert.ok(localSeen.size >= 150, `Expected >= 150 local/high-level channels, found ${localSeen.size}`)
+
+const compatBlock = routerContent.slice(compatStart, compatEnd)
+const compatChannels = [...compatBlock.matchAll(/"([^"]+)"/g)].map((m) => m[1])
+const compatSeen = new Set()
+const compatDupes = []
+for (const ch of compatChannels) {
+  if (compatSeen.has(ch)) compatDupes.push(ch)
+  compatSeen.add(ch)
+}
+assert.deepEqual(compatDupes, [], `Duplicate entries in LAYER_234_COMPAT_RAW_CHANNELS: ${compatDupes.join(', ')}`)
+
+// 2. Check CHANNEL_TL_ALIASES uniqueness
+const aliasBlock = routerContent.slice(aliasStart, aliasEnd)
+const aliasSeen = new Set()
+const aliasDupes = []
+for (const m of aliasBlock.matchAll(/\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)/g)) {
+  if (aliasSeen.has(m[1])) aliasDupes.push(m[1])
+  aliasSeen.add(m[1])
+}
+assert.deepEqual(aliasDupes, [], `Duplicate keys in CHANNEL_TL_ALIASES: ${aliasDupes.join(', ')}`)
+assert.ok(aliasSeen.size >= 100, `Expected >= 100 CHANNEL_TL_ALIASES, found ${aliasSeen.size}`)
+
+// 3. Check explicit match arms across router.rs (sections 2..4) and window.rs (handle_window_ipc) have zero collisions
+const dispatchStart = routerContent.indexOf('// 2. App / Web / MCP')
+const dispatchEnd = routerContent.indexOf('// 4. Generic Raw / Alias / Bare TL RPC fallback')
+assert.ok(dispatchStart !== -1 && dispatchEnd !== -1, 'router.rs must define sections 2..4 in dispatch_ipc_inner')
+const dispatchSection = routerContent.slice(dispatchStart, dispatchEnd)
+
+const windowMatchStart = windowContent.indexOf('pub async fn handle_window_ipc(')
+const windowMatchEnd = windowContent.indexOf('fn compute_notification_bounds(')
+assert.ok(windowMatchStart !== -1 && windowMatchEnd !== -1, 'window.rs must define handle_window_ipc')
+const windowSection = windowContent.slice(windowMatchStart, windowMatchEnd)
+
+const armCounts = new Map()
+for (const [label, src] of [
+  ['router.rs', dispatchSection],
+  ['window.rs', windowSection],
+]) {
+  for (const line of src.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith('"') && !trimmed.startsWith('| "')) continue
+    if (!trimmed.includes('=>') && !trimmed.startsWith('|')) continue
+    for (const m of trimmed.matchAll(/"([a-z0-9-]+:[a-z0-9:-]+)"/g)) {
+      const ch = m[1]
+      const list = armCounts.get(ch) || []
+      list.push(label)
+      armCounts.set(ch, list)
+    }
   }
 }
 
-assert(
-  Object.keys(counts).length >= 1200,
-  `Expected >= 1200 registered IPC channels across electron/main tree, found ${Object.keys(counts).length}`
-)
-
-const duplicates = []
-for (const [ch, count] of Object.entries(counts)) {
-  if (count > 1) {
-    duplicates.push({ channel: ch, count, locations: locations[ch] })
+const armCollisions = []
+for (const [ch, locs] of armCounts.entries()) {
+  if (locs.length > 1) {
+    armCollisions.push(`${ch} (${locs.join(', ')})`)
   }
 }
+assert.deepEqual(armCollisions, [], `Duplicate IPC dispatch arms detected: ${armCollisions.join('; ')}`)
 
-assert.strictEqual(
-  duplicates.length,
-  0,
-  `Duplicate IPC channel registrations detected across electron/main tree:\n${JSON.stringify(duplicates, null, 2)}`
+// 4. Verify generated channel map >= 1250 unique API methods and core runtime dispatch hooks
+const channelMapSrc = fs.readFileSync(
+  path.join(rootDir, 'src', 'platform', 'ipcChannelMap.generated.ts'),
+  'utf-8'
 )
-console.log(`  ✅ All ${Object.keys(counts).length} IPC channels across ${mainFiles.length} main files are uniquely registered without collisions.`)
-
-const entryContent = fs.readFileSync(mainTsPath, 'utf-8')
-const treeContent = readMainTree(rootDir)
-
-// Verify defensive setupIpcHandlers call and runtime unique registry
-assert(
-  entryContent.includes('setupIpcHandlers()'),
-  'electron/main.ts must call setupIpcHandlers()'
-)
-assert(
-  entryContent.includes('createWindow()') && entryContent.includes('createTray()'),
-  'electron/main.ts must call createTray() and createWindow()'
-)
-assert(
-  treeContent.includes('registerUniqueIpcHandle'),
-  'electron/main tree must enforce runtime uniqueness via registerUniqueIpcHandle'
+const mappedMethods = [...channelMapSrc.matchAll(/"([^"]+)":\s*\{\s*channel:\s*"([^"]+)"/g)]
+assert.ok(
+  mappedMethods.length >= 1250,
+  `Expected >= 1250 generated IPC channels in ipcChannelMap.generated.ts, found ${mappedMethods.length}`
 )
 
-console.log('🎉 IPC Handlers Uniqueness & Resilience verification passed successfully!')
+assert.ok(ipcTreeContent.includes('pub async fn dispatch_ipc('), 'ipc module must expose dispatch_ipc')
+assert.ok(ipcTreeContent.includes('handle_window_ipc('), 'ipc module must delegate window channels to handle_window_ipc')
+assert.ok(ipcTreeContent.includes('is_channel_supported('), 'ipc module must expose is_channel_supported')
+
+console.log(
+  `  ✅ Verified ${mappedMethods.length} generated channels, ${localSeen.size} local/high-level channels, ${aliasSeen.size} TL aliases, and ${armCounts.size} unique dispatch arms with zero collisions.`
+)
+console.log('🎉 Native Rust IPC Handlers Uniqueness & Resilience verification passed successfully!')

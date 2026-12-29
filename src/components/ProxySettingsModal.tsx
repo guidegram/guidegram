@@ -268,9 +268,10 @@ export const ProxySettingsModal: React.FC<ProxySettingsModalProps> = ({
     // Subscribe to live harvested proxy updates
     let unsubHarvest: (() => void) | undefined
     if ((window.guidegram as any)?.onHarvestedProxiesUpdated) {
-      unsubHarvest = (window.guidegram as any).onHarvestedProxiesUpdated((updatedList: ProxyConfig[]) => {
-        if (Array.isArray(updatedList) && updatedList.length > 0) {
-          setHarvestedProxies(updatedList)
+      unsubHarvest = (window.guidegram as any).onHarvestedProxiesUpdated((updated: ProxyConfig[] | { proxies?: ProxyConfig[] }) => {
+        const list = Array.isArray(updated) ? updated : updated?.proxies
+        if (Array.isArray(list) && list.length > 0) {
+          setHarvestedProxies(list)
         }
       })
     }

@@ -107,12 +107,18 @@ export interface MessageBubbleProps {
 export const MessageBubble: React.FC<MessageBubbleProps> = React.memo((p) => {
   const { t } = useI18n()
   const { msg, chat, isSelected, isSelectionMode } = p
+  const [isHovered, setIsHovered] = React.useState(false)
 
   const adminTitle = getSenderAdminTitle(msg, p.chatDetails)
   const effectiveRx = p.reactionOverrides[msg.id] ?? msg.reactions ?? []
   const previewUrl = msg.webPage?.url || (msg.text ? extractFirstUrl(msg.text) : null)
+  const showInteractiveChrome =
+    isHovered ||
+    isSelectionMode ||
+    isSelected ||
+    p.activeReactionPickerMsgId === msg.id
 
-  const SelectionCheckbox = (
+  const SelectionCheckbox = showInteractiveChrome ? (
     <button
       type="button"
       onClick={(e) => { e.stopPropagation(); p.onToggleSelect(msg.id) }}
@@ -123,9 +129,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo((p) => {
         <Check className={`w-3.5 h-3.5 stroke-[2.5] transition-transform ${isSelected ? 'scale-100 text-white' : 'scale-75 opacity-0'}`} />
       </div>
     </button>
-  )
+  ) : null
 
-  const ActionBar = (
+  const ActionBar = showInteractiveChrome ? (
     <MessageActionBar
       msg={msg} chat={chat} isOutgoing={Boolean(msg.isOutgoing)} isSelected={isSelected} isSelectionMode={isSelectionMode}
       allowedReactions={p.allowedReactions} reactionOverrides={p.reactionOverrides}
@@ -138,13 +144,19 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo((p) => {
       onStartEdit={p.onStartEdit} onTranslate={p.onTranslate} onDelete={p.onDelete}
       onToggleSelect={p.onToggleSelect} onShowToast={p.onShowToast}
     />
-  )
+  ) : null
 
   return (
     <div
       id={`msg-${msg.id}`} data-message-id={msg.id}
-      onMouseEnter={() => { p.hoveredMessageRef.current = msg }}
-      onMouseLeave={() => { if (p.hoveredMessageRef.current?.id === msg.id) p.hoveredMessageRef.current = null }}
+      onMouseEnter={() => {
+        p.hoveredMessageRef.current = msg
+        if (!isHovered) setIsHovered(true)
+      }}
+      onMouseLeave={() => {
+        if (p.hoveredMessageRef.current?.id === msg.id) p.hoveredMessageRef.current = null
+        if (isHovered) setIsHovered(false)
+      }}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); p.setContextMenu(buildMessageContextMenuState(e, msg)) }}
       onClick={async (e) => {
         if (p.hasMovedPastThresholdRef.current) return
@@ -161,7 +173,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo((p) => {
         if (target?.closest('.message-bubble-text, pre, code, blockquote, button, a, input, textarea, [role="button"]') || (window.getSelection()?.toString().trim().length ?? 0) > 0) return
         e.stopPropagation(); p.onReply(msg)
       }}
-      className={`flex flex-col group transition-all select-text message-bubble-container ${chat.isChannel && !chat.isGroup ? 'items-center' : msg.isOutgoing ? 'items-end' : 'items-start'}`}
+      className={`flex flex-col group transition-colors select-text message-bubble-container ${chat.isChannel && !chat.isGroup ? 'items-center' : msg.isOutgoing ? 'items-end' : 'items-start'}`}
     >
       <div
         className={`relative flex items-end gap-1.5 ${
@@ -305,4 +317,69 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo((p) => {
       </div>
     </div>
   )
+}, (prev, next) => {
+  const id = next.msg.id
+  const basicEqual =
+    prev.msg === next.msg &&
+    prev.messages === next.messages &&
+    prev.chat?.id === next.chat?.id &&
+    prev.chat?.accountId === next.chat?.accountId &&
+    prev.chat?.readOutboxMaxId === next.chat?.readOutboxMaxId &&
+    prev.chatDetails === next.chatDetails &&
+    prev.isSelected === next.isSelected &&
+    prev.isSelectionMode === next.isSelectionMode &&
+    prev.isPinned === next.isPinned &&
+    prev.canDelete === next.canDelete &&
+    prev.showSenderAvatar === next.showSenderAvatar &&
+    prev.showMessageId === next.showMessageId &&
+    prev.showSeconds === next.showSeconds &&
+    prev.quickForwardToSaved === next.quickForwardToSaved &&
+    prev.alwaysDeleteBoth === next.alwaysDeleteBoth &&
+    prev.copyCallbackData === next.copyCallbackData &&
+    prev.autoDownload === next.autoDownload &&
+    prev.allowedReactions === next.allowedReactions &&
+    prev.monoforumThreads === next.monoforumThreads &&
+    prev.chatFontSize === next.chatFontSize &&
+    prev.bubbleRadius === next.bubbleRadius &&
+    prev.bubblePadding === next.bubblePadding &&
+    prev.searchQuery === next.searchQuery &&
+    prev.savedSearchQuery === next.savedSearchQuery &&
+    prev.activeTopicId === next.activeTopicId &&
+    prev.activeMonoforumPeerId === next.activeMonoforumPeerId &&
+    prev.reactionOverrides[id] === next.reactionOverrides[id] &&
+    (prev.activeReactionPickerMsgId === id) === (next.activeReactionPickerMsgId === id) &&
+    prev.showAllReactions === next.showAllReactions &&
+    prev.translations[id] === next.translations[id] &&
+    prev.translatingIds[id] === next.translatingIds[id] &&
+    prev.downloadedMedia[id] === next.downloadedMedia[id] &&
+    prev.downloadedMedia[`${id}_thumb`] === next.downloadedMedia[`${id}_thumb`] &&
+    prev.loadingMediaIds[id] === next.loadingMediaIds[id] &&
+    prev.downloadProgress[id] === next.downloadProgress[id] &&
+    (prev.activeVideoId === id) === (next.activeVideoId === id) &&
+    (prev.playingVoiceId === id) === (next.playingVoiceId === id) &&
+    (next.playingVoiceId !== id || prev.voiceCurrentTime === next.voiceCurrentTime) &&
+    prev.voicePlaybackSpeed === next.voicePlaybackSpeed &&
+    prev.transcriptions[id] === next.transcriptions[id] &&
+    prev.transcribingIds[id] === next.transcribingIds[id] &&
+    prev.callingBotBtnId === next.callingBotBtnId &&
+    prev.groupedAlbums === next.groupedAlbums
+  if (!basicEqual) return false
+
+  if (next.msg.groupedId) {
+    const album = next.groupedAlbums.get(next.msg.groupedId)
+    if (album && album.length > 1) {
+      for (let i = 0; i < album.length; i++) {
+        const itemId = album[i].id
+        if (
+          prev.downloadedMedia[itemId] !== next.downloadedMedia[itemId] ||
+          prev.downloadedMedia[`${itemId}_thumb`] !== next.downloadedMedia[`${itemId}_thumb`] ||
+          prev.loadingMediaIds[itemId] !== next.loadingMediaIds[itemId] ||
+          prev.downloadProgress[itemId] !== next.downloadProgress[itemId]
+        ) {
+          return false
+        }
+      }
+    }
+  }
+  return true
 })

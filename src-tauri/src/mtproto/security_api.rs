@@ -1,5 +1,7 @@
 use crate::models::{PrivacySecuritySettings, TwoFactorStatus};
 use crate::mtproto::client_pool::MtprotoPool;
+use crate::mtproto::raw_rpc::lookup_function_meta;
+use crate::mtproto::raw_rpc_norm::{normalize_rpc_params_sync, normalize_rpc_response};
 use crate::security::passcode::PasscodeGuard;
 use grammers_tl_types as tl;
 use serde::{Deserialize, Serialize};
@@ -33,48 +35,105 @@ pub struct NotifySettingsInput {
 }
 
 fn parse_privacy_key(key: &str) -> Result<tl::enums::InputPrivacyKey, String> {
-    let clean = key.trim();
+    let trimmed = key.trim();
+    let clean_owned: String;
+    let clean = if trimmed.starts_with('{') {
+        if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(trimmed) {
+            if let Some(tag) = map.get("_").and_then(|v| v.as_str()) {
+                clean_owned = tag.trim().to_string();
+                clean_owned.as_str()
+            } else {
+                trimmed
+            }
+        } else {
+            trimmed
+        }
+    } else {
+        trimmed
+    };
     match clean {
-        "statusTimestamp" | "lastSeen" | "inputPrivacyKeyStatusTimestamp" => {
+        "statusTimestamp" | "status_timestamp" | "lastSeen" | "inputPrivacyKeyStatusTimestamp" => {
             Ok(tl::enums::InputPrivacyKey::StatusTimestamp)
         }
-        "chatInvite" | "invites" | "inputPrivacyKeyChatInvite" => {
+        "chatInvite" | "chat_invite" | "invites" | "inputPrivacyKeyChatInvite" => {
             Ok(tl::enums::InputPrivacyKey::ChatInvite)
         }
-        "phoneCall" | "calls" | "inputPrivacyKeyPhoneCall" => {
+        "phoneCall" | "phone_call" | "calls" | "inputPrivacyKeyPhoneCall" => {
             Ok(tl::enums::InputPrivacyKey::PhoneCall)
         }
-        "phoneP2P" | "callsP2P" | "inputPrivacyKeyPhoneP2P" => {
+        "phoneP2P" | "phone_p2p" | "callsP2P" | "inputPrivacyKeyPhoneP2P" => {
             Ok(tl::enums::InputPrivacyKey::PhoneP2P)
         }
         "forwards" | "forwardedMessages" | "inputPrivacyKeyForwards" => {
             Ok(tl::enums::InputPrivacyKey::Forwards)
         }
-        "profilePhoto" | "profilePhotos" | "inputPrivacyKeyProfilePhoto" => {
+        "profilePhoto" | "profile_photo" | "profilePhotos" | "inputPrivacyKeyProfilePhoto" => {
             Ok(tl::enums::InputPrivacyKey::ProfilePhoto)
         }
-        "phoneNumber" | "inputPrivacyKeyPhoneNumber" => {
+        "phoneNumber" | "phone_number" | "inputPrivacyKeyPhoneNumber" => {
             Ok(tl::enums::InputPrivacyKey::PhoneNumber)
         }
-        "addedByPhone" | "inputPrivacyKeyAddedByPhone" => {
+        "addedByPhone" | "added_by_phone" | "inputPrivacyKeyAddedByPhone" => {
             Ok(tl::enums::InputPrivacyKey::AddedByPhone)
         }
-        "voiceMessages" | "inputPrivacyKeyVoiceMessages" => {
+        "voiceMessages" | "voice_messages" | "inputPrivacyKeyVoiceMessages" => {
             Ok(tl::enums::InputPrivacyKey::VoiceMessages)
         }
         "about" | "bio" | "inputPrivacyKeyAbout" => Ok(tl::enums::InputPrivacyKey::About),
         "birthday" | "inputPrivacyKeyBirthday" => Ok(tl::enums::InputPrivacyKey::Birthday),
-        "starGiftsAutoSave" | "gifts" | "inputPrivacyKeyStarGiftsAutoSave" => {
+        "starGiftsAutoSave" | "star_gifts_auto_save" | "gifts" | "inputPrivacyKeyStarGiftsAutoSave" => {
             Ok(tl::enums::InputPrivacyKey::StarGiftsAutoSave)
         }
-        "noPaidMessages" | "messages" | "inputPrivacyKeyNoPaidMessages" => {
+        "noPaidMessages" | "no_paid_messages" | "messages" | "inputPrivacyKeyNoPaidMessages" => {
             Ok(tl::enums::InputPrivacyKey::NoPaidMessages)
         }
-        "savedMusic" | "inputPrivacyKeySavedMusic" => {
+        "savedMusic" | "saved_music" | "inputPrivacyKeySavedMusic" => {
             Ok(tl::enums::InputPrivacyKey::SavedMusic)
         }
         _ => serde_json::from_value(Value::String(clean.to_string()))
             .map_err(|e| format!("Unknown privacy key '{clean}': {e}")),
+    }
+}
+
+pub fn parse_notify_settings_input(val: &Value) -> NotifySettingsInput {
+    let show_previews = val
+        .get("showPreviews")
+        .or_else(|| val.get("show_previews"))
+        .and_then(|v| v.as_bool());
+    let silent = val.get("silent").and_then(|v| v.as_bool());
+    let mute_until = val
+        .get("muteUntil")
+        .or_else(|| val.get("mute_until"))
+        .and_then(|v| v.as_i64())
+        .map(|n| {
+            if n > 10_000_000_000 {
+                (n / 1000) as i32
+            } else {
+                n as i32
+            }
+        })
+        .or_else(|| {
+            val.get("muted")
+                .or_else(|| val.get("isMuted"))
+                .or_else(|| val.get("is_muted"))
+                .and_then(|v| v.as_bool())
+                .map(|m| if m { i32::MAX } else { 0 })
+        });
+    let stories_muted = val
+        .get("storiesMuted")
+        .or_else(|| val.get("stories_muted"))
+        .and_then(|v| v.as_bool());
+    let stories_hide_sender = val
+        .get("storiesHideSender")
+        .or_else(|| val.get("stories_hide_sender"))
+        .and_then(|v| v.as_bool());
+
+    NotifySettingsInput {
+        show_previews,
+        silent,
+        mute_until,
+        stories_muted,
+        stories_hide_sender,
     }
 }
 
@@ -230,7 +289,77 @@ pub async fn get_privacy_rules(
         .invoke(&tl::functions::account::GetPrivacy { key: tl_key })
         .await
         .map_err(|e| format!("account.getPrivacy failed: {e}"))?;
-    serde_json::to_value(&res).map_err(|e| e.to_string())
+    let val = serde_json::to_value(&res).map_err(|e| e.to_string())?;
+    Ok(normalize_rpc_response(val))
+}
+
+async fn resolve_privacy_rule_users(
+    pool: &MtprotoPool,
+    account_id: &str,
+    item: &Value,
+) -> Vec<tl::enums::InputUser> {
+    let mut users = Vec::new();
+    let list_opt = item
+        .get("users")
+        .or_else(|| item.get("userIds"))
+        .or_else(|| item.get("user_ids"))
+        .and_then(|v| v.as_array());
+    if let Some(list) = list_opt {
+        for u in list {
+            let uid_opt = u
+                .as_str()
+                .map(str::to_string)
+                .or_else(|| u.as_i64().map(|n| n.to_string()))
+                .or_else(|| {
+                    u.get("userId")
+                        .or_else(|| u.get("user_id"))
+                        .or_else(|| u.get("id"))
+                        .and_then(|x| x.as_str().map(str::to_string).or_else(|| x.as_i64().map(|n| n.to_string())))
+                });
+            if let Some(uid) = uid_opt {
+                if let Ok(iu) = pool.resolve_input_user(account_id, &uid).await {
+                    users.push(iu);
+                }
+            }
+        }
+    }
+    users
+}
+
+async fn resolve_privacy_rule_chats(
+    pool: &MtprotoPool,
+    account_id: &str,
+    item: &Value,
+) -> Vec<i64> {
+    let mut chats = Vec::new();
+    let list_opt = item
+        .get("chats")
+        .or_else(|| item.get("chatIds"))
+        .or_else(|| item.get("chat_ids"))
+        .and_then(|v| v.as_array());
+    if let Some(list) = list_opt {
+        for c in list {
+            let raw = c
+                .as_i64()
+                .or_else(|| c.as_str().and_then(|s| s.trim().parse::<i64>().ok()));
+            if let Some(id) = raw {
+                let abs_id = id.abs();
+                let bare = if let Some(stripped) = id.to_string().strip_prefix("-100") {
+                    stripped.parse::<i64>().unwrap_or(abs_id)
+                } else {
+                    abs_id
+                };
+                chats.push(bare);
+            } else if let Some(s) = c.as_str() {
+                if let Ok(tl::enums::InputPeer::Channel(ch)) = pool.resolve_input_peer(account_id, s).await {
+                    chats.push(ch.channel_id);
+                } else if let Ok(tl::enums::InputPeer::Chat(ch)) = pool.resolve_input_peer(account_id, s).await {
+                    chats.push(ch.chat_id);
+                }
+            }
+        }
+    }
+    chats
 }
 
 pub async fn set_privacy_rules(
@@ -278,42 +407,32 @@ pub async fn set_privacy_rules(
                     rules.push(tl::enums::InputPrivacyRule::InputPrivacyValueDisallowBots);
                 }
                 "inputPrivacyValueAllowUsers" | "allowUsers" => {
-                    let mut users = Vec::new();
-                    if let Some(list) = item.get("users").and_then(|v| v.as_array()) {
-                        for u in list {
-                            if let Some(uid) = u
-                                .as_str()
-                                .map(str::to_string)
-                                .or_else(|| u.as_i64().map(|n| n.to_string()))
-                            {
-                                if let Ok(iu) = pool.resolve_input_user(account_id, &uid).await {
-                                    users.push(iu);
-                                }
-                            }
-                        }
-                    }
+                    let users = resolve_privacy_rule_users(pool, account_id, item).await;
                     rules.push(tl::enums::InputPrivacyRule::InputPrivacyValueAllowUsers(
                         tl::types::InputPrivacyValueAllowUsers { users },
                     ));
                 }
                 "inputPrivacyValueDisallowUsers" | "disallowUsers" => {
-                    let mut users = Vec::new();
-                    if let Some(list) = item.get("users").and_then(|v| v.as_array()) {
-                        for u in list {
-                            if let Some(uid) = u
-                                .as_str()
-                                .map(str::to_string)
-                                .or_else(|| u.as_i64().map(|n| n.to_string()))
-                            {
-                                if let Ok(iu) = pool.resolve_input_user(account_id, &uid).await {
-                                    users.push(iu);
-                                }
-                            }
-                        }
-                    }
+                    let users = resolve_privacy_rule_users(pool, account_id, item).await;
                     rules.push(
                         tl::enums::InputPrivacyRule::InputPrivacyValueDisallowUsers(
                             tl::types::InputPrivacyValueDisallowUsers { users },
+                        ),
+                    );
+                }
+                "inputPrivacyValueAllowChatParticipants" | "allowChatParticipants" => {
+                    let chats = resolve_privacy_rule_chats(pool, account_id, item).await;
+                    rules.push(
+                        tl::enums::InputPrivacyRule::InputPrivacyValueAllowChatParticipants(
+                            tl::types::InputPrivacyValueAllowChatParticipants { chats },
+                        ),
+                    );
+                }
+                "inputPrivacyValueDisallowChatParticipants" | "disallowChatParticipants" => {
+                    let chats = resolve_privacy_rule_chats(pool, account_id, item).await;
+                    rules.push(
+                        tl::enums::InputPrivacyRule::InputPrivacyValueDisallowChatParticipants(
+                            tl::types::InputPrivacyValueDisallowChatParticipants { chats },
                         ),
                     );
                 }
@@ -336,7 +455,8 @@ pub async fn set_privacy_rules(
         .invoke(&tl::functions::account::SetPrivacy { key: tl_key, rules })
         .await
         .map_err(|e| format!("account.setPrivacy failed: {e}"))?;
-    serde_json::to_value(&res).map_err(|e| e.to_string())
+    let val = serde_json::to_value(&res).map_err(|e| e.to_string())?;
+    Ok(normalize_rpc_response(val))
 }
 
 pub async fn get_privacy_settings(
@@ -497,15 +617,45 @@ pub async fn update_password(
     new_settings: &Value,
 ) -> Result<bool, String> {
     let client = pool.get_connected_client(account_id)?;
-    let input_pwd: tl::enums::InputCheckPasswordSrp = if password.is_null() {
-        tl::enums::InputCheckPasswordSrp::InputCheckPasswordEmpty
-    } else {
-        serde_json::from_value(password.clone())
-            .map_err(|e| format!("Invalid InputCheckPasswordSRP: {e}"))?
-    };
-    let settings: tl::enums::account::PasswordInputSettings =
-        serde_json::from_value(new_settings.clone())
-            .map_err(|e| format!("Invalid PasswordInputSettings: {e}"))?;
+    let (input_pwd, settings) =
+        if let Some(meta) = lookup_function_meta("account.updatePasswordSettings") {
+            let norm = normalize_rpc_params_sync(
+                None,
+                meta,
+                json!({
+                    "password": if password.is_null() {
+                        Value::String("InputCheckPasswordEmpty".to_string())
+                    } else {
+                        password.clone()
+                    },
+                    "newSettings": new_settings,
+                }),
+            )?;
+            let pwd_val = norm
+                .get("password")
+                .cloned()
+                .unwrap_or_else(|| Value::String("InputCheckPasswordEmpty".to_string()));
+            let set_val = norm
+                .get("new_settings")
+                .cloned()
+                .unwrap_or_else(|| new_settings.clone());
+            let p: tl::enums::InputCheckPasswordSrp = serde_json::from_value(pwd_val)
+                .map_err(|e| format!("Invalid InputCheckPasswordSRP: {e}"))?;
+            let s: tl::enums::account::PasswordInputSettings = serde_json::from_value(set_val)
+                .map_err(|e| format!("Invalid PasswordInputSettings: {e}"))?;
+            (p, s)
+        } else {
+            let p: tl::enums::InputCheckPasswordSrp = if password.is_null() {
+                tl::enums::InputCheckPasswordSrp::InputCheckPasswordEmpty
+            } else {
+                serde_json::from_value(password.clone())
+                    .map_err(|e| format!("Invalid InputCheckPasswordSRP: {e}"))?
+            };
+            let s: tl::enums::account::PasswordInputSettings =
+                serde_json::from_value(new_settings.clone())
+                    .map_err(|e| format!("Invalid PasswordInputSettings: {e}"))?;
+            (p, s)
+        };
 
     client
         .invoke(&tl::functions::account::UpdatePasswordSettings {
@@ -522,8 +672,12 @@ async fn resolve_input_notify_peer(
     scope: &str,
 ) -> Result<tl::enums::InputNotifyPeer, String> {
     match scope.trim() {
-        "users" | "inputNotifyUsers" => Ok(tl::enums::InputNotifyPeer::InputNotifyUsers),
-        "chats" | "inputNotifyChats" => Ok(tl::enums::InputNotifyPeer::InputNotifyChats),
+        "" | "default" | "users" | "inputNotifyUsers" => {
+            Ok(tl::enums::InputNotifyPeer::InputNotifyUsers)
+        }
+        "chats" | "groups" | "inputNotifyChats" => {
+            Ok(tl::enums::InputNotifyPeer::InputNotifyChats)
+        }
         "broadcasts" | "channels" | "inputNotifyBroadcasts" => {
             Ok(tl::enums::InputNotifyPeer::InputNotifyBroadcasts)
         }
@@ -547,7 +701,8 @@ pub async fn get_notify_settings(
         .invoke(&tl::functions::account::GetNotifySettings { peer })
         .await
         .map_err(|e| format!("account.getNotifySettings failed: {e}"))?;
-    serde_json::to_value(&res).map_err(|e| e.to_string())
+    let val = serde_json::to_value(&res).map_err(|e| e.to_string())?;
+    Ok(normalize_rpc_response(val))
 }
 
 pub async fn update_notify_settings(
@@ -600,7 +755,8 @@ pub async fn get_wallpapers(
     match res {
         tl::enums::account::WallPapers::NotModified => Ok(json!({ "wallpapers": [] })),
         tl::enums::account::WallPapers::Papers(p) => {
-            serde_json::to_value(&p).map_err(|e| e.to_string())
+            let val = serde_json::to_value(&p).map_err(|e| e.to_string())?;
+            Ok(normalize_rpc_response(val))
         }
     }
 }
@@ -611,7 +767,10 @@ pub async fn update_personal_channel(
     channel_id: Option<&str>,
 ) -> Result<bool, String> {
     let client = pool.get_connected_client(account_id)?;
-    let channel = match channel_id.filter(|s| !s.trim().is_empty()) {
+    let channel = match channel_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "0" && !s.eq_ignore_ascii_case("empty"))
+    {
         Some(cid) => pool.resolve_input_channel(account_id, cid).await?,
         None => tl::enums::InputChannel::Empty,
     };

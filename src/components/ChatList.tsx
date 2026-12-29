@@ -171,6 +171,7 @@ export const renderDialogSnippet = (
           accountId={accountId || ''}
           documentId={matchEmoji.documentId}
           fallback={sub}
+          compact
           className="inline-block w-4 h-4 align-[-0.15em] object-contain mx-0.5 select-none shrink-0"
         />
       )
@@ -471,7 +472,7 @@ export const ChatList = React.memo<ChatListProps>(({
   // Filter local dialogs based on active tab & search query (Title/Username only, no message body pollution)
   const cleanQuery = searchQuery.trim().toLowerCase().replace(/^@/, '')
   const normQuery = normalizeSearchText(cleanQuery)
-  const filteredDialogs = dialogs.filter((dialog) => {
+  const filteredDialogs = React.useMemo(() => dialogs.filter((dialog) => {
     // Suppress proxy sponsor channels & promoted dialogs to keep chat list ad-free
     if (dialog.isSponsored || dialog.isSponsorChannel) {
       return false
@@ -572,7 +573,7 @@ export const ChatList = React.memo<ChatListProps>(({
     }
 
     return true
-  })
+  }), [dialogs, normQuery, cleanQuery, searchQuery, searchScope, searchFilter, activeTab, pvFilter, cloudFolders])
 
   // Order folder dialogs: pinnedPeerIds in their exact specified order, followed by other dialogs
   const sortedFilteredDialogs = React.useMemo(() => {
@@ -684,32 +685,37 @@ export const ChatList = React.memo<ChatListProps>(({
     [activeStoryPeers]
   )
 
-  // Counts for PV filter toggle
-  const userDialogs = React.useMemo(() => {
-    return dialogs.filter(
-      (d) =>
-        d.isUser &&
-        !d.isBot &&
-        !d.isSponsored &&
-        !d.isSponsorChannel &&
-        d.folderId !== 1 &&
-        !(d as any).archived
-    )
-  }, [dialogs])
-
-  const contactsCount = React.useMemo(() => {
-    return userDialogs.filter((d) => Boolean(d.isContact)).length
-  }, [userDialogs])
-
-  const nonContactsCount = React.useMemo(() => {
-    return userDialogs.filter((d) => !d.isContact).length
-  }, [userDialogs])
-
-  const nonContactsUnread = React.useMemo(() => {
-    return userDialogs
-      .filter((d) => !d.isContact && d.unreadCount > 0)
-      .reduce((acc, d) => acc + d.unreadCount, 0)
-  }, [userDialogs])
+  // Counts for PV filter toggle (single-pass, skipped when users tab is inactive)
+  const pvStats = React.useMemo(() => {
+    if (activeTab !== 'users') {
+      return { total: 0, contacts: 0, nonContacts: 0, nonContactsUnread: 0 }
+    }
+    let total = 0
+    let contacts = 0
+    let nonContacts = 0
+    let nonContactsUnread = 0
+    for (let i = 0; i < dialogs.length; i++) {
+      const d = dialogs[i]
+      if (
+        !d.isUser ||
+        d.isBot ||
+        d.isSponsored ||
+        d.isSponsorChannel ||
+        d.folderId === 1 ||
+        (d as any).archived
+      ) {
+        continue
+      }
+      total++
+      if (d.isContact) {
+        contacts++
+      } else {
+        nonContacts++
+        if (d.unreadCount > 0) nonContactsUnread += d.unreadCount
+      }
+    }
+    return { total, contacts, nonContacts, nonContactsUnread }
+  }, [dialogs, activeTab])
 
   // Debounced Telegram MTProto Global Search
   const searchTimeoutRef = useRef<any>(null)
@@ -775,17 +781,32 @@ export const ChatList = React.memo<ChatListProps>(({
     }
   }, [searchQuery, searchFilter, searchScope, searchDateFilter, customDate, account?.id])
 
-  // Format time (e.g. 14:20 or Yesterday)
-  const formatTime = useCallback((timestamp?: number) => {
-    if (!timestamp) return ''
-    const ms = timestamp < 1e11 ? timestamp * 1000 : timestamp
-    const date = new Date(ms)
-    const now = new Date()
-    if (date.toDateString() === now.toDateString()) {
-      return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
-    }
-    return date.toLocaleDateString([], { month: 'short', day: 'numeric' })
-  }, [])
+  // Cached formatters + fast day-boundary check (avoids per-row Intl locale resolution during scroll)
+  const timeFmtShort = React.useMemo(
+    () => new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hour12: false }),
+    []
+  )
+  const dateFmtShort = React.useMemo(
+    () => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }),
+    []
+  )
+  const formatTime = useCallback(
+    (timestamp?: number) => {
+      if (!timestamp) return ''
+      const ms = timestamp < 1e11 ? timestamp * 1000 : timestamp
+      const date = new Date(ms)
+      const now = new Date()
+      if (
+        date.getFullYear() === now.getFullYear() &&
+        date.getMonth() === now.getMonth() &&
+        date.getDate() === now.getDate()
+      ) {
+        return timeFmtShort.format(date)
+      }
+      return dateFmtShort.format(date)
+    },
+    [timeFmtShort, dateFmtShort]
+  )
 
   // Highlight search snippet in global results with flexible Persian normalization
   const highlightSnippet = (text: string, q: string) => {
@@ -805,6 +826,52 @@ export const ChatList = React.memo<ChatListProps>(({
       )
     )
   }
+
+  const lastLoadMoreCheckRef = useRef(0)
+  const handleDialogListScroll = useCallback(
+    (e: React.UIEvent<HTMLDivElement>) => {
+      if (isLoadingMoreDialogs || searchQuery.trim()) return
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+      if (now - lastLoadMoreCheckRef.current < 120) return
+      lastLoadMoreCheckRef.current = now
+      const el = e.currentTarget
+      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 240) {
+        onLoadMoreDialogs?.()
+      }
+    },
+    [isLoadingMoreDialogs, searchQuery, onLoadMoreDialogs]
+  )
+
+  const renderVirtualDialogItem = useCallback(
+    (dialog: DialogItem) => (
+      <DialogListItem
+        dialog={dialog}
+        isPinnedOverride={currentFolder ? isPinnedInActiveView(dialog) : undefined}
+        isSelected={activeChatId === dialog.id}
+        showChatId={showChatId}
+        formatTime={formatTime}
+        formatNumber={formatNumber}
+        t={t}
+        onSelect={handleSelectDialog}
+        story={storyPeerMap.get(dialog.id)}
+        onOpenStory={handleOpenStory}
+        onContextMenu={handleItemContextMenu}
+      />
+    ),
+    [
+      currentFolder,
+      isPinnedInActiveView,
+      activeChatId,
+      showChatId,
+      formatTime,
+      formatNumber,
+      t,
+      handleSelectDialog,
+      storyPeerMap,
+      handleOpenStory,
+      handleItemContextMenu,
+    ]
+  )
 
   return (
     <div className="w-full flex-1 min-h-0 bg-dark-850 flex flex-col select-none titlebar-no-drag">
@@ -1193,7 +1260,7 @@ export const ChatList = React.memo<ChatListProps>(({
 
       {/* PV Filter Toggle (All / Contacts / Non-Contacts) in Users Tab */}
       {activeTab === 'users' && !searchQuery.trim() && (
-        <div className="shrink-0 px-2.5 py-1.5 bg-dark-900/60 backdrop-blur-sm border-b border-white/5 flex items-center justify-between gap-1 select-none">
+        <div className="shrink-0 px-2.5 py-1.5 bg-dark-900/95 border-b border-white/5 flex items-center justify-between gap-1 select-none">
           <div className="flex items-center gap-1 p-0.5 bg-dark-800/80 rounded-xl border border-white/5 w-full">
             <button
               type="button"
@@ -1207,7 +1274,7 @@ export const ChatList = React.memo<ChatListProps>(({
               <MessageSquare className="w-3.5 h-3.5 shrink-0" />
               <span>{t('pv.all')}</span>
               <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-dark-750/80 text-gray-400">
-                {formatNumber(userDialogs.length)}
+                {formatNumber(pvStats.total)}
               </span>
             </button>
 
@@ -1223,7 +1290,7 @@ export const ChatList = React.memo<ChatListProps>(({
               <UserCheck className="w-3.5 h-3.5 shrink-0" />
               <span>{t('pv.contacts')}</span>
               <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-dark-750/80 text-gray-400">
-                {formatNumber(contactsCount)}
+                {formatNumber(pvStats.contacts)}
               </span>
             </button>
 
@@ -1239,9 +1306,9 @@ export const ChatList = React.memo<ChatListProps>(({
               <UserX className="w-3.5 h-3.5 shrink-0" />
               <span>{t('pv.non_contacts')}</span>
               <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-dark-750/80 text-gray-400">
-                {formatNumber(nonContactsCount)}
+                {formatNumber(pvStats.nonContacts)}
               </span>
-              {nonContactsUnread > 0 && (
+              {pvStats.nonContactsUnread > 0 && (
                 <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shadow-[0_0_6px_rgba(251,191,36,0.8)]" />
               )}
             </button>
@@ -1410,31 +1477,10 @@ export const ChatList = React.memo<ChatListProps>(({
           activeChatId={activeChatId}
           ariaLabel={t('app.all_chats') || 'Chat Conversations'}
           itemHeight={DIALOG_ROW_HEIGHT}
-          overscan={6}
+          overscan={4}
           onSelectChat={handleSelectDialog}
-          onScroll={(e) => {
-            const el = e.currentTarget
-            if (el.scrollTop + el.clientHeight >= el.scrollHeight - 240) {
-              if (!searchQuery.trim()) {
-                onLoadMoreDialogs?.()
-              }
-            }
-          }}
-          renderItem={(dialog) => (
-            <DialogListItem
-              dialog={dialog}
-              isPinnedOverride={currentFolder ? isPinnedInActiveView(dialog) : undefined}
-              isSelected={activeChatId === dialog.id}
-              showChatId={showChatId}
-              formatTime={formatTime}
-              formatNumber={formatNumber}
-              t={t}
-              onSelect={handleSelectDialog}
-              story={storyPeerMap.get(dialog.id)}
-              onOpenStory={handleOpenStory}
-              onContextMenu={handleItemContextMenu}
-            />
-          )}
+          onScroll={handleDialogListScroll}
+          renderItem={renderVirtualDialogItem}
           footer={
             isLoadingMoreDialogs ? (
               <div className="flex items-center justify-center gap-2 py-3 text-[11px] text-accent-cyan font-medium animate-in fade-in duration-150">
@@ -1675,35 +1721,39 @@ const StickerMiniThumbnail: React.FC<{ dialog: DialogItem }> = React.memo(({ dia
     }
 
     let isMounted = true
-    window.guidegram
-      .getStickerData(dialog.accountId, st.id, st.accessHash, st.fileReferenceHex)
-      .then((res: any) => {
-        if (!isMounted || !res) return
-        if (res.format === 'lottie' && isValidMiniLottieData(res.data)) {
-          const lottieEntry: StickerThumbEntry = { format: 'lottie', data: res.data }
-          setStickerThumbCache(cacheKey, lottieEntry)
-          setEntry(lottieEntry)
-          return
-        }
-        if (res.format === 'video' && res.url) {
-          const videoEntry: StickerThumbEntry = { format: 'video', url: res.url }
-          setStickerThumbCache(cacheKey, videoEntry)
-          setEntry(videoEntry)
-          return
-        }
-        const url = res.url || (res.format === 'image' ? res.data : undefined)
-        if (url) {
-          const imageEntry: StickerThumbEntry = { format: 'image', url }
-          setStickerThumbCache(cacheKey, imageEntry)
-          setEntry(imageEntry)
-        }
-      })
-      .catch(() => {
-        if (isMounted) setHasError(true)
-      })
+    const rafId = requestAnimationFrame(() => {
+      if (!isMounted || !window.guidegram?.getStickerData) return
+      window.guidegram
+        .getStickerData(dialog.accountId, st.id, st.accessHash, st.fileReferenceHex)
+        .then((res: any) => {
+          if (!isMounted || !res) return
+          if (res.format === 'lottie' && isValidMiniLottieData(res.data)) {
+            const lottieEntry: StickerThumbEntry = { format: 'lottie', data: res.data }
+            setStickerThumbCache(cacheKey, lottieEntry)
+            setEntry(lottieEntry)
+            return
+          }
+          if (res.format === 'video' && res.url) {
+            const videoEntry: StickerThumbEntry = { format: 'video', url: res.url }
+            setStickerThumbCache(cacheKey, videoEntry)
+            setEntry(videoEntry)
+            return
+          }
+          const url = res.url || (res.format === 'image' ? res.data : undefined)
+          if (url) {
+            const imageEntry: StickerThumbEntry = { format: 'image', url }
+            setStickerThumbCache(cacheKey, imageEntry)
+            setEntry(imageEntry)
+          }
+        })
+        .catch(() => {
+          if (isMounted) setHasError(true)
+        })
+    })
 
     return () => {
       isMounted = false
+      cancelAnimationFrame(rafId)
     }
   }, [dialog.accountId, dialog.lastMessageThumb, st?.id, st?.accessHash, st?.fileReferenceHex, cacheKey])
 
@@ -1719,27 +1769,31 @@ const StickerMiniThumbnail: React.FC<{ dialog: DialogItem }> = React.memo(({ dia
     let cancelled = false
     let anim: ReturnType<LottieLib['loadAnimation']> | null = null
 
-    getLottie()
-      .then((lottie) => {
-        if (cancelled || !lottieContainerRef.current) return
-        try {
-          anim = lottie.loadAnimation({
-            container,
-            renderer: 'svg',
-            loop: true,
-            autoplay: true,
-            animationData: cloneMiniLottieData(lottieData),
-          })
-        } catch {
+    const rafId = requestAnimationFrame(() => {
+      if (cancelled || !lottieContainerRef.current) return
+      getLottie()
+        .then((lottie) => {
+          if (cancelled || !lottieContainerRef.current) return
+          try {
+            anim = lottie.loadAnimation({
+              container,
+              renderer: 'canvas',
+              loop: true,
+              autoplay: true,
+              animationData: cloneMiniLottieData(lottieData),
+            })
+          } catch {
+            if (!cancelled) setHasError(true)
+          }
+        })
+        .catch(() => {
           if (!cancelled) setHasError(true)
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setHasError(true)
-      })
+        })
+    })
 
     return () => {
       cancelled = true
+      cancelAnimationFrame(rafId)
       anim?.destroy()
       anim = null
     }
@@ -1750,7 +1804,7 @@ const StickerMiniThumbnail: React.FC<{ dialog: DialogItem }> = React.memo(({ dia
       <div
         ref={lottieContainerRef}
         title={dialog.lastMessageText || 'Sticker'}
-        className="w-5 h-5 shrink-0 rounded overflow-hidden transition-transform group-hover:scale-105"
+        className="w-5 h-5 shrink-0 rounded overflow-hidden"
       />
     )
   }
@@ -1764,7 +1818,7 @@ const StickerMiniThumbnail: React.FC<{ dialog: DialogItem }> = React.memo(({ dia
         muted
         playsInline
         onError={() => setHasError(true)}
-        className="w-5 h-5 object-contain shrink-0 rounded transition-transform group-hover:scale-105"
+        className="w-5 h-5 object-contain shrink-0 rounded"
       />
     )
   }
@@ -1774,8 +1828,10 @@ const StickerMiniThumbnail: React.FC<{ dialog: DialogItem }> = React.memo(({ dia
       <img
         src={entry.url}
         alt={dialog.lastMessageText || 'Sticker'}
+        decoding="async"
+        loading="lazy"
         onError={() => setHasError(true)}
-        className="w-5 h-5 object-contain shrink-0 rounded transition-transform group-hover:scale-105"
+        className="w-5 h-5 object-contain shrink-0 rounded"
       />
     )
   }
@@ -1823,7 +1879,10 @@ export const DialogListItem = React.memo<DialogListItemProps>(
         tabIndex={0}
         aria-selected={isSelected}
         aria-label={`${displayTitle}${dialog.unreadCount ? `, ${dialog.unreadCount} unread` : ''}`}
-        onClick={() => onSelect(dialog.id)}
+        onClick={(e) => {
+          e.currentTarget.closest('[role="listbox"]')?.removeAttribute('data-keyboard-nav-until')
+          onSelect(dialog.id)
+        }}
         onContextMenu={(e) => onContextMenu?.(e, dialog)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
@@ -1831,10 +1890,10 @@ export const DialogListItem = React.memo<DialogListItemProps>(
             onSelect(dialog.id)
           }
         }}
-        className={`chat-virtual-item h-[64px] flex flex-col justify-center mx-1.5 my-[2px] px-2.5 py-1.5 rounded-xl transition-all duration-150 ease-out cursor-pointer border relative group active:scale-[0.988] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan/50 ${
+        className={`chat-virtual-item h-[64px] flex flex-col justify-center mx-1.5 my-[2px] px-2.5 py-1.5 rounded-xl cursor-pointer border relative group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-cyan/50 ${
           isSelected
             ? 'bg-primary-500/15 border-primary-500/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
-            : 'border-transparent hover:bg-white/[0.045] hover:border-white/[0.06]'
+            : 'border-transparent hover:bg-white/[0.06] hover:border-white/[0.08]'
         }`}
       >
         {/* Active Selection Accent Bar */}
@@ -1904,6 +1963,7 @@ export const DialogListItem = React.memo<DialogListItemProps>(
                     accountId={dialog.accountId}
                     documentId={dialog.customEmojiStatusId}
                     fallback="⭐"
+                    compact
                     className="inline-block w-3.5 h-3.5 object-contain shrink-0"
                   />
                 ) : dialog.isPremium ? (
@@ -1952,6 +2012,8 @@ export const DialogListItem = React.memo<DialogListItemProps>(
                           <img
                             src={dialog.lastMessageThumb}
                             alt=""
+                            decoding="async"
+                            loading="lazy"
                             className="w-4 h-4 rounded object-cover shrink-0 border border-white/10"
                           />
                         )}
@@ -1975,7 +2037,7 @@ export const DialogListItem = React.memo<DialogListItemProps>(
                 {showChatId && (
                   <span
                     title="Telegram Chat ID"
-                    className="text-[9px] text-gray-400 font-mono bg-dark-900/60 px-1 py-0.2 rounded border border-white/5 hidden group-hover:inline-block"
+                    className="pointer-events-none opacity-0 group-hover:opacity-100 absolute top-1 right-12 z-10 text-[9px] text-gray-400 font-mono bg-dark-900/95 px-1 py-0.2 rounded border border-white/10"
                   >
                     #{dialog.id}
                   </span>
@@ -2021,7 +2083,13 @@ export const DialogListItem = React.memo<DialogListItemProps>(
     return (
       prev.isSelected === next.isSelected &&
       prev.showChatId === next.showChatId &&
+      prev.t === next.t &&
+      prev.formatNumber === next.formatNumber &&
+      prev.formatTime === next.formatTime &&
       prev.dialog.id === next.dialog.id &&
+      prev.dialog.accountId === next.dialog.accountId &&
+      prev.dialog.isSecretChat === next.dialog.isSecretChat &&
+      prev.dialog.isSavedMessages === next.dialog.isSavedMessages &&
       prev.dialog.unreadCount === next.dialog.unreadCount &&
       prev.dialog.unreadMentionsCount === next.dialog.unreadMentionsCount &&
       prev.dialog.lastMessageDate === next.dialog.lastMessageDate &&
@@ -2030,8 +2098,10 @@ export const DialogListItem = React.memo<DialogListItemProps>(
       prev.dialog.lastMessageIsOutgoing === next.dialog.lastMessageIsOutgoing &&
       prev.dialog.lastMessageMediaType === next.dialog.lastMessageMediaType &&
       prev.dialog.lastMessageThumb === next.dialog.lastMessageThumb &&
+      prev.dialog.lastMessageEntities === next.dialog.lastMessageEntities &&
       prev.dialog.lastMessageSticker?.id === next.dialog.lastMessageSticker?.id &&
       prev.dialog.draft?.text === next.dialog.draft?.text &&
+      prev.dialog.draft?.entities === next.dialog.draft?.entities &&
       prev.dialog.avatarUrl === next.dialog.avatarUrl &&
       prev.dialog.title === next.dialog.title &&
       prev.isPinnedOverride === next.isPinnedOverride &&

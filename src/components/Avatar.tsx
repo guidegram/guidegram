@@ -20,6 +20,129 @@ interface AvatarProps {
 const avatarMemoryCache = new Map<string, string>()
 // Module-level deduplicator for in-flight photo requests
 const pendingAvatarRequests = new Map<string, Promise<string | null>>()
+// Bounded concurrency queue + scroll-idle deferral for all getProfilePhoto IPC calls
+const MAX_CONCURRENT_AVATAR_FETCHES = 3
+const AVATAR_SCROLL_IDLE_MS = 120
+
+interface QueuedAvatarEntry {
+  accountId: string
+  peerId: string
+  listeners: Set<(url: string | null) => void>
+}
+
+const queuedAvatarFetches = new Map<string, QueuedAvatarEntry>()
+let activeAvatarFetchCount = 0
+let lastAvatarScrollTs = 0
+let avatarDrainTimer: ReturnType<typeof setTimeout> | null = null
+let scrollTrackerAttached = false
+
+function ensureAvatarScrollTracker() {
+  if (scrollTrackerAttached || typeof window === 'undefined') return
+  scrollTrackerAttached = true
+  window.addEventListener(
+    'scroll',
+    () => {
+      lastAvatarScrollTs = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    },
+    { passive: true, capture: true }
+  )
+}
+
+function getElapsedSinceLastScroll(): number {
+  if (lastAvatarScrollTs <= 0) return AVATAR_SCROLL_IDLE_MS
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+  return now - lastAvatarScrollTs
+}
+
+function scheduleAvatarQueueDrain() {
+  if (avatarDrainTimer !== null || queuedAvatarFetches.size === 0) return
+  const elapsed = getElapsedSinceLastScroll()
+  const delay = elapsed < AVATAR_SCROLL_IDLE_MS ? Math.ceil(AVATAR_SCROLL_IDLE_MS - elapsed) : 0
+  avatarDrainTimer = setTimeout(() => {
+    avatarDrainTimer = null
+    drainAvatarQueue()
+  }, delay)
+}
+
+function drainAvatarQueue() {
+  if (typeof window === 'undefined' || !window.guidegram?.getProfilePhoto) return
+  if (queuedAvatarFetches.size === 0) return
+  if (getElapsedSinceLastScroll() < AVATAR_SCROLL_IDLE_MS) {
+    scheduleAvatarQueueDrain()
+    return
+  }
+
+  while (
+    activeAvatarFetchCount < MAX_CONCURRENT_AVATAR_FETCHES &&
+    queuedAvatarFetches.size > 0
+  ) {
+    const nextIter = queuedAvatarFetches.entries().next()
+    if (nextIter.done) break
+    const [reqKey, entry] = nextIter.value
+    queuedAvatarFetches.delete(reqKey)
+    if (entry.listeners.size === 0) continue
+
+    activeAvatarFetchCount += 1
+    let fetchPromise = pendingAvatarRequests.get(reqKey)
+    if (!fetchPromise) {
+      fetchPromise = window.guidegram
+        .getProfilePhoto(entry.accountId, entry.peerId)
+        .catch(() => null)
+        .finally(() => {
+          pendingAvatarRequests.delete(reqKey)
+        })
+      pendingAvatarRequests.set(reqKey, fetchPromise)
+    }
+
+    fetchPromise
+      .then((result) => {
+        for (const listener of entry.listeners) {
+          listener(result)
+        }
+      })
+      .finally(() => {
+        activeAvatarFetchCount = Math.max(0, activeAvatarFetchCount - 1)
+        scheduleAvatarQueueDrain()
+      })
+  }
+}
+
+function enqueueAvatarFetch(
+  reqKey: string,
+  accountId: string,
+  peerId: string,
+  onResult: (url: string | null) => void
+): () => void {
+  ensureAvatarScrollTracker()
+  const inFlight = pendingAvatarRequests.get(reqKey)
+  if (inFlight) {
+    let active = true
+    inFlight.then((res) => {
+      if (active) onResult(res)
+    })
+    return () => {
+      active = false
+    }
+  }
+
+  let entry = queuedAvatarFetches.get(reqKey)
+  if (!entry) {
+    entry = { accountId, peerId, listeners: new Set() }
+    queuedAvatarFetches.set(reqKey, entry)
+  }
+  entry.listeners.add(onResult)
+  scheduleAvatarQueueDrain()
+
+  return () => {
+    const current = queuedAvatarFetches.get(reqKey)
+    if (current) {
+      current.listeners.delete(onResult)
+      if (current.listeners.size === 0) {
+        queuedAvatarFetches.delete(reqKey)
+      }
+    }
+  }
+}
 // Singleton IPC event dispatcher so 50+ mounted avatars share one listener instead of leaking
 const avatarUpdateSubscribers = new Map<string, Set<(url: string | null) => void>>()
 let avatarGlobalUnsub: (() => void) | null = null
@@ -149,27 +272,19 @@ export const Avatar: React.FC<AvatarProps> = ({
     setHasError(false)
   }, [effectiveUrl])
 
-  // Lazy fetch full photo only when missing or when requested for large avatar views (lg, xl)
+  // Lazy fetch full photo through bounded concurrency queue + scroll-idle deferral
   useEffect(() => {
     if (!accountId || !peerId || !cacheKey || !window.guidegram?.getProfilePhoto) return
-    // If already cached (including negative result) or an HD prop is provided for regular sizes, skip IPC fetch
+    // If already cached (including negative result), skip IPC fetch
     if (avatarMemoryCache.has(cacheKey)) return
-    if (isHdPhoto(avatarUrl) && size !== 'lg' && size !== 'xl') return
+    // For regular list sizes, skip IPC fetch when a valid avatarUrl/strippedThumb is already provided
+    if (size !== 'lg' && size !== 'xl' && (isPropValid || isHdPhoto(avatarUrl))) return
+    // For large avatar views (lg, xl), skip only if already HD
+    if ((size === 'lg' || size === 'xl') && isHdPhoto(avatarUrl)) return
 
     let isMounted = true
     const reqKey = `${accountId}_${peerId}`
-    let fetchPromise = pendingAvatarRequests.get(reqKey)
-    if (!fetchPromise) {
-      fetchPromise = window.guidegram
-        .getProfilePhoto(accountId, peerId)
-        .catch(() => null)
-        .finally(() => {
-          pendingAvatarRequests.delete(reqKey)
-        })
-      pendingAvatarRequests.set(reqKey, fetchPromise)
-    }
-
-    fetchPromise.then((photoDataUrl) => {
+    const cancelQueued = enqueueAvatarFetch(reqKey, accountId, peerId, (photoDataUrl) => {
       if (!isMounted) return
       if (isHdPhoto(photoDataUrl)) {
         avatarMemoryCache.set(cacheKey, photoDataUrl!)
@@ -189,6 +304,7 @@ export const Avatar: React.FC<AvatarProps> = ({
 
     return () => {
       isMounted = false
+      cancelQueued()
     }
   }, [accountId, peerId, cacheKey, isPropValid, avatarUrl, size])
 
@@ -218,7 +334,7 @@ export const Avatar: React.FC<AvatarProps> = ({
     }[size]
     shapeClasses = `${squircleRadius} border border-white/10`
   } else if (resolvedShape === 'droplet') {
-    shapeClasses = '[clip-path:url(#guidegram-avatar-droplet)] rounded-none drop-shadow-[0_0_1px_rgba(255,255,255,0.25)]'
+    shapeClasses = 'rounded-[44%_56%_52%_48%/46%_46%_54%_54%] border border-white/15'
   }
 
   const cursorClass = onClick ? 'cursor-pointer hover:opacity-90 transition-opacity' : ''
@@ -253,6 +369,8 @@ export const Avatar: React.FC<AvatarProps> = ({
       <img
         src={currentUrl!}
         alt=""
+        decoding="async"
+        loading="lazy"
         onClick={onClick}
         onError={() => setHasError(true)}
         className={`${dimensionClasses} ${shapeClasses} object-cover shrink-0 select-none ${cursorClass} ${className}`}

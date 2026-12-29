@@ -481,3 +481,57 @@ pub async fn set_bot_commands(
         .await
         .map_err(|e| format!("bots.setBotCommands failed: {e}"))
 }
+
+pub fn map_bot_menu_button_to_json(button: &tl::enums::BotMenuButton) -> Value {
+    match button {
+        tl::enums::BotMenuButton::Commands => {
+            json!({ "type": "commands", "text": "Commands" })
+        }
+        tl::enums::BotMenuButton::Button(b) => {
+            json!({ "type": "web_app", "text": b.text, "url": b.url })
+        }
+        tl::enums::BotMenuButton::Default => {
+            json!({ "type": "default" })
+        }
+    }
+}
+
+pub async fn get_bot_menu_button(
+    pool: &MtprotoPool,
+    account_id: &str,
+    bot_id: &str,
+) -> Result<Value, String> {
+    let client = pool.get_connected_client(account_id)?;
+    let user_id = pool.resolve_input_user(account_id, bot_id).await?;
+    let res = client
+        .invoke(&tl::functions::bots::GetBotMenuButton { user_id })
+        .await
+        .map_err(|e| format!("bots.getBotMenuButton failed: {e}"))?;
+    Ok(map_bot_menu_button_to_json(&res))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_map_bot_menu_button_to_json() {
+        assert_eq!(
+            map_bot_menu_button_to_json(&tl::enums::BotMenuButton::Default),
+            json!({ "type": "default" })
+        );
+        assert_eq!(
+            map_bot_menu_button_to_json(&tl::enums::BotMenuButton::Commands),
+            json!({ "type": "commands", "text": "Commands" })
+        );
+        assert_eq!(
+            map_bot_menu_button_to_json(&tl::enums::BotMenuButton::Button(
+                tl::types::BotMenuButton {
+                    text: "Open App".to_string(),
+                    url: "https://example.com/app".to_string(),
+                }
+            )),
+            json!({ "type": "web_app", "text": "Open App", "url": "https://example.com/app" })
+        );
+    }
+}

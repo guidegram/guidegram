@@ -570,7 +570,7 @@ export const MiniAppModal: React.FC<MiniAppModalProps> = ({
               <Smartphone className={`w-3.5 h-3.5 ${isFullscreen ? 'text-primary-400' : ''}`} />
             </button>
 
-            {/* Pop-out into Electron Standalone Window */}
+            {/* Pop-out into Standalone Window */}
             <button
               type="button"
               onClick={handlePopOut}
