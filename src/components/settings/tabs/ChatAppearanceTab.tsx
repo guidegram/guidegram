@@ -1,10 +1,10 @@
 import React, { useRef, useState } from 'react'
-import { Bookmark, CheckCheck, ChevronRight, Clock, Code, ExternalLink, Folder, Hash, Image as ImageIcon, Keyboard, Moon, Paintbrush, Send, Sparkles, Trash2, Type, Users, Zap } from 'lucide-react'
+import { Bookmark, CheckCheck, ChevronRight, Clock, Code, ExternalLink, Folder, Hash, Image as ImageIcon, Keyboard, LayoutList, MessageSquare, Moon, Paintbrush, Send, Sparkles, Trash2, Type, Users, Zap } from 'lucide-react'
 import { useI18n } from '../../../i18n'
 import { SettingsCollapsibleGroup, SettingsRow, SettingsSection, SettingsToggleRow } from '../SettingsPrimitives'
 import { MicrophaseRpcPanel } from '../microphase/MicrophaseRpcPanel'
 import { CHAT_CORE_SPECS } from '../microphase/specs'
-import { SettingsTabProps } from '../types'
+import { ChatStyleMode, SettingsTabProps } from '../types'
 import { ChatAppearanceSubModals } from './ChatAppearanceSubModals'
 
 const ChatAppearanceTab: React.FC<SettingsTabProps> = ({ accounts, targetAccountId, draft, updateDraft, onOpenShortcuts }) => {
@@ -13,6 +13,7 @@ const ChatAppearanceTab: React.FC<SettingsTabProps> = ({ accounts, targetAccount
   const wallpaperInputRef = useRef<HTMLInputElement>(null)
 
   const [activeTheme, setActiveTheme] = useState<'classic' | 'day' | 'tinted' | 'night'>(() => (localStorage.getItem('guidegram_theme') as any) || 'tinted')
+  const [chatStyle, setChatStyle] = useState<ChatStyleMode>(() => draft.chatStyle || (localStorage.getItem('guidegram_chat_style') === 'plain' ? 'plain' : 'bubbles'))
   const [selectedAccentColor, setSelectedAccentColor] = useState<number>(() => Number(localStorage.getItem('guidegram_accent_id') || 8))
   const [selectedNameColor, setSelectedNameColor] = useState<number>(() => Number(localStorage.getItem('guidegram_name_color') || 4))
   const [autoNightMode, setAutoNightMode] = useState('Off')
@@ -33,6 +34,15 @@ const ChatAppearanceTab: React.FC<SettingsTabProps> = ({ accounts, targetAccount
     localStorage.setItem('guidegram_theme', theme)
     document.documentElement.setAttribute('data-theme', theme)
     showToast(`Theme changed to ${theme}`)
+  }
+
+  const handleSelectChatStyle = (mode: ChatStyleMode) => {
+    setChatStyle(mode)
+    localStorage.setItem('guidegram_chat_style', mode)
+    document.documentElement.setAttribute('data-chat-style', mode)
+    window.dispatchEvent(new CustomEvent('guidegram:chat-style-changed', { detail: mode }))
+    updateDraft({ chatStyle: mode })
+    showToast(mode === 'plain' ? (isPersian ? 'نمای ساده (بدون حباب) فعال شد' : 'Plain (bubble-less) chat style enabled') : (isPersian ? 'نمای حبابی فعال شد' : 'Bubble chat style enabled'))
   }
 
   const handleSelectAccentColor = (id: number, hex: string) => {
@@ -169,6 +179,33 @@ const ChatAppearanceTab: React.FC<SettingsTabProps> = ({ accounts, targetAccount
       </SettingsSection>
 
       <SettingsSection title={isPersian ? 'ظاهر پیام‌ها و میانبرها' : 'Appearance & Shortcuts'}>
+        <div className="px-3.5 py-2.5 flex items-center justify-between gap-3 border-b border-white/5">
+          <div className="flex items-center gap-3 min-w-0">
+            <LayoutList className="w-4 h-4 text-accent-cyan shrink-0" />
+            <div className="min-w-0">
+              <div className="text-[13px] font-medium text-gray-100">{isPersian ? 'سبک نمایش پیام‌ها' : 'Chat Layout Style'}</div>
+              <div className="text-[11px] text-gray-400">{isPersian ? 'حبابی استاندارد یا ساده بدون حباب (Plain)' : 'Standard message bubbles or bubble-less Plain view'}</div>
+            </div>
+          </div>
+          <div className="flex items-center gap-1 bg-dark-900/90 p-1 rounded-xl border border-white/10 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleSelectChatStyle('bubbles')}
+              className={`px-2.5 py-1 rounded-lg text-[11.5px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${chatStyle === 'bubbles' ? 'bg-primary-600 text-white shadow-xs' : 'text-gray-400 hover:text-white'}`}
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>{isPersian ? 'حبابی' : 'Bubbles'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectChatStyle('plain')}
+              className={`px-2.5 py-1 rounded-lg text-[11.5px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${chatStyle === 'plain' ? 'bg-primary-600 text-white shadow-xs' : 'text-gray-400 hover:text-white'}`}
+            >
+              <LayoutList className="w-3.5 h-3.5" />
+              <span>{isPersian ? 'ساده (Plain)' : 'Plain'}</span>
+            </button>
+          </div>
+        </div>
         <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3"><Type className="w-4 h-4 text-gray-400" /><span className="text-[13px] font-medium text-gray-100">Message Font Size</span></div>
           <div className="flex items-center gap-1">

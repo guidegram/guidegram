@@ -6,6 +6,88 @@ import type {
   WebPagePreview,
 } from '../../types/telegramTypes'
 
+export interface TextLidCandidate {
+  language: string
+  score: number
+}
+
+export interface TextLidResult {
+  language: string
+  confidence: number
+  script: string
+  alternatives: TextLidCandidate[]
+}
+
+export interface OfflineTranslateResult {
+  ok: boolean
+  sourceLang: string
+  targetLang: string
+  sourceText: string
+  translatedText: string
+  provider: string
+  fromCache: boolean
+  confidence: number
+  note?: string
+}
+
+export interface SpellcheckIssue {
+  word: string
+  offset: number
+  length: number
+  suggestions: string[]
+}
+
+export interface SpellcheckResult {
+  language: string
+  totalWords: number
+  misspelledCount: number
+  issues: SpellcheckIssue[]
+  loadedDictionaries: string[]
+}
+
+export interface DictionaryInfo {
+  name: string
+  wordCount: number
+  path: string
+  isCustom: boolean
+}
+
+export interface DictionaryListResult {
+  dictionaries: DictionaryInfo[]
+  customWordsCount: number
+}
+
+export interface EncryptedBackupSummary {
+  outputPath?: string
+  canceled?: boolean
+  fileCount?: number
+  rawBytes?: number
+  compressedBytes?: number
+  encryptedBytes?: number
+  sha256Hex?: string
+  createdAt?: number
+}
+
+export interface EncryptedBackupEntryMeta {
+  path: string
+  sizeBytes: number
+  sha256Hex: string
+}
+
+export interface EncryptedBackupManifest {
+  format: string
+  entryCount: number
+  totalRawBytes: number
+  entries: EncryptedBackupEntryMeta[]
+}
+
+export interface EncryptedRestoreSummary {
+  targetDir: string
+  restoredFiles: number
+  skippedFiles: number
+  totalBytes: number
+}
+
 export const systemApi = {
   getMtprotoStatus: (): Promise<{
     layer: number
@@ -113,4 +195,52 @@ export const systemApi = {
     ipcContract.invoke('system:simulate-power-resume', { sleepDurationMs }),
   getMtprotoAuditReport: (): Promise<Record<string, unknown>> =>
     ipcContract.invoke('telegram:get-mtproto-audit'),
+  detectTextLanguage: (text: string): Promise<TextLidResult> =>
+    ipcContract.invoke('lid:detect-text', { text }),
+  offlineTranslateText: (
+    text: string,
+    targetLang: string,
+    sourceLang?: string
+  ): Promise<OfflineTranslateResult> =>
+    ipcContract.invoke('offline:translate-text', { text, targetLang, sourceLang }),
+  saveTranslationMemory: (
+    sourceLang: string,
+    targetLang: string,
+    sourceText: string,
+    translatedText: string
+  ): Promise<boolean> =>
+    ipcContract.invoke('offline:save-translation-memory', {
+      sourceLang,
+      targetLang,
+      sourceText,
+      translatedText,
+    }),
+  spellcheckOffline: (text: string, lang?: string): Promise<SpellcheckResult> =>
+    ipcContract.invoke('offline:spellcheck', { text, lang }),
+  addCustomDictionaryWord: (word: string): Promise<{ added: boolean; totalCustomWords: number }> =>
+    ipcContract.invoke('offline:add-custom-word', { word }),
+  listOfflineDictionaries: (): Promise<DictionaryListResult> =>
+    ipcContract.invoke('offline:list-dictionaries'),
+  exportEncryptedDataBackup: (
+    passphrase: string,
+    outputPath?: string
+  ): Promise<EncryptedBackupSummary> =>
+    ipcContract.invoke('backup:export-encrypted-data', { passphrase, outputPath }),
+  inspectEncryptedDataBackup: (
+    archivePath: string,
+    passphrase: string
+  ): Promise<EncryptedBackupManifest> =>
+    ipcContract.invoke('backup:inspect-encrypted-data', { archivePath, passphrase }),
+  restoreEncryptedDataBackup: (
+    archivePath: string,
+    passphrase: string,
+    overwrite = true,
+    targetDir?: string
+  ): Promise<EncryptedRestoreSummary> =>
+    ipcContract.invoke('backup:restore-encrypted-data', {
+      archivePath,
+      passphrase,
+      overwrite,
+      targetDir,
+    }),
 }

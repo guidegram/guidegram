@@ -1752,8 +1752,6 @@ dependencies = [
 [[package]]
 name = "grammers-client"
 version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d72e6a294d409c22c860d442bc78894507c0ad066733acc27c5d23fed8ef9bb"
 dependencies = [
  "futures-util",
  "grammers-crypto",
@@ -1825,8 +1823,6 @@ dependencies = [
 [[package]]
 name = "grammers-session"
 version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "221a58eaf6bfb61ecd1cb8bc58c20d2bc7ec3749b968bc90d52bcf9a8547d4e6"
 dependencies = [
  "grammers-tl-types",
  "serde",
@@ -1855,8 +1851,6 @@ dependencies = [
 [[package]]
 name = "grammers-tl-types"
 version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eb4da570f8dbcea3e0d0a1746240045555bacc56b4d57d3a81204ee0e84736bd"
 dependencies = [
  "grammers-tl-gen",
  "grammers-tl-parser",
@@ -1918,7 +1912,7 @@ dependencies = [
 
 [[package]]
 name = "guidegram-core"
-version = "3.0.0-rc.5"
+version = "3.0.0-rc.6"
 dependencies = [
  "aes-gcm",
  "aho-corasick",
@@ -1931,6 +1925,7 @@ dependencies = [
  "napi-build",
  "napi-derive",
  "pbkdf2",
+ "ring",
  "serde",
  "serde_json",
  "sha1",
@@ -1941,7 +1936,7 @@ dependencies = [
 
 [[package]]
 name = "guidegram-tauri"
-version = "3.0.0-rc.5"
+version = "3.0.0-rc.6"
 dependencies = [
  "arboard",
  "axum",
@@ -1980,7 +1975,7 @@ dependencies = [
 
 [[package]]
 name = "guidegram-wasm"
-version = "3.0.0-rc.5"
+version = "3.0.0-rc.6"
 
 [[package]]
 name = "half"

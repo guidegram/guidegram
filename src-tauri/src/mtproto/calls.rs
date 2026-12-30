@@ -1,9 +1,18 @@
+//! MTProto Group/P2P/Conference Calls & WebRTC Signaling Bridge (`CAP-019`).
+//!
+//! Note on external C++ dependencies:
+//! Native C++ `tgcalls`/`tg_owt` sidecar linking is externally blocked in this repository
+//! (missing C++ WebRTC sources/toolchain). These helpers bridge the WebView `RTCPeerConnection`
+//! & WebAudio media engine (`src/utils/webrtcCallEngine.ts`) to Telegram MTProto `phone.*`
+//! signaling RPCs and conference E2E key-commitment payloads.
+
 use crate::models::{GroupCallInfo, GroupCallParticipantItem};
 use crate::mtproto::client_pool::MtprotoPool;
 use crate::mtproto::mappers::{
     extract_stripped_thumb_from_user_photo, format_user_name, peer_id_from_tl_peer, TlPeerLookup,
 };
 use grammers_tl_types as tl;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 fn build_input_group_call(call_id: &str, access_hash: &str) -> Result<tl::enums::InputGroupCall, String> {
@@ -291,4 +300,329 @@ pub async fn toggle_group_call_record(
         .await
         .map_err(|e| format!("phone.toggleGroupCallRecord failed: {e}"))?;
     Ok(true)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WebRtcIceServer {
+    pub urls: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credential: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WebRtcJoinPayload {
+    pub sdp_offer: Option<String>,
+    pub ice_ufrag: Option<String>,
+    pub ice_pwd: Option<String>,
+    pub ssrc: Option<u32>,
+    pub audio_only: Option<bool>,
+    pub muted: Option<bool>,
+    pub video_stopped: Option<bool>,
+    pub invite_hash: Option<String>,
+    pub public_key_hex: Option<String>,
+    pub block_hex: Option<String>,
+}
+
+pub fn build_webrtc_join_params(payload: &WebRtcJoinPayload) -> Value {
+    let mut obj = json!({
+        "transport": "webrtc",
+        "audioOnly": payload.audio_only.unwrap_or(true),
+        "codecs": ["opus", "VP8", "H264"],
+    });
+    if let Some(map) = obj.as_object_mut() {
+        if let Some(ufrag) = payload.ice_ufrag.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            map.insert("ufrag".to_string(), Value::String(ufrag.to_string()));
+        }
+        if let Some(pwd) = payload.ice_pwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            map.insert("pwd".to_string(), Value::String(pwd.to_string()));
+        }
+        if let Some(ssrc) = payload.ssrc {
+            map.insert("ssrc".to_string(), json!(ssrc));
+        }
+        if let Some(sdp) = payload.sdp_offer.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            map.insert("sdp".to_string(), Value::String(sdp.to_string()));
+        }
+    }
+    obj
+}
+
+pub fn parse_call_config_ice_servers(raw_config: &Value) -> Vec<WebRtcIceServer> {
+    let mut servers: Vec<WebRtcIceServer> = Vec::new();
+    let candidate_arrays = [
+        raw_config.get("rtc_servers"),
+        raw_config.get("rtcServers"),
+        raw_config.get("stun_servers"),
+        raw_config.get("turn_servers"),
+        raw_config.get("iceServers"),
+    ];
+
+    for arr_opt in candidate_arrays.into_iter().flatten() {
+        if let Some(arr) = arr_opt.as_array() {
+            for item in arr {
+                if let Some(url_str) = item.as_str() {
+                    let clean = url_str.trim();
+                    if !clean.is_empty() {
+                        servers.push(WebRtcIceServer {
+                            urls: vec![clean.to_string()],
+                            username: None,
+                            credential: None,
+                        });
+                    }
+                    continue;
+                }
+                let mut urls = Vec::new();
+                if let Some(u) = item.get("url").and_then(|v| v.as_str()) {
+                    if !u.trim().is_empty() {
+                        urls.push(u.trim().to_string());
+                    }
+                }
+                if let Some(u_arr) = item.get("urls").and_then(|v| v.as_array()) {
+                    for u in u_arr {
+                        if let Some(s) = u.as_str() {
+                            if !s.trim().is_empty() {
+                                urls.push(s.trim().to_string());
+                            }
+                        }
+                    }
+                }
+                if let Some(ip) = item.get("ip").and_then(|v| v.as_str()) {
+                    let port = item.get("port").and_then(|v| v.as_u64()).unwrap_or(3478);
+                    let is_turn = item.get("turn").and_then(|v| v.as_bool()).unwrap_or(false)
+                        || item.get("username").is_some();
+                    let scheme = if is_turn { "turn" } else { "stun" };
+                    if !ip.trim().is_empty() {
+                        urls.push(format!("{scheme}:{}:{port}", ip.trim()));
+                    }
+                }
+                if urls.is_empty() {
+                    continue;
+                }
+                let username = item
+                    .get("username")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                let credential = item
+                    .get("password")
+                    .or_else(|| item.get("credential"))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                servers.push(WebRtcIceServer {
+                    urls,
+                    username,
+                    credential,
+                });
+            }
+        }
+    }
+
+    if servers.is_empty() {
+        servers.push(WebRtcIceServer {
+            urls: vec![
+                "stun:stun.l.google.com:19302".to_string(),
+                "stun:stun1.l.google.com:19302".to_string(),
+            ],
+            username: None,
+            credential: None,
+        });
+    }
+
+    servers
+}
+
+fn parse_public_key_32(hex_str: &str) -> Result<[u8; 32], String> {
+    let clean = hex_str
+        .trim()
+        .strip_prefix("0x")
+        .or_else(|| hex_str.trim().strip_prefix("0X"))
+        .unwrap_or(hex_str.trim());
+    let bytes = hex::decode(clean).map_err(|e| format!("Invalid publicKeyHex: {e}"))?;
+    bytes
+        .try_into()
+        .map_err(|_| "publicKeyHex must decode to exactly 32 bytes".to_string())
+}
+
+pub async fn get_webrtc_ice_config(
+    pool: &MtprotoPool,
+    account_id: &str,
+) -> Result<Value, String> {
+    let raw_json = match pool.get_connected_client(account_id) {
+        Ok(client) => match client.invoke(&tl::functions::phone::GetCallConfig {}).await {
+            Ok(tl::enums::DataJson::Json(dj)) => serde_json::from_str::<Value>(&dj.data)
+                .unwrap_or_else(|_| json!({ "raw": dj.data })),
+            Err(_) => json!({}),
+        },
+        Err(_) => json!({}),
+    };
+
+    let ice_servers = parse_call_config_ice_servers(&raw_json);
+    Ok(json!({
+        "iceServers": ice_servers,
+        "rawConfig": raw_json,
+        "transport": "webview-webrtc",
+        "externalBlockNote": "Native C++ tgcalls/tg_owt sidecar is externally blocked (missing C++ WebRTC sources/toolchain); using WebView RTCPeerConnection + WebAudio engine."
+    }))
+}
+
+pub async fn join_group_call_with_webrtc(
+    pool: &MtprotoPool,
+    account_id: &str,
+    call_id: &str,
+    access_hash: &str,
+    payload: WebRtcJoinPayload,
+) -> Result<Value, String> {
+    let client = pool.get_connected_client(account_id)?;
+    let call = build_input_group_call(call_id, access_hash)?;
+    let params_json = build_webrtc_join_params(&payload);
+    let public_key = payload
+        .public_key_hex
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(parse_public_key_32)
+        .transpose()?;
+    let block = payload
+        .block_hex
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|h| hex::decode(h.strip_prefix("0x").unwrap_or(h)))
+        .transpose()
+        .map_err(|e| format!("Invalid blockHex: {e}"))?;
+
+    let muted = payload.muted.unwrap_or(false);
+    let video_stopped = payload
+        .video_stopped
+        .unwrap_or_else(|| payload.audio_only.unwrap_or(true));
+
+    let updates = client
+        .invoke(&tl::functions::phone::JoinGroupCall {
+            muted,
+            video_stopped,
+            call,
+            join_as: tl::enums::InputPeer::PeerSelf,
+            invite_hash: payload.invite_hash.filter(|s| !s.trim().is_empty()),
+            public_key,
+            block,
+            params: tl::enums::DataJson::Json(tl::types::DataJson {
+                data: params_json.to_string(),
+            }),
+        })
+        .await
+        .map_err(|e| format!("phone.joinGroupCall (webrtc) failed: {e}"))?;
+
+    let updates_count = match &updates {
+        tl::enums::Updates::Updates(u) => u.updates.len(),
+        tl::enums::Updates::Combined(u) => u.updates.len(),
+        _ => 0,
+    };
+
+    Ok(json!({
+        "joined": true,
+        "callId": call_id,
+        "transport": "webrtc",
+        "muted": muted,
+        "videoStopped": video_stopped,
+        "params": params_json,
+        "updatesCount": updates_count,
+    }))
+}
+
+pub async fn send_webrtc_signaling(
+    pool: &MtprotoPool,
+    account_id: &str,
+    call_id: &str,
+    access_hash: &str,
+    mode: &str,
+    signal_payload: &Value,
+) -> Result<Value, String> {
+    let client = pool.get_connected_client(account_id)?;
+    let id = call_id
+        .trim()
+        .parse::<i64>()
+        .map_err(|_| format!("Invalid call ID: {call_id}"))?;
+    let ah = access_hash.trim().parse::<i64>().unwrap_or(0);
+    let encoded_bytes = serde_json::to_vec(signal_payload)
+        .map_err(|e| format!("Failed serializing WebRTC signal payload: {e}"))?;
+    let bytes_len = encoded_bytes.len();
+
+    if mode.trim().eq_ignore_ascii_case("conference") {
+        client
+            .invoke(&tl::functions::phone::SendConferenceCallBroadcast {
+                call: tl::enums::InputGroupCall::Call(tl::types::InputGroupCall {
+                    id,
+                    access_hash: ah,
+                }),
+                block: encoded_bytes,
+            })
+            .await
+            .map_err(|e| format!("phone.sendConferenceCallBroadcast failed: {e}"))?;
+        return Ok(json!({
+            "ok": true,
+            "mode": "conference",
+            "bytesSent": bytes_len,
+        }));
+    }
+
+    let ok = client
+        .invoke(&tl::functions::phone::SendSignalingData {
+            peer: tl::enums::InputPhoneCall::Call(tl::types::InputPhoneCall {
+                id,
+                access_hash: ah,
+            }),
+            data: encoded_bytes,
+        })
+        .await
+        .map_err(|e| format!("phone.sendSignalingData failed: {e}"))?;
+
+    Ok(json!({
+        "ok": ok,
+        "mode": "p2p",
+        "bytesSent": bytes_len,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_webrtc_join_params_and_ice_server_parsing() {
+        let params = build_webrtc_join_params(&WebRtcJoinPayload {
+            sdp_offer: Some("v=0\r\no=- 1 2 IN IP4 127.0.0.1".to_string()),
+            ice_ufrag: Some("ufrag123".to_string()),
+            ice_pwd: Some("pwd456".to_string()),
+            ssrc: Some(4242),
+            audio_only: Some(false),
+            ..Default::default()
+        });
+        assert_eq!(params["transport"], "webrtc");
+        assert_eq!(params["ufrag"], "ufrag123");
+        assert_eq!(params["pwd"], "pwd456");
+        assert_eq!(params["ssrc"], 4242);
+        assert_eq!(params["audioOnly"], false);
+
+        let parsed = parse_call_config_ice_servers(&json!({
+            "rtc_servers": [
+                { "ip": "149.154.167.91", "port": 3478, "turn": true, "username": "u", "password": "p" },
+                { "urls": ["stun:stun.telegram.org:3478"] }
+            ]
+        }));
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].urls[0], "turn:149.154.167.91:3478");
+        assert_eq!(parsed[0].username.as_deref(), Some("u"));
+        assert_eq!(parsed[0].credential.as_deref(), Some("p"));
+        assert_eq!(parsed[1].urls[0], "stun:stun.telegram.org:3478");
+
+        let fallback = parse_call_config_ice_servers(&json!({}));
+        assert_eq!(fallback.len(), 1);
+        assert!(fallback[0].urls[0].starts_with("stun:"));
+    }
 }

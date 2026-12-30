@@ -269,6 +269,10 @@ pub struct DialogItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_forum: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot_forum_sidebar: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_topic_sidebar: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub is_monoforum: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub linked_monoforum_id: Option<String>,
@@ -406,6 +410,32 @@ pub struct ServiceActionData {
     pub duration: Option<i32>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MessageWidgetPayload {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub widget_id: Option<String>,
+    pub html: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub public_data: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub public_data_hash: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat_data: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_query: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_query: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_copy: Option<bool>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct MessageItem {
@@ -521,6 +551,8 @@ pub struct MessageItem {
     pub reply_markup: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rich_message: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub widget: Option<MessageWidgetPayload>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_deleted_locally: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -915,6 +947,34 @@ pub struct ChatBotInfo {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
+pub struct BotFullInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<String>,
+    pub name: String,
+    pub about: String,
+    pub description: String,
+    pub has_topic_sidebar: bool,
+    pub bot_forum_sidebar: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot_forum_view: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot_forum_can_manage_topics: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_manage_bots: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot_guestchat: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot_guard: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commands: Option<Vec<Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub menu_button: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile_widget: Option<MessageWidgetPayload>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
 pub struct ChatDetails {
     pub id: String,
     pub title: String,
@@ -976,6 +1036,10 @@ pub struct ChatDetails {
     pub participants: Option<Vec<ChatParticipantSummary>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bot_info: Option<ChatBotInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot_forum_sidebar: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_topic_sidebar: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_emoji_status_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

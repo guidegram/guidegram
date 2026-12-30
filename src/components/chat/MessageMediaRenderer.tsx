@@ -1,9 +1,11 @@
-import React from 'react'
-import { Check, Download, FileText, Folder, Maximize2 } from 'lucide-react'
+import React, { useRef, useState } from 'react'
+import { Check, Download, FileText, Folder, Maximize2, Pause, Play, Sparkles, Volume2, VolumeX } from 'lucide-react'
 import { AutoDownloadConfig, MessageItem } from '../../types/telegram'
 import { useI18n } from '../../i18n'
+import { toPlatformMediaUrl } from '../../platform/transport'
 import { computeMediaBoxDimensions } from '../../utils/mediaDimensions'
-import { formatFileSize } from '../../utils/textUtils'
+import { formatDuration, formatFileSize } from '../../utils/textUtils'
+import { getVideoNoteClipStyle, resolveVideoNoteShape, VIDEO_NOTE_SHAPES } from './hooks/useVoiceRecorder'
 import { GroupedMediaAlbum } from './GroupedMediaAlbum'
 import { SimpleMediaCards } from './SimpleMediaCards'
 import { AudioMediaCard, VideoMediaCard } from './VideoAndAudioMediaCards'
@@ -40,6 +42,149 @@ export interface MessageMediaRendererProps {
   onOpenAlbumContextMenu: (e: React.MouseEvent, msg: MessageItem) => void
   onMergeHistoricalMessages?: (msgs: MessageItem[]) => void
   onShowToast: (msg: string, variant?: 'success' | 'error') => void
+}
+
+const RoundVideoNoteCard: React.FC<{
+  msg: MessageItem
+  downloadedMedia: Record<string, string>
+  loadingMediaIds: Record<string, boolean>
+  chat?: { id: string; accountId: string; isChannel?: boolean; isGroup?: boolean }
+  activeVideoId: number | null
+  setActiveVideoId: (id: number | null) => void
+  onRequestMediaDownload: (msg: MessageItem, thumbOnly?: boolean, force?: boolean) => Promise<string | null | void>
+  onSaveMedia: (msg: MessageItem) => Promise<void>
+}> = ({
+  msg,
+  downloadedMedia,
+  loadingMediaIds,
+  chat,
+  activeVideoId,
+  setActiveVideoId,
+  onRequestMediaDownload,
+  onSaveMedia,
+}) => {
+  const videoElRef = useRef<HTMLVideoElement | null>(null)
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [isMuted, setIsMuted] = useState(false)
+  const shape = resolveVideoNoteShape(msg)
+  const clipStyle = getVideoNoteClipStyle(shape)
+  const shapeInfo = VIDEO_NOTE_SHAPES.find((s) => s.id === shape)
+
+  const fullVideoUrl =
+    (downloadedMedia[`${msg.id}`] ? toPlatformMediaUrl(downloadedMedia[`${msg.id}`]) : null) ||
+    (msg.mediaFilePath ? toPlatformMediaUrl(msg.mediaFilePath) : null)
+  const targetAccountId = chat?.accountId || msg.accountId
+  const targetChatId = chat?.id || msg.chatId
+  const streamVideoUrl =
+    targetAccountId && targetChatId
+      ? toPlatformMediaUrl(`guidegram-media://stream/${encodeURIComponent(targetAccountId)}/${encodeURIComponent(targetChatId)}/${msg.id}`)
+      : null
+  const activeSrc = fullVideoUrl || streamVideoUrl
+  const thumbUrl = downloadedMedia[`${msg.id}_thumb`] || msg.mediaUrl || msg.strippedThumb
+  const isActive = activeVideoId === msg.id
+
+  const handleTogglePlay = async () => {
+    if (!activeSrc) {
+      await onRequestMediaDownload(msg, false, true)
+      setActiveVideoId(msg.id)
+      setIsPlaying(true)
+      return
+    }
+    if (!isActive) {
+      setActiveVideoId(msg.id)
+      setIsPlaying(true)
+      return
+    }
+    const el = videoElRef.current
+    if (!el) return
+    if (el.paused) {
+      el.play().catch(() => {})
+      setIsPlaying(true)
+    } else {
+      el.pause()
+      setIsPlaying(false)
+    }
+  }
+
+  return (
+    <div className="mb-2 flex flex-col items-start gap-1.5 select-none">
+      <div className="relative w-52 h-52 sm:w-60 sm:h-60 group/vnote">
+        <div
+          data-video-note-shape={shape}
+          style={clipStyle}
+          onClick={() => void handleTogglePlay()}
+          className="w-full h-full bg-dark-950/90 border border-white/15 shadow-xl overflow-hidden cursor-pointer relative"
+        >
+          {isActive && activeSrc ? (
+            <video
+              ref={videoElRef}
+              src={activeSrc}
+              poster={thumbUrl}
+              autoPlay
+              loop
+              muted={isMuted}
+              playsInline
+              onPlay={() => setIsPlaying(true)}
+              onPause={() => setIsPlaying(false)}
+              className="w-full h-full object-cover"
+            />
+          ) : thumbUrl ? (
+            <img src={thumbUrl} alt="Video message" className="w-full h-full object-cover" />
+          ) : (
+            <div className="w-full h-full bg-gradient-to-br from-dark-850 to-dark-950 flex items-center justify-center">
+              <Play className="w-10 h-10 text-white/30" />
+            </div>
+          )}
+
+          {(!isActive || !isPlaying) && (
+            <div className="absolute inset-0 bg-black/25 flex items-center justify-center">
+              <div className="w-12 h-12 rounded-full bg-black/60 backdrop-blur-md border border-white/25 text-white flex items-center justify-center shadow-lg">
+                {loadingMediaIds[msg.id] ? (
+                  <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                ) : isActive && isPlaying ? (
+                  <Pause className="w-5 h-5 fill-white" />
+                ) : (
+                  <Play className="w-5 h-5 fill-white ml-0.5" />
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="mt-1 flex items-center justify-between gap-2 px-1">
+          <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-black/55 border border-white/10 text-[10px] font-mono text-gray-200">
+            <span>{msg.mediaDuration ? formatDuration(msg.mediaDuration) : '00:00'}</span>
+            {shape !== 'circle' && shapeInfo && (
+              <span className="inline-flex items-center gap-0.5 text-amber-300" title={`Premium mask: ${shapeInfo.label}`}>
+                <Sparkles className="w-2.5 h-2.5" />
+                <span>{shapeInfo.label}</span>
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1">
+            {isActive && (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setIsMuted((m) => !m) }}
+                className="p-1 rounded-lg bg-black/50 hover:bg-black/75 text-gray-200 border border-white/10 cursor-pointer"
+                title={isMuted ? 'Unmute' : 'Mute'}
+              >
+                {isMuted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); void onSaveMedia(msg) }}
+              className="p-1 rounded-lg bg-black/50 hover:bg-black/75 text-gray-200 border border-white/10 cursor-pointer"
+              title="Save video message"
+            >
+              <Download className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
 }
 
 export const MessageMediaRenderer: React.FC<MessageMediaRendererProps> = React.memo((props) => {
@@ -132,6 +277,29 @@ export const MessageMediaRenderer: React.FC<MessageMediaRendererProps> = React.m
           </div>
         )}
       </div>
+    )
+  }
+
+  const isRoundVideoNote = Boolean(
+    msg.isRoundVideo ||
+    msg.mediaType === ('video_note' as any) ||
+    (msg.mediaMeta as any)?.round_message ||
+    (msg.mediaMeta as any)?.roundMessage ||
+    (msg.mediaType === 'video' && (msg.mediaMeta?.display_metadata || msg.mediaMeta?.displayMetadata || msg.mediaMeta?.shape))
+  )
+
+  if (isRoundVideoNote) {
+    return (
+      <RoundVideoNoteCard
+        msg={msg}
+        downloadedMedia={downloadedMedia}
+        loadingMediaIds={loadingMediaIds}
+        chat={chat}
+        activeVideoId={activeVideoId}
+        setActiveVideoId={setActiveVideoId}
+        onRequestMediaDownload={onRequestMediaDownload}
+        onSaveMedia={onSaveMedia}
+      />
     )
   }
 

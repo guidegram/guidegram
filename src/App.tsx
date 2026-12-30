@@ -51,6 +51,8 @@ import {
 import { playNotificationSound } from './utils/soundEffects'
 import { NotificationHUD, ActiveNotificationItem } from './components/NotificationHUD'
 import { NotificationHistoryDrawer, NotificationHistoryItem } from './components/NotificationHistoryDrawer'
+import { UndoToastBar } from './components/UndoToastBar'
+import { undoActionQueue } from './utils/undoActionQueue'
 import logoImg from './assets/logo.png'
 import { useI18n } from './i18n'
 import { splitTelegramMessage } from './utils/telegramMessageSplitter'
@@ -288,6 +290,19 @@ export const App: React.FC = () => {
     document.addEventListener('visibilitychange', handleVisibility)
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility)
+    }
+  }, [])
+
+  // CAP-022: Flush any pending deferred-commit undo actions before window unload
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      if (undoActionQueue.hasPending()) {
+        void undoActionQueue.flushAll()
+      }
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload)
     }
   }, [])
 
@@ -2114,6 +2129,10 @@ export const App: React.FC = () => {
   }
 
   const handleSelectAccount = async (accountId: string) => {
+    const prevAccountId = activeAccountIdRef.current
+    if (prevAccountId && prevAccountId !== accountId && undoActionQueue.hasPending()) {
+      void undoActionQueue.flushAccount(prevAccountId)
+    }
     setActiveAccountId(accountId)
     setIsUnifiedInboxOpen(false)
     setActiveChatId(null)
@@ -2180,6 +2199,9 @@ export const App: React.FC = () => {
     window.guidegram?.focusWindow?.()
     const isDifferentAccount = activeAccountIdRef.current !== accountId
     if (isDifferentAccount) {
+      if (activeAccountIdRef.current && undoActionQueue.hasPending()) {
+        void undoActionQueue.flushAccount(activeAccountIdRef.current)
+      }
       setActiveAccountId(accountId)
       setIsUnifiedInboxOpen(false)
       setActiveTab('all')
@@ -2550,42 +2572,75 @@ export const App: React.FC = () => {
     }
   }
 
-  // 64Gram Feature: Delete message with alwaysDeleteBoth setting
+  // 64Gram Feature: Delete message with alwaysDeleteBoth setting + CAP-022 Undo Queue
   const handleDeleteMessage = async (message: MessageItem): Promise<boolean> => {
     if (!activeAccountId || !activeChatId || !window.guidegram) return false
+    const accId = activeAccountId
+    const targetChatId = activeChatId
     const revoke = config?.alwaysDeleteBoth ?? true
-    try {
-      await window.guidegram.deleteMessages(activeAccountId, activeChatId, [message.id], revoke)
-      const msgKey = chatMessagesKey(activeAccountId, activeChatId)
-      setMessagesByChat((prev) => ({
-        ...prev,
-        [msgKey]: (prev[msgKey] || []).filter((m) => m.id !== message.id),
-      }))
-      return true
-    } catch (err) {
-      console.error('Failed to delete message:', err)
-      return false
-    }
+    const msgKey = chatMessagesKey(accId, targetChatId)
+    const snapshot = { ...message }
+
+    setMessagesByChat((prev) => ({
+      ...prev,
+      [msgKey]: (prev[msgKey] || []).filter((m) => m.id !== message.id),
+    }))
+
+    undoActionQueue.enqueue({
+      kind: 'delete_message',
+      accountId: accId,
+      label: 'Message deleted',
+      detail: message.text ? message.text.slice(0, 36) : undefined,
+      onCommit: async () => {
+        await window.guidegram.deleteMessages(accId, targetChatId, [message.id], revoke)
+      },
+      onRollback: () => {
+        setMessagesByChat((prev) => {
+          const list = prev[msgKey] || []
+          if (list.some((m) => m.id === snapshot.id)) return prev
+          const restored = [...list, snapshot].sort((a, b) => (a.date - b.date) || (a.id - b.id))
+          return { ...prev, [msgKey]: restored }
+        })
+      },
+    })
+    return true
   }
 
-  // Batch delete messages
+  // Batch delete messages + CAP-022 Undo Queue
   const handleDeleteMessages = async (messagesToDelete: MessageItem[]): Promise<boolean> => {
     if (!activeAccountId || !activeChatId || !window.guidegram || messagesToDelete.length === 0) return false
+    const accId = activeAccountId
+    const targetChatId = activeChatId
     const revoke = config?.alwaysDeleteBoth ?? true
-    try {
-      const ids = messagesToDelete.map((m) => m.id)
-      await window.guidegram.deleteMessages(activeAccountId, activeChatId, ids, revoke)
-      const idSet = new Set(ids)
-      const msgKey = chatMessagesKey(activeAccountId, activeChatId)
-      setMessagesByChat((prev) => ({
-        ...prev,
-        [msgKey]: (prev[msgKey] || []).filter((m) => !idSet.has(m.id)),
-      }))
-      return true
-    } catch (err) {
-      console.error('Failed to delete messages batch:', err)
-      return false
-    }
+    const ids = messagesToDelete.map((m) => m.id)
+    const idSet = new Set(ids)
+    const msgKey = chatMessagesKey(accId, targetChatId)
+    const snapshots = messagesToDelete.map((m) => ({ ...m }))
+
+    setMessagesByChat((prev) => ({
+      ...prev,
+      [msgKey]: (prev[msgKey] || []).filter((m) => !idSet.has(m.id)),
+    }))
+
+    undoActionQueue.enqueue({
+      kind: 'delete_message',
+      accountId: accId,
+      label: `Deleted ${snapshots.length} message${snapshots.length > 1 ? 's' : ''}`,
+      onCommit: async () => {
+        await window.guidegram.deleteMessages(accId, targetChatId, ids, revoke)
+      },
+      onRollback: () => {
+        setMessagesByChat((prev) => {
+          const list = prev[msgKey] || []
+          const existingIds = new Set(list.map((m) => m.id))
+          const missing = snapshots.filter((m) => !existingIds.has(m.id))
+          if (missing.length === 0) return prev
+          const restored = [...list, ...missing].sort((a, b) => (a.date - b.date) || (a.id - b.id))
+          return { ...prev, [msgKey]: restored }
+        })
+      },
+    })
+    return true
   }
 
   // 64Gram Feature: Mark all chats as read (supports tab category filtering)
@@ -2883,6 +2938,16 @@ export const App: React.FC = () => {
   const handleFoldersUpdated = useCallback((updated: CloudFolderItem[]) => {
     setCloudFolders(updated)
   }, [])
+
+  const handleDialogsMutated = useCallback(
+    (accountId: string, updater: (dialogs: DialogItem[]) => DialogItem[]) => {
+      setDialogsByAccount((prev) => ({
+        ...prev,
+        [accountId]: updater(prev[accountId] || []),
+      }))
+    },
+    []
+  )
 
   const handleToggleMuteChat = useCallback((accountId: string, chatId: string, nextMuted: boolean) => {
     // 1. Immediately invoke MTProto backend to sync with Telegram server & update local session cache
@@ -3375,6 +3440,7 @@ export const App: React.FC = () => {
               onSelectAccountAndChat={(accId, chatId) => {
                 navigateToChat(accId, chatId)
               }}
+              onDialogsMutated={handleDialogsMutated}
             />
           </React.Suspense>
         </div>
@@ -3418,6 +3484,7 @@ export const App: React.FC = () => {
                   onOpenProxyModal={handleOpenProxyModal}
                   onFoldersUpdated={handleFoldersUpdated}
                   onToggleMute={handleToggleMuteChat}
+                  onDialogsMutated={handleDialogsMutated}
                 />
               </div>
             ) : (
@@ -3541,6 +3608,7 @@ export const App: React.FC = () => {
                   onOpenProxyModal={handleOpenProxyModal}
                   onFoldersUpdated={handleFoldersUpdated}
                   onToggleMute={handleToggleMuteChat}
+                  onDialogsMutated={handleDialogsMutated}
                 />
               </aside>
 
@@ -4065,6 +4133,9 @@ export const App: React.FC = () => {
           )}
         </div>
       )}
+
+      {/* CAP-022: Deferred-Commit Undo Toast Bar */}
+      <UndoToastBar />
 
       {/* Full-Screen Master Passcode Lock Guard */}
       {isAppLocked && (

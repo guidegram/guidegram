@@ -22,7 +22,9 @@ import { rawRpcApiPart6 } from './rawRpcApiPart6'
 import { rawRpcApiPart7 } from './rawRpcApiPart7'
 import { rawRpcApiPart8 } from './rawRpcApiPart8'
 import { rawRpcApiPart9 } from './rawRpcApiPart9'
+import { rawRpcApiPart10 } from './rawRpcApiPart10'
 import { mcpApi } from './mcpApi'
+import { agentApi } from './agentApi'
 
 export const guidegramAPI = {
   ...windowApi,
@@ -49,7 +51,42 @@ export const guidegramAPI = {
   ...rawRpcApiPart7,
   ...rawRpcApiPart8,
   ...rawRpcApiPart9,
+  ...rawRpcApiPart10,
   ...mcpApi,
+  ...agentApi,
 }
 
 export type GuidegramAPI = typeof guidegramAPI
+export type {
+  AsrModelPackStatus,
+  WavFrameInfo,
+  LocalAsrTranscriptionResult,
+  AudioLidResult,
+  VoiceTranscriptRecord,
+  VoiceTranscriptHit,
+} from './mediaApi'
+export type {
+  TextLidCandidate,
+  TextLidResult,
+  OfflineTranslateResult,
+  SpellcheckIssue,
+  SpellcheckResult,
+  DictionaryInfo,
+  DictionaryListResult,
+  EncryptedBackupSummary,
+  EncryptedBackupEntryMeta,
+  EncryptedBackupManifest,
+  EncryptedRestoreSummary,
+} from './systemApi'
+export type {
+  LocalTonWalletSummary,
+  LocalTonAddressInfo,
+  LocalTonMnemonicExport,
+  SignedTonTransferBoc,
+  WebRtcIceServer,
+  WebRtcIceConfigResponse,
+  WebRtcGroupJoinPayload,
+  WebRtcGroupJoinResult,
+  WebRtcSignalSendResult,
+  ConferenceE2EFingerprint,
+} from './paymentsApiPart2'

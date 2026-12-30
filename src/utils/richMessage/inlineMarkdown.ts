@@ -1,6 +1,12 @@
 import { MessageEntityItem } from '../../types/telegramTypes'
 import { isRTL } from '../textUtils'
-import { wasmScanInlineTokens, InlineToken } from '../../wasm'
+import {
+  wasmScanMarkdownEntities,
+  wasmHighlightCode,
+  wasmRenderMathHtml,
+  MarkdownEntityKind,
+  HighlightToken,
+} from '../../wasm'
 import { BlockEntityWrapper, EntitySegment } from './contracts'
 
 export function formatBankCardNumber(cardNumber: string): string {
@@ -60,43 +66,68 @@ export function detectCodeLanguage(code: string, hintedLang?: string): string {
     } catch {}
   }
   if (/^<(!DOCTYPE|html|xml|svg|div|span|p)/i.test(trimmed)) return 'html'
-  if (/^(SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP)\b/i.test(trimmed)) return 'sql'
+  if (/^(SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|WITH)\b/i.test(trimmed)) return 'sql'
   if (/\b(def|class|import\s+[\w.]+|from\s+[\w.]+\s+import)\b/.test(trimmed)) return 'python'
+  if (/\b(interface|type\s+\w+\s*=|enum|as\s+const)\b/.test(trimmed)) return 'typescript'
   if (/\b(function|const|let|var|import\s+.*\s+from|export\s+(default\s+)?(function|class|const))\b/.test(trimmed)) {
     return 'javascript'
   }
-  if (/\b(interface|type\s+\w+\s*=|enum|as\s+const)\b/.test(trimmed)) return 'typescript'
   if (/\b(fn\s+main|let\s+mut|impl|pub\s+fn)\b/.test(trimmed)) return 'rust'
   if (/\b(package\s+main|func\s+\w+\()/i.test(trimmed)) return 'go'
-  if (/^(\$|#|\b(sudo|curl|npm|pnpm|git|docker)\b)/.test(trimmed)) return 'bash'
+  if (/\b(#include|std::|int\s+main\s*\()/.test(trimmed)) return 'cpp'
+  if (/^(\$|#!\/|\b(sudo|curl|npm|pnpm|git|docker|cargo)\b)/.test(trimmed)) return 'bash'
+  if (/^[.#@]?[a-zA-Z0-9_-]+\s*\{[^}]*:[^}]*;\s*\}/m.test(trimmed)) return 'css'
 
   return 'code'
 }
 
-const TOKEN_TO_ENTITY_TYPE: Record<InlineToken['kind'], MessageEntityItem['type']> = {
+const MARKDOWN_TO_ENTITY_TYPE: Record<MarkdownEntityKind, MessageEntityItem['type']> = {
   bold: 'bold',
   italic: 'italic',
+  underline: 'underline',
+  strike: 'strike',
   code: 'code',
   pre: 'pre',
   spoiler: 'spoiler',
   url: 'url',
+  text_url: 'text_url',
   mention: 'mention',
   hashtag: 'hashtag',
   botcommand: 'bot_command',
+  blockquote: 'blockquote',
+  expandable_blockquote: 'expandable_blockquote',
 }
 
 /**
- * Scans raw text for inline markdown & Telegram tokens via the Rust/WASM
- * linear-memory tokenizer (>= 64 byte fast-path) and maps spans to MessageEntityItem[].
+ * Scans raw text for nested markdown & Telegram tokens (`tmarkdown` parity) via the
+ * Rust/WASM linear-memory tokenizer (>= 64 byte fast-path + JS fallback parity)
+ * and maps spans to MessageEntityItem[].
  */
 export function scanInlineMarkdownEntities(text: string): MessageEntityItem[] {
   if (!text) return []
-  const tokens = wasmScanInlineTokens(text)
-  return tokens.map((tok) => ({
-    type: TOKEN_TO_ENTITY_TYPE[tok.kind],
-    offset: tok.start,
-    length: tok.length,
-  }))
+  const tokens = wasmScanMarkdownEntities(text)
+  return tokens.map((tok) => {
+    const item: MessageEntityItem = {
+      type: MARKDOWN_TO_ENTITY_TYPE[tok.kind],
+      offset: tok.start,
+      length: tok.length,
+    }
+    if (tok.kind === 'text_url' && tok.metaLength > 0) {
+      item.url = text.slice(tok.metaStart, tok.metaStart + tok.metaLength)
+    } else if (tok.kind === 'pre' && tok.metaLength > 0) {
+      item.language = text.slice(tok.metaStart, tok.metaStart + tok.metaLength)
+    }
+    return item
+  })
+}
+
+export function highlightCodeTokens(code: string, language = ''): HighlightToken[] {
+  const resolvedLang = detectCodeLanguage(code, language)
+  return wasmHighlightCode(code, resolvedLang)
+}
+
+export function renderMathToHtml(tex: string, displayMode = false): string {
+  return wasmRenderMathHtml(tex, displayMode)
 }
 
 export function buildEntitySegments(

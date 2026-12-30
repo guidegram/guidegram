@@ -2704,6 +2704,166 @@
     ]
   },
   {
+    "method": "account.reportSimBindDiagnostics",
+    "category": "account",
+    "action": "reportSimBindDiagnostics",
+    "description": "Account settings, profile & privacy method: reportSimBindDiagnostics",
+    "keywords": [
+      "account",
+      "reportsimbinddiagnostics"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "account.requestSimBind",
+    "category": "account",
+    "action": "requestSimBind",
+    "description": "Account settings, profile & privacy method: requestSimBind",
+    "keywords": [
+      "account",
+      "requestsimbind"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "account.confirmSimBind",
+    "category": "account",
+    "action": "confirmSimBind",
+    "description": "Account settings, profile & privacy method: confirmSimBind",
+    "keywords": [
+      "account",
+      "confirmsimbind"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "account.requestSimBindOutbound",
+    "category": "account",
+    "action": "requestSimBindOutbound",
+    "description": "Account settings, profile & privacy method: requestSimBindOutbound",
+    "keywords": [
+      "account",
+      "requestsimbindoutbound"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "account.confirmSimBindOutbound",
+    "category": "account",
+    "action": "confirmSimBindOutbound",
+    "description": "Account settings, profile & privacy method: confirmSimBindOutbound",
+    "keywords": [
+      "account",
+      "confirmsimbindoutbound"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "account.getSimBindState",
+    "category": "account",
+    "action": "getSimBindState",
+    "description": "Account settings, profile & privacy method: getSimBindState",
+    "keywords": [
+      "account",
+      "getsimbindstate"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "account.reportSimStatus",
+    "category": "account",
+    "action": "reportSimStatus",
+    "description": "Account settings, profile & privacy method: reportSimStatus",
+    "keywords": [
+      "account",
+      "reportsimstatus"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "account.requestSimBindNative",
+    "category": "account",
+    "action": "requestSimBindNative",
+    "description": "Account settings, profile & privacy method: requestSimBindNative",
+    "keywords": [
+      "account",
+      "requestsimbindnative"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "account.confirmSimBindNative",
+    "category": "account",
+    "action": "confirmSimBindNative",
+    "description": "Account settings, profile & privacy method: confirmSimBindNative",
+    "keywords": [
+      "account",
+      "confirmsimbindnative"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "account.reportSimState",
+    "category": "account",
+    "action": "reportSimState",
+    "description": "Account settings, profile & privacy method: reportSimState",
+    "keywords": [
+      "account",
+      "reportsimstate"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
     "method": "users.getUsers",
     "category": "users",
     "action": "getUsers",
@@ -7604,6 +7764,86 @@
     ]
   },
   {
+    "method": "messages.inviteUsersToBot",
+    "category": "messages",
+    "action": "inviteUsersToBot",
+    "description": "Telegram messaging method: inviteUsersToBot",
+    "keywords": [
+      "messages",
+      "inviteuserstobot"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "messages.getTranscriptionModels",
+    "category": "messages",
+    "action": "getTranscriptionModels",
+    "description": "Telegram messaging method: getTranscriptionModels",
+    "keywords": [
+      "messages",
+      "gettranscriptionmodels"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "messages.reportFeedEvents",
+    "category": "messages",
+    "action": "reportFeedEvents",
+    "description": "Telegram messaging method: reportFeedEvents",
+    "keywords": [
+      "messages",
+      "reportfeedevents"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "messages.reportNotSpam",
+    "category": "messages",
+    "action": "reportNotSpam",
+    "description": "Telegram messaging method: reportNotSpam",
+    "keywords": [
+      "messages",
+      "reportnotspam"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "messages.getVoipModels",
+    "category": "messages",
+    "action": "getVoipModels",
+    "description": "Telegram messaging method: getVoipModels",
+    "keywords": [
+      "messages",
+      "getvoipmodels"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
     "method": "updates.getState",
     "category": "updates",
     "action": "getState",
@@ -9187,6 +9427,22 @@
     ]
   },
   {
+    "method": "channels.editChannelNews",
+    "category": "channels",
+    "action": "editChannelNews",
+    "description": "Channel and supergroup administration method: editChannelNews",
+    "keywords": [
+      "channels",
+      "editchannelnews"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
     "method": "bots.sendCustomRequest",
     "category": "bots",
     "action": "sendCustomRequest",
@@ -9818,6 +10074,86 @@
     "keywords": [
       "bots",
       "removeusername"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "bots.setBotSettings",
+    "category": "bots",
+    "action": "setBotSettings",
+    "description": "Bot API & Mini Apps method: setBotSettings",
+    "keywords": [
+      "bots",
+      "setbotsettings"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "bots.getProfileWidgetQueryAnswer",
+    "category": "bots",
+    "action": "getProfileWidgetQueryAnswer",
+    "description": "Bot API & Mini Apps method: getProfileWidgetQueryAnswer",
+    "keywords": [
+      "bots",
+      "getprofilewidgetqueryanswer"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "bots.editProfileWidgetData",
+    "category": "bots",
+    "action": "editProfileWidgetData",
+    "description": "Bot API & Mini Apps method: editProfileWidgetData",
+    "keywords": [
+      "bots",
+      "editprofilewidgetdata"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "bots.editProfileWidgetChatData",
+    "category": "bots",
+    "action": "editProfileWidgetChatData",
+    "description": "Bot API & Mini Apps method: editProfileWidgetChatData",
+    "keywords": [
+      "bots",
+      "editprofilewidgetchatdata"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "bots.getProfileWidgetPublicData",
+    "category": "bots",
+    "action": "getProfileWidgetPublicData",
+    "description": "Bot API & Mini Apps method: getProfileWidgetPublicData",
+    "keywords": [
+      "bots",
+      "getprofilewidgetpublicdata"
     ],
     "params": [
       "peer",
@@ -11037,6 +11373,166 @@
     "keywords": [
       "payments",
       "deletestargift"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "payments.withdrawStarsRevenueToWallet",
+    "category": "payments",
+    "action": "withdrawStarsRevenueToWallet",
+    "description": "Telegram Payments & Stars method: withdrawStarsRevenueToWallet",
+    "keywords": [
+      "payments",
+      "withdrawstarsrevenuetowallet"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "payments.buyStarGiftOnchain",
+    "category": "payments",
+    "action": "buyStarGiftOnchain",
+    "description": "Telegram Payments & Stars method: buyStarGiftOnchain",
+    "keywords": [
+      "payments",
+      "buystargiftonchain"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "payments.updateStarGiftOnchainPrice",
+    "category": "payments",
+    "action": "updateStarGiftOnchainPrice",
+    "description": "Telegram Payments & Stars method: updateStarGiftOnchainPrice",
+    "keywords": [
+      "payments",
+      "updatestargiftonchainprice"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "payments.cancelStarGiftOnchainSale",
+    "category": "payments",
+    "action": "cancelStarGiftOnchainSale",
+    "description": "Telegram Payments & Stars method: cancelStarGiftOnchainSale",
+    "keywords": [
+      "payments",
+      "cancelstargiftonchainsale"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "payments.sendStarGiftOnchainOffer",
+    "category": "payments",
+    "action": "sendStarGiftOnchainOffer",
+    "description": "Telegram Payments & Stars method: sendStarGiftOnchainOffer",
+    "keywords": [
+      "payments",
+      "sendstargiftonchainoffer"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "payments.acceptStarGiftOnchainOffer",
+    "category": "payments",
+    "action": "acceptStarGiftOnchainOffer",
+    "description": "Telegram Payments & Stars method: acceptStarGiftOnchainOffer",
+    "keywords": [
+      "payments",
+      "acceptstargiftonchainoffer"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "payments.declineStarGiftOnchainOffer",
+    "category": "payments",
+    "action": "declineStarGiftOnchainOffer",
+    "description": "Telegram Payments & Stars method: declineStarGiftOnchainOffer",
+    "keywords": [
+      "payments",
+      "declinestargiftonchainoffer"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "payments.cancelStarGiftOnchainOffer",
+    "category": "payments",
+    "action": "cancelStarGiftOnchainOffer",
+    "description": "Telegram Payments & Stars method: cancelStarGiftOnchainOffer",
+    "keywords": [
+      "payments",
+      "cancelstargiftonchainoffer"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "payments.getResaleStarGiftsMerged",
+    "category": "payments",
+    "action": "getResaleStarGiftsMerged",
+    "description": "Telegram Payments & Stars method: getResaleStarGiftsMerged",
+    "keywords": [
+      "payments",
+      "getresalestargiftsmerged"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "payments.getUnlistedStarGifts",
+    "category": "payments",
+    "action": "getUnlistedStarGifts",
+    "description": "Telegram Payments & Stars method: getUnlistedStarGifts",
+    "keywords": [
+      "payments",
+      "getunlistedstargifts"
     ],
     "params": [
       "peer",
@@ -13040,6 +13536,22 @@
     ]
   },
   {
+    "method": "fragment.assignUsername",
+    "category": "fragment",
+    "action": "assignUsername",
+    "description": "MTProto fragment API: assignUsername",
+    "keywords": [
+      "fragment",
+      "assignusername"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
     "method": "aicompose.createTone",
     "category": "aicompose",
     "action": "createTone",
@@ -13143,6 +13655,22 @@
     "keywords": [
       "aicompose",
       "gettoneexample"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "aicompose.setChatStyle",
+    "category": "aicompose",
+    "action": "setChatStyle",
+    "description": "MTProto aicompose API: setChatStyle",
+    "keywords": [
+      "aicompose",
+      "setchatstyle"
     ],
     "params": [
       "peer",
@@ -13863,6 +14391,422 @@
     "keywords": [
       "wallet",
       "setcardstickers"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "wallet.getStakingInfo",
+    "category": "wallet",
+    "action": "getStakingInfo",
+    "description": "MTProto wallet API: getStakingInfo",
+    "keywords": [
+      "wallet",
+      "getstakinginfo"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "wallet.stake",
+    "category": "wallet",
+    "action": "stake",
+    "description": "MTProto wallet API: stake",
+    "keywords": [
+      "wallet",
+      "stake"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "wallet.unstake",
+    "category": "wallet",
+    "action": "unstake",
+    "description": "MTProto wallet API: unstake",
+    "keywords": [
+      "wallet",
+      "unstake"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "feed.getFeed",
+    "category": "feed",
+    "action": "getFeed",
+    "description": "MTProto feed API: getFeed",
+    "keywords": [
+      "feed",
+      "getfeed"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "feed.readFeed",
+    "category": "feed",
+    "action": "readFeed",
+    "description": "MTProto feed API: readFeed",
+    "keywords": [
+      "feed",
+      "readfeed"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "feed.getForYou",
+    "category": "feed",
+    "action": "getForYou",
+    "description": "MTProto feed API: getForYou",
+    "keywords": [
+      "feed",
+      "getforyou"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "feed.getInterestCategories",
+    "category": "feed",
+    "action": "getInterestCategories",
+    "description": "MTProto feed API: getInterestCategories",
+    "keywords": [
+      "feed",
+      "getinterestcategories"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "feed.setInterestCategories",
+    "category": "feed",
+    "action": "setInterestCategories",
+    "description": "MTProto feed API: setInterestCategories",
+    "keywords": [
+      "feed",
+      "setinterestcategories"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "feed.likePost",
+    "category": "feed",
+    "action": "likePost",
+    "description": "MTProto feed API: likePost",
+    "keywords": [
+      "feed",
+      "likepost"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "feed.dislikePost",
+    "category": "feed",
+    "action": "dislikePost",
+    "description": "MTProto feed API: dislikePost",
+    "keywords": [
+      "feed",
+      "dislikepost"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "feed.getSponsoredMessages",
+    "category": "feed",
+    "action": "getSponsoredMessages",
+    "description": "MTProto feed API: getSponsoredMessages",
+    "keywords": [
+      "feed",
+      "getsponsoredmessages"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "feed.getSettings",
+    "category": "feed",
+    "action": "getSettings",
+    "description": "MTProto feed API: getSettings",
+    "keywords": [
+      "feed",
+      "getsettings"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "feed.setSelectedTab",
+    "category": "feed",
+    "action": "setSelectedTab",
+    "description": "MTProto feed API: setSelectedTab",
+    "keywords": [
+      "feed",
+      "setselectedtab"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "feed.setExpandedView",
+    "category": "feed",
+    "action": "setExpandedView",
+    "description": "MTProto feed API: setExpandedView",
+    "keywords": [
+      "feed",
+      "setexpandedview"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "feed.setForYouSettings",
+    "category": "feed",
+    "action": "setForYouSettings",
+    "description": "MTProto feed API: setForYouSettings",
+    "keywords": [
+      "feed",
+      "setforyousettings"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "feed.translatePosts",
+    "category": "feed",
+    "action": "translatePosts",
+    "description": "MTProto feed API: translatePosts",
+    "keywords": [
+      "feed",
+      "translateposts"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "feed.getHiddenChannels",
+    "category": "feed",
+    "action": "getHiddenChannels",
+    "description": "MTProto feed API: getHiddenChannels",
+    "keywords": [
+      "feed",
+      "gethiddenchannels"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "feed.setChannelHidden",
+    "category": "feed",
+    "action": "setChannelHidden",
+    "description": "MTProto feed API: setChannelHidden",
+    "keywords": [
+      "feed",
+      "setchannelhidden"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "agent.getProviders",
+    "category": "agent",
+    "action": "getProviders",
+    "description": "MTProto agent API: getProviders",
+    "keywords": [
+      "agent",
+      "getproviders"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "agent.getSettings",
+    "category": "agent",
+    "action": "getSettings",
+    "description": "MTProto agent API: getSettings",
+    "keywords": [
+      "agent",
+      "getsettings"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "agent.getModels",
+    "category": "agent",
+    "action": "getModels",
+    "description": "MTProto agent API: getModels",
+    "keywords": [
+      "agent",
+      "getmodels"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "agent.setModel",
+    "category": "agent",
+    "action": "setModel",
+    "description": "MTProto agent API: setModel",
+    "keywords": [
+      "agent",
+      "setmodel"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "agent.setEffort",
+    "category": "agent",
+    "action": "setEffort",
+    "description": "MTProto agent API: setEffort",
+    "keywords": [
+      "agent",
+      "seteffort"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "agent.connect",
+    "category": "agent",
+    "action": "connect",
+    "description": "MTProto agent API: connect",
+    "keywords": [
+      "agent",
+      "connect"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "agent.disconnect",
+    "category": "agent",
+    "action": "disconnect",
+    "description": "MTProto agent API: disconnect",
+    "keywords": [
+      "agent",
+      "disconnect"
+    ],
+    "params": [
+      "peer",
+      "id",
+      "flags",
+      "q"
+    ]
+  },
+  {
+    "method": "agent.setActiveProvider",
+    "category": "agent",
+    "action": "setActiveProvider",
+    "description": "MTProto agent API: setActiveProvider",
+    "keywords": [
+      "agent",
+      "setactiveprovider"
     ],
     "params": [
       "peer",

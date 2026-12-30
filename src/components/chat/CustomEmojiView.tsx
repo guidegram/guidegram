@@ -12,6 +12,59 @@ const MAX_CUSTOM_EMOJI_CACHE = 100
 export const customEmojiPayloadCache = new Map<string, CustomEmojiPayload>()
 const inFlightCustomEmojiRequests = new Map<string, Promise<CustomEmojiPayload | null>>()
 
+type WorkerResultMsg = {
+  type: 'ready' | 'unsupported' | 'error' | 'decompressed'
+  id: string
+}
+
+let sharedLottieWorker: Worker | null = null
+let workerDisabled = false
+let nextWorkerAnimId = 1
+const workerCallbacks = new Map<string, (msg: WorkerResultMsg) => void>()
+
+function supportsOffscreenLottieWorker(): boolean {
+  if (workerDisabled) return false
+  return (
+    typeof window !== 'undefined' &&
+    typeof Worker !== 'undefined' &&
+    typeof OffscreenCanvas !== 'undefined' &&
+    typeof HTMLCanvasElement !== 'undefined' &&
+    typeof HTMLCanvasElement.prototype.transferControlToOffscreen === 'function'
+  )
+}
+
+function getSharedLottieWorker(): Worker | null {
+  if (!supportsOffscreenLottieWorker()) return null
+  if (sharedLottieWorker) return sharedLottieWorker
+  try {
+    const worker = new Worker(new URL('../../workers/lottieWorker.ts', import.meta.url), {
+      type: 'module',
+    })
+    worker.addEventListener('message', (event: MessageEvent<WorkerResultMsg>) => {
+      const msg = event.data
+      if (!msg?.id) return
+      const cb = workerCallbacks.get(msg.id)
+      if (cb) cb(msg)
+    })
+    worker.addEventListener('error', () => {
+      workerDisabled = true
+      for (const cb of workerCallbacks.values()) {
+        cb({ type: 'unsupported', id: '' })
+      }
+      workerCallbacks.clear()
+      try {
+        worker.terminate()
+      } catch {}
+      sharedLottieWorker = null
+    })
+    sharedLottieWorker = worker
+    return worker
+  } catch {
+    workerDisabled = true
+    return null
+  }
+}
+
 if (typeof window !== 'undefined' && (window as any).guidegram?.on) {
   ;(window as any).guidegram.on('system:memory-trim', () => {
     customEmojiPayloadCache.clear()
@@ -76,11 +129,16 @@ export const CustomEmojiView = React.memo<{
   const cacheKey = `${accountId}_${documentId}`
   const [payload, setPayload] = useState<CustomEmojiPayload | null>(() => getBoundedCustomEmojiCache(cacheKey) || null)
   const [hasError, setHasError] = useState(false)
+  const [useMainThreadFallback, setUseMainThreadFallback] = useState(
+    () => !supportsOffscreenLottieWorker() || renderer === 'svg'
+  )
   const animContainerRef = useRef<HTMLSpanElement | null>(null)
+  const offscreenCanvasRef = useRef<HTMLCanvasElement | null>(null)
 
   useEffect(() => {
     let active = true
     setHasError(false)
+    setUseMainThreadFallback(!supportsOffscreenLottieWorker() || renderer === 'svg')
     if (!documentId || !accountId) {
       setPayload(null)
       return
@@ -127,10 +185,105 @@ export const CustomEmojiView = React.memo<{
     })
 
     return () => { active = false }
-  }, [accountId, documentId, cacheKey])
+  }, [accountId, documentId, cacheKey, renderer])
 
+  // OffscreenCanvas WebWorker Lottie path (CAP-017)
   useEffect(() => {
-    if (payload?.format === 'lottie' && animContainerRef.current) {
+    if (
+      payload?.format !== 'lottie' ||
+      useMainThreadFallback ||
+      !offscreenCanvasRef.current
+    ) {
+      return
+    }
+    if (!isValidLottieData(payload.data)) {
+      setHasError(true)
+      return
+    }
+
+    const worker = getSharedLottieWorker()
+    if (!worker) {
+      setUseMainThreadFallback(true)
+      return
+    }
+
+    const canvas = offscreenCanvasRef.current
+    let offscreen: OffscreenCanvas
+    try {
+      const rect = canvas.getBoundingClientRect()
+      const dpr = Math.min(2, window.devicePixelRatio || 1)
+      const sizeW = Math.max(24, Math.round((rect.width || 24) * dpr))
+      const sizeH = Math.max(24, Math.round((rect.height || 24) * dpr))
+      canvas.width = sizeW
+      canvas.height = sizeH
+      offscreen = canvas.transferControlToOffscreen()
+    } catch {
+      setUseMainThreadFallback(true)
+      return
+    }
+
+    const animId = `ce-${nextWorkerAnimId++}`
+    let cancelled = false
+    let observer: IntersectionObserver | null = null
+
+    workerCallbacks.set(animId, (msg) => {
+      if (cancelled) return
+      if (msg.type === 'unsupported' || msg.type === 'error') {
+        workerCallbacks.delete(animId)
+        setUseMainThreadFallback(true)
+      }
+    })
+
+    try {
+      worker.postMessage(
+        {
+          type: 'mount',
+          id: animId,
+          canvas: offscreen,
+          animationData: cloneLottieData(payload.data),
+          dpr: Math.min(2, window.devicePixelRatio || 1),
+          loop: true,
+          autoplay: true,
+        },
+        [offscreen]
+      )
+    } catch {
+      workerCallbacks.delete(animId)
+      setUseMainThreadFallback(true)
+      return
+    }
+
+    if (typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(
+        (entries) => {
+          worker.postMessage({
+            type: entries[0]?.isIntersecting ? 'play' : 'pause',
+            id: animId,
+          })
+        },
+        { threshold: 0.05 }
+      )
+      observer.observe(canvas)
+    }
+
+    return () => {
+      cancelled = true
+      observer?.disconnect()
+      observer = null
+      workerCallbacks.delete(animId)
+      try {
+        worker.postMessage({ type: 'destroy', id: animId })
+      } catch {}
+    }
+  }, [payload, useMainThreadFallback])
+
+  // Main-thread lottie-web graceful fallback
+  useEffect(() => {
+    if (
+      payload?.format === 'lottie' &&
+      useMainThreadFallback &&
+      animContainerRef.current
+    ) {
       if (!isValidLottieData(payload.data)) {
         setHasError(true)
         return
@@ -186,13 +339,26 @@ export const CustomEmojiView = React.memo<{
         anim = null
       }
     }
-  }, [payload, effectiveRenderer])
+  }, [payload, effectiveRenderer, useMainThreadFallback])
 
   const emojiTitle = fallback ? `${fallback} (ID: ${documentId})` : `Custom Emoji (ID: ${documentId})`
 
   if (payload?.format === 'lottie' && !hasError) {
+    if (!useMainThreadFallback) {
+      return (
+        <canvas
+          key={`oc-${cacheKey}`}
+          ref={offscreenCanvasRef}
+          className={className}
+          title={emojiTitle}
+          data-custom-emoji-id={documentId}
+          data-custom-emoji-char={fallback || '✨'}
+        />
+      )
+    }
     return (
       <span
+        key={`mt-${cacheKey}`}
         ref={animContainerRef}
         className={className}
         title={emojiTitle}

@@ -1,6 +1,6 @@
 import React from 'react'
 import { motion } from 'motion/react'
-import { Command, X, Navigation, MessageSquare, Settings, Keyboard } from 'lucide-react'
+import { Command, X, Navigation, MessageSquare, Settings, Keyboard, PhoneCall } from 'lucide-react'
 import { useI18n } from '../i18n'
 import { useModalStack } from '../utils/modalStack'
 
@@ -12,7 +12,7 @@ interface KeyboardShortcutsModalProps {
 interface ShortcutItem {
   keys: string[]
   description: string
-  category: 'navigation' | 'chat' | 'system'
+  category: 'navigation' | 'chat' | 'calls' | 'system'
 }
 
 export const KEYBOARD_SHORTCUTS: ShortcutItem[] = [
@@ -32,6 +32,10 @@ export const KEYBOARD_SHORTCUTS: ShortcutItem[] = [
   { keys: ['Shift', 'Enter'], description: 'New line in composer', category: 'chat' },
   { keys: ['Ctrl', '↑'], description: 'Edit last sent message', category: 'chat' },
 
+  // Calls & Media
+  { keys: ['Ctrl', 'Shift', 'M'], description: 'Mute / unmute microphone in call (or M)', category: 'calls' },
+  { keys: ['Ctrl', 'Shift', 'V'], description: 'Toggle camera in call (or V)', category: 'calls' },
+
   // System & General
   { keys: ['Ctrl', '/'], description: 'Show keyboard shortcuts cheat sheet', category: 'system' },
   { keys: ['F1'], description: 'Help & keyboard shortcuts', category: 'system' },
@@ -47,6 +51,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
 
   const navigationShortcuts = KEYBOARD_SHORTCUTS.filter((s) => s.category === 'navigation')
   const chatShortcuts = KEYBOARD_SHORTCUTS.filter((s) => s.category === 'chat')
+  const callShortcuts = KEYBOARD_SHORTCUTS.filter((s) => s.category === 'calls')
   const systemShortcuts = KEYBOARD_SHORTCUTS.filter((s) => s.category === 'system')
 
   return (
@@ -119,6 +124,28 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
                   <div className="flex items-center gap-1 shrink-0">
                     {s.keys.map((k, kIdx) => (
                       <kbd key={kIdx} className="px-1.5 py-0.5 rounded-md bg-dark-900 border border-white/15 text-[10px] font-mono font-bold text-primary-300 shadow-xs">
+                        {k}
+                      </kbd>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Calls & Media Section */}
+          <div>
+            <div className="flex items-center gap-2 mb-3 text-xs font-bold text-emerald-400 uppercase tracking-wider">
+              <PhoneCall className="w-3.5 h-3.5" />
+              <span>{isPersian ? 'تماس‌های صوتی و تصویری' : 'Voice & Video Calls'}</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {callShortcuts.map((s, idx) => (
+                <div key={idx} className="p-2.5 rounded-xl bg-white/5 border border-white/5 flex items-center justify-between gap-2">
+                  <span className="text-xs text-gray-300">{s.description}</span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {s.keys.map((k, kIdx) => (
+                      <kbd key={kIdx} className="px-1.5 py-0.5 rounded-md bg-dark-900 border border-white/15 text-[10px] font-mono font-bold text-emerald-300 shadow-xs">
                         {k}
                       </kbd>
                     ))}

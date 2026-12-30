@@ -1047,6 +1047,7 @@ mod tests {
                 request_chat_broadcast: false,
                 business_bot_paused: false,
                 business_bot_can_reply: false,
+                spam: false,
                 geo_distance: None,
                 request_chat_title: None,
                 request_chat_date: None,
@@ -1057,6 +1058,8 @@ mod tests {
                 phone_country: None,
                 name_change_date: None,
                 photo_change_date: None,
+                bot_inviter_id: None,
+                bot_owner_id: None,
             }),
             personal_photo: None,
             profile_photo: None,
@@ -1111,6 +1114,7 @@ mod tests {
             bot_manager_id: None,
             wallet_card: None,
             share_theme: None,
+            bot_profile_widget: None,
         };
 
         let chan = tl::enums::Chat::Channel(tl::types::Channel {

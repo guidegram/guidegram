@@ -7,7 +7,7 @@ const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const rootDir = path.resolve(__dirname, '..')
 
-console.log('🧪 Starting Rust Native IPC, Layer 233 TL, MCP & SQLite WAL Parity Verification...')
+console.log('🧪 Starting Rust Native IPC, Layer 239 TL, MCP & SQLite WAL Parity Verification...')
 
 // ---------------------------------------------------------------------------
 // 1. Parse all channels from src/platform/ipcChannelMap.generated.ts
@@ -23,7 +23,7 @@ for (const match of channelMapSrc.matchAll(/"([^"]+)":\s*\{\s*channel:\s*"([^"]+
 assert(channelSpecs.length >= 1200, `Expected >= 1200 IPC channels, got ${channelSpecs.length}`)
 
 // ---------------------------------------------------------------------------
-// 2. Parse Layer 233 TL functions from src-tauri/tl/api.tl (mirroring build.rs)
+// 2. Parse Layer 239 TL functions from src-tauri/tl/api.tl (mirroring build.rs)
 // ---------------------------------------------------------------------------
 const apiTlSrc = fs.readFileSync(path.join(rootDir, 'src-tauri', 'tl', 'api.tl'), 'utf-8')
 const fnSectionIdx = apiTlSrc.indexOf('---functions---')
@@ -80,8 +80,8 @@ for (const rawStmt of fnSection.split(';')) {
 }
 
 assert(
-  tlFunctions.size >= 850,
-  `Expected >= 850 Layer 233 TL functions in api.tl, got ${tlFunctions.size}`
+  tlFunctions.size >= 915,
+  `Expected >= 915 Layer 239 TL functions in api.tl, got ${tlFunctions.size}`
 )
 
 const tlByRawChannel = new Map()
@@ -447,8 +447,8 @@ assert(
   'telegram:messages:report-not-spam-raw must NOT silently fall back to Ok(Value::Bool(true))'
 )
 assert(
-  reportNotSpamArm.includes('messages.hidePeerSettingsBar'),
-  'telegram:messages:report-not-spam-raw must invoke messages.hidePeerSettingsBar'
+  reportNotSpamArm.includes('messages.reportNotSpam'),
+  'telegram:messages:report-not-spam-raw must invoke Layer 239 messages.reportNotSpam'
 )
 
 const forceCleanupStart = routerRs.indexOf('"system:force-memory-cleanup" =>')
@@ -470,5 +470,5 @@ console.log(
   `  ✅ [PASS] 100% IPC parity verified: ${stats.total} channels (${stats.nonRaw} non-raw, ${stats.raw} raw | local=${stats.byLocalHandler}, alias=${stats.byTlAlias}, tlMeta=${stats.byTlFunctionMeta}, tlBare=${stats.byBareTlMethod})`
 )
 console.log(
-  `  ✅ [PASS] Layer 233 TL (${tlFunctions.size} functions), MCP (${definedTools.length} tools), SQLite WAL (${definedTables.size} tables, ${definedIndexes.length} indexes), ${requiredEmittedEvents.length} event producers & anti-stub gates verified`
+  `  ✅ [PASS] Layer 239 TL (${tlFunctions.size} functions), MCP (${definedTools.length} tools), SQLite WAL (${definedTables.size} tables, ${definedIndexes.length} indexes), ${requiredEmittedEvents.length} event producers & anti-stub gates verified`
 )

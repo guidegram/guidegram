@@ -48,6 +48,8 @@ import { GroupCallInfo, GroupCallParticipantItem } from '../types/telegram'
 import { useI18n } from '../i18n'
 import { AudioResourceManager, VoiceVisualizerSession } from '../utils/audioResourceManager'
 import { useModalStack } from '../utils/modalStack'
+import { WebRtcCallEngine, type WebRtcEngineSnapshot } from '../utils/webrtcCallEngine'
+import type { ConferenceE2EFingerprint } from '../platform/api/paymentsApiPart2'
 
 export interface GroupCallModalProps {
   isOpen: boolean
@@ -233,7 +235,17 @@ export const GroupCallModal: React.FC<GroupCallModalProps> = ({
   const videoStreamRef = useRef<MediaStream | null>(null)
   const audioStreamRef = useRef<MediaStream | null>(null)
   const visualizerSessionRef = useRef<VoiceVisualizerSession | null>(null)
+  const webrtcEngineRef = useRef<WebRtcCallEngine | null>(null)
   const hasJoinedRef = useRef(false)
+
+  // M9: WebRTC Engine & Conference E2E Fingerprint Verification States
+  const [webrtcSnap, setWebrtcSnap] = useState<WebRtcEngineSnapshot | null>(null)
+  const [noiseSuppression, setNoiseSuppression] = useState(true)
+  const [micGain, setMicGain] = useState(1.0)
+  const [e2eEpoch, setE2eEpoch] = useState(1)
+  const [e2eFingerprint, setE2eFingerprint] = useState<ConferenceE2EFingerprint | null>(null)
+  const [showE2eDetails, setShowE2eDetails] = useState(false)
+  const [e2eLoading, setE2eLoading] = useState(false)
 
   // 1. Duration Timer
   useEffect(() => {
@@ -288,38 +300,44 @@ export const GroupCallModal: React.FC<GroupCallModalProps> = ({
     }
   }, [isOpen, accountId, chatId, initialCallId, initialAccessHash, isMuted])
 
-  // 3. WebRTC Local Microphone Analyzer
+  // 3. M9 WebRTC Media Engine Lifecycle (RTCPeerConnection + WebAudio Noise-Suppression/Gain)
   useEffect(() => {
-    if (!isOpen || isMuted) {
-      if (visualizerSessionRef.current) {
-        visualizerSessionRef.current.stop()
-        visualizerSessionRef.current = null
+    if (!isOpen) {
+      if (webrtcEngineRef.current) {
+        webrtcEngineRef.current.stopSession().catch(() => {})
       }
-      AudioResourceManager.stopMediaStream(audioStreamRef.current)
-      audioStreamRef.current = null
       setAudioLevel(0)
       return
     }
 
-    navigator.mediaDevices
-      ?.getUserMedia({ audio: true })
-      .then((stream) => {
-        audioStreamRef.current = stream
-        visualizerSessionRef.current = AudioResourceManager.createVoiceVisualizer(
-          stream,
-          (sampled) => {
-            let sum = 0
-            for (let i = 0; i < sampled.length; i++) sum += sampled[i]
-            setAudioLevel(Math.min(100, Math.round(sum / sampled.length)))
-          },
-          100
-        )
+    if (!webrtcEngineRef.current) {
+      webrtcEngineRef.current = new WebRtcCallEngine()
+    }
+    const engine = webrtcEngineRef.current
+    const unsubscribe = engine.subscribe((snap) => {
+      setWebrtcSnap(snap)
+      setAudioLevel(snap.localAudioLevel)
+    })
+
+    const targetCallId = callInfo?.id || initialCallId || chatId
+    const targetAccessHash = callInfo?.accessHash || initialAccessHash || '0'
+    engine
+      .startSession({
+        accountId,
+        callId: targetCallId,
+        accessHash: targetAccessHash,
+        mode: callInfo ? 'group' : 'conference',
+        muted: isMuted,
+        noiseSuppression,
+        micGain,
       })
       .catch((err) => {
-        console.warn('[WebRTC] Microphone access denied:', err)
+        console.warn('[WebRtcCallEngine] startSession warning:', err)
       })
 
     return () => {
+      unsubscribe()
+      engine.stopSession().catch(() => {})
       if (visualizerSessionRef.current) {
         visualizerSessionRef.current.stop()
         visualizerSessionRef.current = null
@@ -327,7 +345,63 @@ export const GroupCallModal: React.FC<GroupCallModalProps> = ({
       AudioResourceManager.stopMediaStream(audioStreamRef.current)
       audioStreamRef.current = null
     }
-  }, [isOpen, isMuted])
+  }, [isOpen, accountId, chatId, callInfo?.id, initialCallId, initialAccessHash])
+
+  useEffect(() => {
+    webrtcEngineRef.current?.setMuted(isMuted)
+  }, [isMuted])
+
+  useEffect(() => {
+    webrtcEngineRef.current?.setNoiseSuppression(noiseSuppression)
+  }, [noiseSuppression])
+
+  useEffect(() => {
+    webrtcEngineRef.current?.setMicGain(micGain)
+  }, [micGain])
+
+  // M9: Conference E2E Key Fingerprint Verification
+  const refreshConferenceFingerprint = async (epochVal = e2eEpoch) => {
+    if (!window.guidegram?.callsGetE2EFingerprint) return
+    setE2eLoading(true)
+    try {
+      const targetCallId = callInfo?.id || initialCallId || chatId
+      const sourceIds =
+        participants.length > 0
+          ? participants.map((p) => `${accountId}:${p.id}`)
+          : [`${accountId}:self`, `${accountId}:${chatId}`]
+      const encoder = new TextEncoder()
+      const participantKeys: string[] = []
+      for (const item of sourceIds) {
+        if (window.crypto?.subtle) {
+          const digest = await window.crypto.subtle.digest('SHA-256', encoder.encode(item))
+          const hex = Array.from(new Uint8Array(digest))
+            .map((b) => b.toString(16).padStart(2, '0'))
+            .join('')
+          participantKeys.push(hex)
+        } else {
+          const bytes = Array.from(encoder.encode(item).slice(0, 32))
+          while (bytes.length < 32) bytes.push(0x42)
+          participantKeys.push(bytes.map((b) => b.toString(16).padStart(2, '0')).join(''))
+        }
+      }
+      const fp = await window.guidegram.callsGetE2EFingerprint(
+        targetCallId,
+        participantKeys,
+        epochVal,
+        p2pGA.trim() || undefined
+      )
+      setE2eFingerprint(fp)
+    } catch (err) {
+      console.warn('[GroupCallModal] E2E fingerprint calculation warning:', err)
+    } finally {
+      setE2eLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!isOpen) return
+    void refreshConferenceFingerprint(e2eEpoch)
+  }, [isOpen, callInfo?.id, initialCallId, participants.length, e2eEpoch])
 
   // Cleanup all streams on unmount
   useEffect(() => {
@@ -336,6 +410,7 @@ export const GroupCallModal: React.FC<GroupCallModalProps> = ({
         visualizerSessionRef.current.stop()
         visualizerSessionRef.current = null
       }
+      webrtcEngineRef.current?.stopSession().catch(() => {})
       AudioResourceManager.stopMediaStream(videoStreamRef.current)
       videoStreamRef.current = null
       AudioResourceManager.stopMediaStream(audioStreamRef.current)
@@ -397,16 +472,25 @@ export const GroupCallModal: React.FC<GroupCallModalProps> = ({
     }
   }
 
-  // Handle Camera Video Toggle
+  // Handle Camera Video Toggle (via WebRtcCallEngine)
   const handleToggleVideo = async () => {
-    if (isVideoOn) {
-      if (videoStreamRef.current) {
-        videoStreamRef.current.getTracks().forEach((t) => t.stop())
-        videoStreamRef.current = null
+    const next = !isVideoOn
+    try {
+      if (webrtcEngineRef.current) {
+        const stream = await webrtcEngineRef.current.toggleCamera(next)
+        videoStreamRef.current = stream
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream
+        }
+        setIsVideoOn(next)
+        if (next) setIsScreenSharing(false)
+        return
       }
-      setIsVideoOn(false)
-    } else {
-      try {
+      if (isVideoOn) {
+        AudioResourceManager.stopMediaStream(videoStreamRef.current)
+        videoStreamRef.current = null
+        setIsVideoOn(false)
+      } else {
         const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 } })
         videoStreamRef.current = stream
         if (videoRef.current) {
@@ -414,22 +498,31 @@ export const GroupCallModal: React.FC<GroupCallModalProps> = ({
         }
         setIsVideoOn(true)
         setIsScreenSharing(false)
-      } catch (err) {
-        console.warn('Failed to access camera:', err)
       }
+    } catch (err) {
+      console.warn('Failed to access camera:', err)
     }
   }
 
-  // Handle Screen Share Toggle
+  // Handle Screen Share Toggle (via WebRtcCallEngine)
   const handleToggleScreenShare = async () => {
-    if (isScreenSharing) {
-      if (videoStreamRef.current) {
-        videoStreamRef.current.getTracks().forEach((t) => t.stop())
-        videoStreamRef.current = null
+    const next = !isScreenSharing
+    try {
+      if (webrtcEngineRef.current) {
+        const stream = await webrtcEngineRef.current.toggleScreenShare(next)
+        videoStreamRef.current = stream
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream
+        }
+        setIsScreenSharing(next)
+        if (next) setIsVideoOn(false)
+        return
       }
-      setIsScreenSharing(false)
-    } else {
-      try {
+      if (isScreenSharing) {
+        AudioResourceManager.stopMediaStream(videoStreamRef.current)
+        videoStreamRef.current = null
+        setIsScreenSharing(false)
+      } else {
         const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
         videoStreamRef.current = stream
         if (videoRef.current) {
@@ -440,9 +533,9 @@ export const GroupCallModal: React.FC<GroupCallModalProps> = ({
         }
         setIsScreenSharing(true)
         setIsVideoOn(false)
-      } catch (err) {
-        console.warn('Failed to access screen share:', err)
       }
+    } catch (err) {
+      console.warn('Failed to access screen share:', err)
     }
   }
 
@@ -452,6 +545,7 @@ export const GroupCallModal: React.FC<GroupCallModalProps> = ({
       visualizerSessionRef.current.stop()
       visualizerSessionRef.current = null
     }
+    await webrtcEngineRef.current?.stopSession().catch(() => {})
     AudioResourceManager.stopMediaStream(videoStreamRef.current)
     videoStreamRef.current = null
     AudioResourceManager.stopMediaStream(audioStreamRef.current)
@@ -463,6 +557,47 @@ export const GroupCallModal: React.FC<GroupCallModalProps> = ({
     if (onLeaveCall) onLeaveCall()
     onClose()
   }
+
+  const toggleMuteRef = useRef(handleToggleMute)
+  toggleMuteRef.current = handleToggleMute
+  const toggleVideoRef = useRef(handleToggleVideo)
+  toggleVideoRef.current = handleToggleVideo
+
+  // CAP-030: Call mic-mute (Ctrl+Shift+M / M) & camera-toggle (Ctrl+Shift+V / V) keyboard shortcuts
+  useEffect(() => {
+    if (!isOpen) return
+    const handleCallKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.repeat) return
+      const target = e.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      const key = e.key.toLowerCase()
+      const isCtrlShift = (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey
+      const isBare = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
+      if ((isCtrlShift || isBare) && key === 'm') {
+        e.preventDefault()
+        e.stopPropagation()
+        void toggleMuteRef.current()
+        return
+      }
+      if ((isCtrlShift || isBare) && key === 'v') {
+        e.preventDefault()
+        e.stopPropagation()
+        void toggleVideoRef.current()
+      }
+    }
+    window.addEventListener('keydown', handleCallKeyDown)
+    return () => {
+      window.removeEventListener('keydown', handleCallKeyDown)
+    }
+  }, [isOpen])
 
   const api = (window as any).guidegramAPI || (window as any).guidegram
 
@@ -1759,6 +1894,37 @@ export const GroupCallModal: React.FC<GroupCallModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            {e2eFingerprint && (
+              <button
+                type="button"
+                onClick={() => setShowE2eDetails(!showE2eDetails)}
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 border ${
+                  showE2eDetails
+                    ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400/50'
+                    : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/20'
+                }`}
+                title="Conference E2E Key Fingerprint Verification"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                <span className="tracking-wider">{e2eFingerprint.visualFingerprint.emojis.join('')}</span>
+                <span className="font-mono text-[10px] opacity-80">E{e2eFingerprint.epoch}</span>
+              </button>
+            )}
+            <span
+              className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 border border-white/10 text-[10px] font-mono text-gray-300"
+              title="WebView RTCPeerConnection + WebAudio DSP Engine"
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  webrtcSnap?.phase === 'connected'
+                    ? 'bg-emerald-400'
+                    : webrtcSnap?.phase === 'error'
+                    ? 'bg-rose-400'
+                    : 'bg-amber-400 animate-pulse'
+                }`}
+              />
+              <span>WebRTC: {webrtcSnap?.phase || 'idle'}</span>
+            </span>
             <button
               type="button"
               onClick={() => setShowPhoneSuite(!showPhoneSuite)}
@@ -1790,6 +1956,58 @@ export const GroupCallModal: React.FC<GroupCallModalProps> = ({
             </button>
           </div>
         </div>
+
+        {/* M9: Conference E2E Key-Fingerprint & WebAudio DSP Verification Popover */}
+        {showE2eDetails && e2eFingerprint && (
+          <div className="px-6 py-3 border-b border-emerald-500/25 bg-emerald-950/30 backdrop-blur-md flex flex-wrap items-center justify-between gap-4 shrink-0">
+            <div className="flex items-center gap-3">
+              <div className="grid grid-cols-8 gap-0.5 p-1 rounded-lg bg-black/50 border border-emerald-500/30">
+                {e2eFingerprint.visualFingerprint.identiconMatrix.flatMap((row, rIdx) =>
+                  row.map((on, cIdx) => (
+                    <span
+                      key={`${rIdx}-${cIdx}`}
+                      className={`w-1.5 h-1.5 rounded-[1px] ${on ? 'bg-emerald-400' : 'bg-white/5'}`}
+                    />
+                  ))
+                )}
+              </div>
+              <div>
+                <div className="flex items-center gap-2 text-xs font-bold text-emerald-200">
+                  <span>Conference E2E Key Fingerprint</span>
+                  <span className="text-base leading-none">{e2eFingerprint.visualFingerprint.emojis.join(' ')}</span>
+                </div>
+                <div className="text-[11px] font-mono text-emerald-300/90 mt-0.5">
+                  {e2eFingerprint.visualFingerprint.hexFormatted} · {e2eFingerprint.participantCount} participants · Epoch #{e2eFingerprint.epoch}
+                </div>
+                <div className="text-[10px] text-gray-400 mt-0.5">
+                  {e2eFingerprint.externalBlockNote}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={e2eLoading}
+                onClick={() => {
+                  const next = e2eEpoch + 1
+                  setE2eEpoch(next)
+                  void refreshConferenceFingerprint(next)
+                }}
+                className="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/30 text-emerald-200 text-[11px] font-semibold cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3 h-3 ${e2eLoading ? 'animate-spin' : ''}`} />
+                <span>Rotate Epoch</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowE2eDetails(false)}
+                className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Microphase 107: Phone Domain Suite Panel */}
         <AnimatePresence>
@@ -3580,7 +3798,7 @@ export const GroupCallModal: React.FC<GroupCallModalProps> = ({
                 ? 'bg-primary-500 text-white shadow-glow'
                 : 'bg-dark-800 hover:bg-dark-750 text-gray-400 hover:text-white border border-white/10'
             }`}
-            title={isVideoOn ? 'Turn Video Off' : 'Turn Video On'}
+            title={`${isVideoOn ? 'Turn Video Off' : 'Turn Video On'} (Ctrl+Shift+V / V)`}
           >
             {isVideoOn ? <Video className="w-5 h-5" /> : <VideoOff className="w-5 h-5" />}
           </button>
@@ -3603,6 +3821,7 @@ export const GroupCallModal: React.FC<GroupCallModalProps> = ({
           <button
             type="button"
             onClick={handleToggleMute}
+            title={`${isMuted ? t('group_call.unmute') : t('group_call.mute')} (Ctrl+Shift+M / M)`}
             className={`px-8 py-4 rounded-3xl font-bold text-sm flex items-center gap-2.5 transition-all cursor-pointer active:scale-95 ${
               isMuted
                 ? 'bg-red-500/20 hover:bg-red-500/30 text-red-400 border border-red-500/30 shadow-lg'
@@ -3626,6 +3845,33 @@ export const GroupCallModal: React.FC<GroupCallModalProps> = ({
           >
             <Hand className="w-5 h-5 fill-current" />
           </button>
+
+          {/* WebAudio Noise Suppression & Gain Controls */}
+          <div className="hidden md:flex items-center gap-2 px-3 py-2 rounded-2xl bg-dark-800 border border-white/10 text-[11px] text-gray-300">
+            <button
+              type="button"
+              onClick={() => setNoiseSuppression((v) => !v)}
+              className={`px-2 py-1 rounded-lg font-semibold cursor-pointer transition-colors ${
+                noiseSuppression
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                  : 'bg-white/5 text-gray-400'
+              }`}
+              title="WebAudio High-Pass + Dynamics Compressor Noise Suppression"
+            >
+              NR {noiseSuppression ? 'ON' : 'OFF'}
+            </button>
+            <span className="text-[10px] text-gray-400 font-mono">Gain</span>
+            <input
+              type="range"
+              min="0.2"
+              max="2.0"
+              step="0.1"
+              value={micGain}
+              onChange={(e) => setMicGain(Number(e.target.value))}
+              className="w-16 accent-emerald-400 cursor-pointer"
+              title={`Microphone Gain: ${micGain.toFixed(1)}x`}
+            />
+          </div>
 
           {/* Leave Call (Red) */}
           <button

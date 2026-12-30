@@ -206,6 +206,8 @@ pub async fn get_forum_topics(
         .invoke(&tl::functions::messages::GetForumTopics {
             peer: input_peer,
             q: None,
+            icon_emoji_id: None,
+            closed: None,
             offset_date: 0,
             offset_id: 0,
             offset_topic: 0,
@@ -1311,7 +1313,10 @@ pub async fn join_chat(
 
     let channel = pool.resolve_input_channel(account_id, trimmed).await?;
     let join_res = client
-        .invoke(&tl::functions::channels::JoinChannel { channel })
+        .invoke(&tl::functions::channels::JoinChannel {
+            channel,
+            for_news: false,
+        })
         .await
         .map_err(|e| format!("channels.joinChannel failed: {e}"))?;
 

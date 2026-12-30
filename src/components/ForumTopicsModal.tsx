@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'motion/react'
 import {
   AlertTriangle,
   CheckCircle2,
+  Download,
   Hash,
   Loader2,
   Lock,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react'
 import { ForumTopicItem } from '../types/telegram'
 import { useI18n } from '../i18n'
+import { ExportChatModal } from './ExportChatModal'
 
 export interface ForumTopicsModalProps {
   isOpen: boolean
@@ -66,6 +68,11 @@ export const ForumTopicsModal: React.FC<ForumTopicsModalProps> = ({
   const [editError, setEditError] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<ForumTopicItem | null>(null)
+  const [exportTarget, setExportTarget] = useState<{
+    topicId?: number
+    topicTitle?: string
+    includeTopics?: boolean
+  } | null>(null)
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error'
     text: string
@@ -307,14 +314,25 @@ export const ForumTopicsModal: React.FC<ForumTopicsModalProps> = ({
               </span>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t('invite_links.close')}
-            className="p-2 rounded-xl text-gray-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setExportTarget({ includeTopics: true })}
+              title={t('export_chat.title')}
+              className="px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 text-accent-cyan" />
+              <span>{t('export_chat.export')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={t('invite_links.close')}
+              className="p-2 rounded-xl text-gray-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4 text-start">
@@ -581,6 +599,19 @@ export const ForumTopicsModal: React.FC<ForumTopicsModalProps> = ({
                           {t('forum_topics.open')}
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExportTarget({
+                            topicId: topic.id,
+                            topicTitle: topicTitle(topic),
+                          })
+                        }
+                        title={`${t('export_chat.export')} #${topic.id}`}
+                        className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/5 text-accent-cyan transition-colors cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                      </button>
                       {canManage && (
                         <>
                           <button
@@ -647,6 +678,18 @@ export const ForumTopicsModal: React.FC<ForumTopicsModalProps> = ({
           </div>
         </div>
       </motion.div>
+
+      {exportTarget && (
+        <ExportChatModal
+          isOpen={true}
+          onClose={() => setExportTarget(null)}
+          accountId={accountId}
+          chat={{ id: chatId, title: chatTitle, accountId }}
+          topicId={exportTarget.topicId}
+          topicTitle={exportTarget.topicTitle}
+          includeTopics={exportTarget.includeTopics}
+        />
+      )}
     </div>
   )
 }

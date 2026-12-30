@@ -14,7 +14,10 @@ use crate::mtproto::messaging::{
 };
 use crate::mtproto::{channels, contacts, dialogs, raw_rpc, users};
 use crate::security::safe_fs::StorageGuardrails;
-use crate::storage::{config_repo, db::SqliteDb, dialogs_repo, messages_repo};
+use crate::storage::{
+    activity_repo, audit_repo, config_repo, db::SqliteDb, dialogs_repo, messages_repo, vault_repo,
+    voice_repo,
+};
 use futures_util::future::join_all;
 use grammers_tl_types as tl;
 use guidegram_core::persian_search::fuzzy_token_match_impl;
@@ -2400,10 +2403,13 @@ async fn search_messages_handler(
 
     let settled = join_all(futs).await;
     let mut items: Vec<MessageItem> = Vec::new();
+    let mut single_target_err: Option<String> = None;
     for res in settled {
         match res {
             Ok((_acc_id, list)) => items.extend(list),
-            Err(e) if single_target => return Err(format!("Message search failed: {e}")),
+            Err(e) if single_target => {
+                single_target_err = Some(format!("Message search failed: {e}"));
+            }
             Err(_) => {}
         }
     }
@@ -2425,7 +2431,7 @@ async fn search_messages_handler(
     }
 
     let total_count = items.len();
-    let summaries: Vec<Value> = items
+    let mut summaries: Vec<Value> = items
         .into_iter()
         .take(limit)
         .map(|m| {
@@ -2435,9 +2441,69 @@ async fn search_messages_handler(
         })
         .collect();
 
+    // L1: Merge local SQLite FTS5 voice transcript hits (TinyASR / Telegram transcripts)
+    let mut voice_hits_payload: Vec<Value> = Vec::new();
+    let include_voice = !query.is_empty()
+        && matches!(
+            filter_type.as_deref(),
+            None | Some("all") | Some("voice") | Some("audio")
+        );
+    if include_voice {
+        for acc_id in &target_ids {
+            if let Ok(hits) = voice_repo::search_voice_transcripts_fts(
+                db,
+                Some(acc_id),
+                chat_id.as_deref(),
+                &query,
+                limit,
+            ) {
+                for h in hits {
+                    voice_hits_payload.push(json!({
+                        "accountId": h.account_id,
+                        "chatId": h.chat_id,
+                        "messageId": h.msg_id,
+                        "lang": h.lang,
+                        "text": h.text,
+                        "snippet": h.snippet,
+                        "engine": h.engine,
+                        "updatedAt": h.updated_at,
+                        "rank": h.rank,
+                    }));
+
+                    let already_present = summaries.iter().any(|s| {
+                        s.get("accountId").and_then(|v| v.as_str()) == Some(h.account_id.as_str())
+                            && s.get("chatId").and_then(|v| v.as_str()) == Some(h.chat_id.as_str())
+                            && s.get("id").and_then(|v| v.as_i64()) == Some(i64::from(h.msg_id))
+                    });
+                    if !already_present && summaries.len() < limit {
+                        summaries.push(json!({
+                            "id": h.msg_id,
+                            "chatId": h.chat_id,
+                            "accountId": h.account_id,
+                            "text": h.text,
+                            "date": h.updated_at / 1000,
+                            "mediaType": "voice",
+                            "isVoice": true,
+                            "transcription": h.snippet,
+                            "matchedTranscript": true,
+                            "transcriptEngine": h.engine,
+                        }));
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(err) = single_target_err {
+        if voice_hits_payload.is_empty() {
+            return Err(err);
+        }
+    }
+
     Ok(json!({
         "messages": summaries,
-        "totalCount": total_count,
+        "voiceTranscriptHits": voice_hits_payload,
+        "totalCount": total_count.max(summaries.len()),
         "accountId": if all_accounts && account_id_arg.is_none() { "all".to_string() } else { target_ids[0].clone() },
         "query": query,
     }))
@@ -3045,6 +3111,177 @@ fn delete_watcher_handler(event_bus: &McpEventBus, args: &Value) -> Result<Value
     }))
 }
 
+pub fn get_byok_agent_bridge_summary(
+    pool: &MtprotoPool,
+    db: &SqliteDb,
+    mcp_status: Value,
+) -> Result<Value, String> {
+    let keys = vault_repo::list_byok_keys(db, None)?;
+    let accounts = load_accounts(pool, db);
+    let connected_count = accounts
+        .iter()
+        .filter(|a| a.status == AccountStatus::Connected)
+        .count();
+    let active_account_id = get_active_account_id(pool, db);
+
+    let providers: Vec<String> = keys
+        .iter()
+        .map(|k| k.provider.clone())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+
+    Ok(json!({
+        "mcp": mcp_status,
+        "byokKeysCount": keys.len(),
+        "byokProviders": providers,
+        "byokKeys": keys,
+        "accountsCount": accounts.len(),
+        "connectedAccountsCount": connected_count,
+        "activeAccountId": active_account_id,
+        "availableWorkflows": [
+            {
+                "id": "unified_inbox_triage",
+                "title": "Unified Inbox Triage",
+                "description": "Aggregates unread conversations across connected accounts for BYOK + MCP prioritization"
+            },
+            {
+                "id": "contact_changes_summary",
+                "title": "Contact Changes Digest",
+                "description": "Summarizes recent profile, username, and bio changes captured locally"
+            },
+            {
+                "id": "anti_delete_audit",
+                "title": "Anti-Delete Vault Audit",
+                "description": "Inspects locally preserved deleted and edited messages across tracked chats"
+            }
+        ]
+    }))
+}
+
+pub async fn execute_byok_agent_workflow(
+    pool: &Arc<MtprotoPool>,
+    db: &Arc<SqliteDb>,
+    workflow: &str,
+    account_id: Option<&str>,
+    limit: usize,
+) -> Result<Value, String> {
+    let clean_wf = workflow.trim().to_ascii_lowercase();
+    let lim = limit.clamp(1, 50);
+    let keys = vault_repo::list_byok_keys(db, None)?;
+    let accounts = load_accounts(pool, db);
+
+    let target_ids: Vec<String> = match account_id.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => vec![resolve_account_id(pool, db, Some(raw))?],
+        None => {
+            let ids: Vec<String> = accounts
+                .iter()
+                .filter(|a| !a.is_bot.unwrap_or(false))
+                .map(|a| a.id.clone())
+                .collect();
+            if ids.is_empty() {
+                accounts.iter().map(|a| a.id.clone()).collect()
+            } else {
+                ids
+            }
+        }
+    };
+
+    let active_byok = keys.first().cloned();
+
+    match clean_wf.as_str() {
+        "unified_inbox_triage" => {
+            let mut items: Vec<(i64, Value)> = Vec::new();
+            for acc_id in &target_ids {
+                let cached = dialogs_repo::get_cached_dialogs(db, acc_id, Some(lim * 2))
+                    .unwrap_or_default();
+                for d in cached {
+                    if d.unread_count <= 0 {
+                        continue;
+                    }
+                    let ts = d.last_message_date.unwrap_or(0);
+                    items.push((
+                        ts,
+                        json!({
+                            "accountId": acc_id,
+                            "chatId": d.id,
+                            "title": if d.title.is_empty() { "Unknown Chat" } else { &d.title },
+                            "unreadCount": d.unread_count,
+                            "isMuted": d.is_muted.unwrap_or(false),
+                            "lastMessageText": d.last_message_text.as_deref().unwrap_or(""),
+                            "lastMessageDate": ts,
+                        }),
+                    ));
+                }
+            }
+            items.sort_by(|a, b| b.0.cmp(&a.0));
+            let rows: Vec<Value> = items.into_iter().take(lim).map(|(_, v)| v).collect();
+            Ok(json!({
+                "workflow": "unified_inbox_triage",
+                "accountScope": target_ids,
+                "activeByok": active_byok,
+                "totalMatched": rows.len(),
+                "items": rows,
+            }))
+        }
+        "contact_changes_summary" => {
+            let mut items: Vec<(i64, Value)> = Vec::new();
+            for acc_id in &target_ids {
+                let changes = activity_repo::get_contact_changes(db, acc_id, None, None, lim)
+                    .unwrap_or_default();
+                for c in changes {
+                    items.push((
+                        c.timestamp,
+                        json!({
+                            "accountId": acc_id,
+                            "id": c.id,
+                            "userId": c.user_id,
+                            "changeType": c.change_type,
+                            "title": c.title,
+                            "oldValue": c.old_value,
+                            "newValue": c.new_value,
+                            "timestamp": c.timestamp,
+                        }),
+                    ));
+                }
+            }
+            items.sort_by(|a, b| b.0.cmp(&a.0));
+            let rows: Vec<Value> = items.into_iter().take(lim).map(|(_, v)| v).collect();
+            Ok(json!({
+                "workflow": "contact_changes_summary",
+                "accountScope": target_ids,
+                "activeByok": active_byok,
+                "totalMatched": rows.len(),
+                "items": rows,
+            }))
+        }
+        "anti_delete_audit" => {
+            let mut items: Vec<Value> = Vec::new();
+            for acc_id in &target_ids {
+                if let Ok(summary) = audit_repo::get_shield_vault_summary(db, acc_id) {
+                    items.push(json!({
+                        "accountId": acc_id,
+                        "totalDeleted": summary.total_deleted_count,
+                        "totalEdited": summary.total_edited_count,
+                        "estimatedDiskBytes": summary.estimated_disk_bytes,
+                        "chats": summary.chats,
+                    }));
+                }
+            }
+            Ok(json!({
+                "workflow": "anti_delete_audit",
+                "accountScope": target_ids,
+                "activeByok": active_byok,
+                "totalMatched": items.len(),
+                "items": items,
+            }))
+        }
+        other => Err(format!(
+            "Unsupported BYOK MCP workflow '{other}'. Expected unified_inbox_triage, contact_changes_summary, or anti_delete_audit."
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3056,6 +3293,9 @@ mod tests {
     use std::collections::HashSet;
 
     fn make_test_ctx() -> (Arc<MtprotoPool>, Arc<SqliteDb>, Arc<McpEventBus>) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static TEST_SEQ: AtomicU64 = AtomicU64::new(1);
+        let seq = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
         let db = Arc::new(SqliteDb::open_in_memory().unwrap());
         config_repo::upsert_account(
             &db,
@@ -3069,9 +3309,11 @@ mod tests {
             },
         )
         .unwrap();
-        let paths = DataPaths::from_data_dir(
-            std::env::temp_dir().join(format!("guidegram_mcp_tools_test_{}", std::process::id())),
-        );
+        let paths = DataPaths::from_data_dir(std::env::temp_dir().join(format!(
+            "guidegram_mcp_tools_test_{}_{}",
+            std::process::id(),
+            seq
+        )));
         let pool = MtprotoPool::new(
             Arc::clone(&db),
             paths,
@@ -3239,6 +3481,94 @@ mod tests {
         assert!(str_path.starts_with(&mcp_media_dir));
         assert_eq!(std::fs::read(&str_path).unwrap().len(), MAX_INLINE_BUFFER_BYTES + 64);
 
+        let _ = std::fs::remove_dir_all(&pool.paths.data_dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_l2_byok_mcp_bridge_and_workflows_mask_secrets() {
+        let (pool, db, _) = make_test_ctx();
+        let saved = vault_repo::save_byok_key(
+            &db,
+            vault_repo::SaveByokKeyInput {
+                id: Some("k_l2_test".to_string()),
+                provider: "openai".to_string(),
+                label: Some("Primary OpenAI".to_string()),
+                api_key: "sk-proj-secret-l2-bridge-8899".to_string(),
+                model_default: Some("gpt-4o".to_string()),
+            },
+        )
+        .unwrap();
+        assert_eq!(saved.key_hint, "sk-...****8899");
+
+        let bridge = get_byok_agent_bridge_summary(
+            &pool,
+            &db,
+            json!({ "isRunning": true, "port": 39527, "enabled": true, "activeToolsCount": 27 }),
+        )
+        .unwrap();
+        assert_eq!(bridge["byokKeysCount"], json!(1));
+        assert_eq!(bridge["byokProviders"], json!(["openai"]));
+        let bridge_json = serde_json::to_string(&bridge).unwrap();
+        assert!(!bridge_json.contains("secret-l2-bridge"));
+
+        let triage = execute_byok_agent_workflow(&pool, &db, "unified_inbox_triage", Some("1001"), 10)
+            .await
+            .unwrap();
+        assert_eq!(triage["workflow"], json!("unified_inbox_triage"));
+        assert!(!serde_json::to_string(&triage)
+            .unwrap()
+            .contains("secret-l2-bridge"));
+
+        let changes = execute_byok_agent_workflow(&pool, &db, "contact_changes_summary", Some("1001"), 10)
+            .await
+            .unwrap();
+        assert_eq!(changes["workflow"], json!("contact_changes_summary"));
+
+        let audit = execute_byok_agent_workflow(&pool, &db, "anti_delete_audit", Some("1001"), 10)
+            .await
+            .unwrap();
+        assert_eq!(audit["workflow"], json!("anti_delete_audit"));
+        let _ = std::fs::remove_dir_all(&pool.paths.data_dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_mcp_search_messages_merges_fts5_voice_transcripts() {
+        let (pool, db, bus) = make_test_ctx();
+        let cfg = McpServerConfig::default();
+
+        voice_repo::upsert_voice_transcript(
+            &db,
+            "1001",
+            "555000",
+            99,
+            Some("fa"),
+            "گزارش فوری اورژانس بیمارستان نمازی آماده است",
+            "tinyasr",
+        )
+        .unwrap();
+
+        let res = dispatch_tool_call(
+            &pool,
+            &db,
+            &bus,
+            &cfg,
+            "telegram_search_messages",
+            json!({
+                "accountId": "1001",
+                "query": "اورژانس نمازی",
+                "filterType": "voice",
+                "limit": 10
+            }),
+        )
+        .await
+        .expect("telegram_search_messages should return local FTS5 voice hits offline");
+
+        let hits = res["voiceTranscriptHits"].as_array().unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0]["messageId"], json!(99));
+        let msgs = res["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0]["matchedTranscript"], json!(true));
         let _ = std::fs::remove_dir_all(&pool.paths.data_dir);
     }
 }

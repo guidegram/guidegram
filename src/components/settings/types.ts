@@ -39,6 +39,8 @@ export interface SettingsModalProps {
   onOpenProxy?: () => void
 }
 
+export type ChatStyleMode = 'bubbles' | 'plain'
+
 export interface SettingsDraft {
   apiId: number
   apiHash: string
@@ -85,6 +87,8 @@ export interface SettingsDraft {
   chatFontSize: number
   bubbleRadius: number
   bubblePadding: number
+  chatStyle?: ChatStyleMode
+  pauseAnimatedAvatars?: boolean
   activityTrackerEnabled: boolean
   profileChangeAuditorEnabled: boolean
   activityRetentionPeriod: ActivityLogRetentionPeriod

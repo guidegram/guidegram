@@ -1,6 +1,6 @@
 use rusqlite::Connection;
 
-pub const CURRENT_SCHEMA_VERSION: i32 = 1;
+pub const CURRENT_SCHEMA_VERSION: i32 = 2;
 
 const SCHEMA_V1_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS app_config (
@@ -170,6 +170,77 @@ CREATE TABLE IF NOT EXISTS kv_store (
 );
 "#;
 
+const SCHEMA_V2_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS voice_transcripts (
+    account_id TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    msg_id INTEGER NOT NULL,
+    lang TEXT NOT NULL DEFAULT '',
+    text TEXT NOT NULL,
+    normalized_text TEXT NOT NULL DEFAULT '',
+    engine TEXT NOT NULL DEFAULT 'tinyasr',
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (account_id, chat_id, msg_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_voice_transcripts_updated
+    ON voice_transcripts(account_id, updated_at DESC);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS voice_transcripts_fts USING fts5(
+    account_id UNINDEXED,
+    chat_id UNINDEXED,
+    msg_id UNINDEXED,
+    text,
+    normalized_text,
+    content='voice_transcripts',
+    content_rowid='rowid'
+);
+
+CREATE TRIGGER IF NOT EXISTS voice_transcripts_ai AFTER INSERT ON voice_transcripts BEGIN
+    INSERT INTO voice_transcripts_fts(rowid, account_id, chat_id, msg_id, text, normalized_text)
+    VALUES (new.rowid, new.account_id, new.chat_id, new.msg_id, new.text, new.normalized_text);
+END;
+
+CREATE TRIGGER IF NOT EXISTS voice_transcripts_ad AFTER DELETE ON voice_transcripts BEGIN
+    INSERT INTO voice_transcripts_fts(voice_transcripts_fts, rowid, account_id, chat_id, msg_id, text, normalized_text)
+    VALUES ('delete', old.rowid, old.account_id, old.chat_id, old.msg_id, old.text, old.normalized_text);
+END;
+
+CREATE TRIGGER IF NOT EXISTS voice_transcripts_au AFTER UPDATE ON voice_transcripts BEGIN
+    INSERT INTO voice_transcripts_fts(voice_transcripts_fts, rowid, account_id, chat_id, msg_id, text, normalized_text)
+    VALUES ('delete', old.rowid, old.account_id, old.chat_id, old.msg_id, old.text, old.normalized_text);
+    INSERT INTO voice_transcripts_fts(rowid, account_id, chat_id, msg_id, text, normalized_text)
+    VALUES (new.rowid, new.account_id, new.chat_id, new.msg_id, new.text, new.normalized_text);
+END;
+
+CREATE TABLE IF NOT EXISTS byok_keys (
+    id TEXT PRIMARY KEY,
+    provider TEXT NOT NULL,
+    label TEXT NOT NULL,
+    key_hint TEXT NOT NULL,
+    secret_enc TEXT NOT NULL,
+    model_default TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_byok_keys_provider
+    ON byok_keys(provider, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS translation_memory (
+    src_lang TEXT NOT NULL,
+    dst_lang TEXT NOT NULL,
+    src_hash TEXT NOT NULL,
+    src_text TEXT NOT NULL,
+    translated_text TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (src_lang, dst_lang, src_hash)
+);
+
+CREATE INDEX IF NOT EXISTS idx_translation_memory_updated
+    ON translation_memory(updated_at DESC);
+"#;
+
 pub fn migrate(conn: &mut Connection) -> Result<(), String> {
     let user_version: i32 = conn
         .query_row("PRAGMA user_version;", [], |row| row.get(0))
@@ -181,11 +252,101 @@ pub fn migrate(conn: &mut Connection) -> Result<(), String> {
             .map_err(|e| format!("Failed to begin schema v1 migration tx: {e}"))?;
         tx.execute_batch(SCHEMA_V1_SQL)
             .map_err(|e| format!("Failed to execute schema v1 SQL: {e}"))?;
-        tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)
-            .map_err(|e| format!("Failed to set PRAGMA user_version: {e}"))?;
+        tx.pragma_update(None, "user_version", 1)
+            .map_err(|e| format!("Failed to set PRAGMA user_version=1: {e}"))?;
         tx.commit()
             .map_err(|e| format!("Failed to commit schema v1 migration: {e}"))?;
     }
 
+    if user_version < 2 {
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("Failed to begin schema v2 migration tx: {e}"))?;
+        tx.execute_batch(SCHEMA_V2_SQL)
+            .map_err(|e| format!("Failed to execute schema v2 SQL: {e}"))?;
+        tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)
+            .map_err(|e| format!("Failed to set PRAGMA user_version=2: {e}"))?;
+        tx.commit()
+            .map_err(|e| format!("Failed to commit schema v2 migration: {e}"))?;
+    }
+
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_schema_v2_migration_and_fts5_idempotency() {
+        let mut conn = Connection::open_in_memory().expect("open in-memory db");
+        migrate(&mut conn).expect("initial migrate v0 -> v2");
+        migrate(&mut conn).expect("idempotent re-migrate");
+
+        let uv: i32 = conn
+            .query_row("PRAGMA user_version;", [], |r| r.get(0))
+            .expect("read user_version");
+        assert_eq!(uv, CURRENT_SCHEMA_VERSION);
+        assert_eq!(CURRENT_SCHEMA_VERSION, 2);
+
+        for table in [
+            "voice_transcripts",
+            "voice_transcripts_fts",
+            "byok_keys",
+            "translation_memory",
+        ] {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE name = ?1;",
+                    [table],
+                    |r| r.get(0),
+                )
+                .expect("query sqlite_master");
+            assert_eq!(exists, 1, "Expected table {table} to exist");
+        }
+
+        conn.execute(
+            "INSERT INTO voice_transcripts (account_id, chat_id, msg_id, lang, text, normalized_text, engine, updated_at)
+             VALUES ('acc1', 'chat1', 42, 'fa', 'سلام دنیا', 'سلام دنیا', 'tinyasr', 1700000000);",
+            [],
+        )
+        .expect("insert voice_transcript");
+
+        let matched_msg_id: i64 = conn
+            .query_row(
+                "SELECT msg_id FROM voice_transcripts_fts WHERE voice_transcripts_fts MATCH 'سلام';",
+                [],
+                |r| r.get(0),
+            )
+            .expect("fts5 match query");
+        assert_eq!(matched_msg_id, 42);
+    }
+
+    #[test]
+    fn test_schema_v1_to_v2_upgrade_preserves_existing_data() {
+        let mut conn = Connection::open_in_memory().expect("open in-memory db");
+        conn.execute_batch(SCHEMA_V1_SQL).expect("apply v1 sql");
+        conn.pragma_update(None, "user_version", 1)
+            .expect("set user_version=1");
+        conn.execute(
+            "INSERT INTO kv_store (key, value_json, updated_at) VALUES ('k1', '\"v1\"', 100);",
+            [],
+        )
+        .expect("seed v1 row");
+
+        migrate(&mut conn).expect("migrate v1 -> v2");
+        let uv: i32 = conn
+            .query_row("PRAGMA user_version;", [], |r| r.get(0))
+            .expect("read user_version");
+        assert_eq!(uv, 2);
+
+        let val: String = conn
+            .query_row(
+                "SELECT value_json FROM kv_store WHERE key = 'k1';",
+                [],
+                |r| r.get(0),
+            )
+            .expect("read preserved v1 row");
+        assert_eq!(val, "\"v1\"");
+    }
 }

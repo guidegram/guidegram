@@ -1,4 +1,5 @@
 pub mod app_state;
+pub mod cli;
 pub mod ipc;
 pub mod mcp;
 pub mod media;
@@ -482,6 +483,23 @@ fn rotate_crash_dumps(crash_dir: &std::path::Path, max_files: usize) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let raw_args: Vec<String> = std::env::args().collect();
+    let cli_options = match cli::parse_cli_args(&raw_args) {
+        Ok(cli::CliParseOutcome::PrintHelp(text)) => {
+            println!("{text}");
+            return;
+        }
+        Ok(cli::CliParseOutcome::PrintVersion(text)) => {
+            println!("{text}");
+            return;
+        }
+        Ok(cli::CliParseOutcome::RunApp(opts)) => opts,
+        Err(err) => {
+            eprintln!("[Guidegram CLI] {err}");
+            std::process::exit(2);
+        }
+    };
+
     let integrity_report = sanitize_env_and_inspect_integrity();
     install_panic_crash_hook();
 
@@ -620,6 +638,12 @@ pub fn run() {
             if db_open_error.is_none() {
                 if let Err(e) = migrator::migrate_fast_sync(&db, &paths) {
                     eprintln!("[Guidegram Tauri] Fast sync migration warning: {e}");
+                }
+            }
+
+            if cli_options.has_mutations() {
+                if let Err(e) = cli::apply_cli_options_to_db(&db, &cli_options) {
+                    eprintln!("[Guidegram CLI] Failed applying CLI options: {e}");
                 }
             }
 

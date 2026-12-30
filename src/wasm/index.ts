@@ -18,6 +18,15 @@ export interface WasmExports {
   ): number
   gg_resample_waveform_packed(inPtr: number, len: number, targetBars: number): number
   gg_scan_inline_tokens_packed(ptr: number, len: number): number
+  gg_scan_markdown_entities_packed?: (ptr: number, len: number) => number
+  gg_highlight_code_packed?: (
+    codePtr: number,
+    codeLen: number,
+    langPtr: number,
+    langLen: number
+  ) => number
+  gg_render_math_html?: (ptr: number, len: number, displayMode: number) => number
+  gg_detect_text_lang?: (ptr: number, len: number) => number
 }
 
 export type InlineTokenKind =
@@ -30,6 +39,43 @@ export type InlineTokenKind =
   | 'mention'
   | 'hashtag'
   | 'botcommand'
+
+export type MarkdownEntityKind =
+  | InlineTokenKind
+  | 'underline'
+  | 'strike'
+  | 'text_url'
+  | 'blockquote'
+  | 'expandable_blockquote'
+
+export interface MarkdownEntityToken {
+  kind: MarkdownEntityKind
+  start: number
+  length: number
+  innerStart: number
+  innerLength: number
+  metaStart: number
+  metaLength: number
+}
+
+export type HighlightTokenKind =
+  | 'keyword'
+  | 'string'
+  | 'comment'
+  | 'number'
+  | 'type'
+  | 'function'
+  | 'operator'
+  | 'punctuation'
+  | 'attribute'
+  | 'tag'
+  | 'constant'
+
+export interface HighlightToken {
+  kind: HighlightTokenKind
+  start: number
+  length: number
+}
 
 export interface InlineToken {
   kind: InlineTokenKind
@@ -676,6 +722,668 @@ export function wasmScanInlineTokens(text: string): InlineToken[] {
       }
     }
     return tokens
+  } finally {
+    wasm.gg_dealloc(alloc.ptr, alloc.len)
+  }
+}
+
+// --- M7: tmarkdown, libprisma, tmath, and text LID wrappers + JS fallbacks ---
+
+const MARKDOWN_KIND_MAP: Record<number, MarkdownEntityKind> = {
+  1: 'bold',
+  2: 'italic',
+  3: 'code',
+  4: 'pre',
+  5: 'spoiler',
+  6: 'url',
+  7: 'mention',
+  8: 'hashtag',
+  9: 'botcommand',
+  10: 'underline',
+  11: 'strike',
+  12: 'text_url',
+  13: 'blockquote',
+  14: 'expandable_blockquote',
+}
+
+const HIGHLIGHT_KIND_MAP: Record<number, HighlightTokenKind> = {
+  1: 'keyword',
+  2: 'string',
+  3: 'comment',
+  4: 'number',
+  5: 'type',
+  6: 'function',
+  7: 'operator',
+  8: 'punctuation',
+  9: 'attribute',
+  10: 'tag',
+  11: 'constant',
+}
+
+function encodeAnyString(wasm: WasmExports, text: string): { ptr: number; len: number } | null {
+  const encoded = textEncoder.encode(text)
+  if (encoded.byteLength === 0) return null
+  const ptr = wasm.gg_alloc(encoded.byteLength)
+  if (!ptr) return null
+  new Uint8Array(wasm.memory.buffer, ptr, encoded.byteLength).set(encoded)
+  return { ptr, len: encoded.byteLength }
+}
+
+function jsIsEscaped(text: string, idx: number): boolean {
+  let backslashes = 0
+  let p = idx
+  while (p > 0 && text[p - 1] === '\\') {
+    backslashes++
+    p--
+  }
+  return backslashes % 2 === 1
+}
+
+function jsFindInlineClose(text: string, from: number, limit: number, delim: string): number {
+  const dlen = delim.length
+  let p = from
+  while (p + dlen <= limit) {
+    const ch = text[p]
+    if (ch === '\n' || ch === '\r') return -1
+    if (ch === '\\' && p + 1 < limit) {
+      p += 2
+      continue
+    }
+    if (ch === '`' && delim !== '`') {
+      let q = p + 1
+      while (q < limit && text[q] !== '\n' && text[q] !== '\r') {
+        if (text[q] === '`' && !jsIsEscaped(text, q)) {
+          p = q + 1
+          break
+        }
+        q++
+      }
+      if (q >= limit || text[q] === '\n' || text[q] === '\r') p++
+      continue
+    }
+    if (text.startsWith(delim, p) && !jsIsEscaped(text, p)) {
+      if (dlen === 1 && delim === '_') {
+        if (p + 1 < limit && text[p + 1] === '_') {
+          p += 2
+          continue
+        }
+        if (p > from && text[p - 1] === '_') {
+          p += 1
+          continue
+        }
+        if (p + 1 < limit && /[A-Za-z0-9\u0080-\uFFFF]/.test(text[p + 1])) {
+          p += 1
+          continue
+        }
+      }
+      return p > from ? p : -1
+    }
+    p++
+  }
+  return -1
+}
+
+function jsScanMarkdownRange(
+  text: string,
+  start: number,
+  end: number,
+  depth: number,
+  allowBlocks: boolean,
+  out: MarkdownEntityToken[]
+): void {
+  if (start >= end || depth > 8) return
+  const isBoundaryBefore = (idx: number): boolean =>
+    idx === 0 || !/[A-Za-z0-9_\u0080-\uFFFF]/.test(text[idx - 1])
+
+  let i = start
+  while (i < end) {
+    const ch = text[i]
+    if (ch === '\\' && i + 1 < end) {
+      i += 2
+      continue
+    }
+
+    if (allowBlocks && (i === start || text[i - 1] === '\n')) {
+      let ws = i
+      while (ws < end && (text[ws] === ' ' || text[ws] === '\t')) ws++
+      const isExp = text.startsWith('**>', ws)
+      const isQuote = isExp || (ws < end && text[ws] === '>')
+      if (isQuote) {
+        const blockStart = ws
+        const lineSpans: Array<[number, number]> = []
+        let cursor = ws
+        let blockEnd = ws
+        let expandableFlag = isExp
+
+        while (cursor < end) {
+          let lws = cursor
+          while (lws < end && (text[lws] === ' ' || text[lws] === '\t')) lws++
+          const lineExp = text.startsWith('**>', lws)
+          const lineQ = isExp ? lineExp || (lws < end && text[lws] === '>') : !lineExp && lws < end && text[lws] === '>'
+          if (!lineQ) break
+          if (lineExp && lineSpans.length > 0 && isExp) break
+          const prefixEnd = lineExp ? lws + 3 : lws + 1
+          const contentStart = prefixEnd < end && text[prefixEnd] === ' ' ? prefixEnd + 1 : prefixEnd
+          let lineEnd = contentStart
+          while (lineEnd < end && text[lineEnd] !== '\n') lineEnd++
+          const trimmedEnd = lineEnd > contentStart && text[lineEnd - 1] === '\r' ? lineEnd - 1 : lineEnd
+          lineSpans.push([contentStart, trimmedEnd])
+          blockEnd = trimmedEnd
+          if (lineEnd < end && text[lineEnd] === '\n') cursor = lineEnd + 1
+          else break
+        }
+
+        if (lineSpans.length > 0) {
+          let innerEnd = blockEnd
+          let hasExpTerm = 0
+          if (expandableFlag && innerEnd >= blockStart + 2 && text.slice(innerEnd - 2, innerEnd) === '||') {
+            innerEnd -= 2
+            hasExpTerm = 1
+            const last = lineSpans[lineSpans.length - 1]
+            if (last[1] >= 2 && text.slice(last[1] - 2, last[1]) === '||') {
+              last[1] -= 2
+            }
+          }
+          const firstInner = Math.min(lineSpans[0][0], innerEnd)
+          out.push({
+            kind: expandableFlag ? 'expandable_blockquote' : 'blockquote',
+            start: blockStart,
+            length: blockEnd - blockStart,
+            innerStart: firstInner,
+            innerLength: Math.max(0, innerEnd - firstInner),
+            metaStart: 0,
+            metaLength: hasExpTerm,
+          })
+          for (const [ls, le] of lineSpans) {
+            if (ls < le) jsScanMarkdownRange(text, ls, le, depth + 1, false, out)
+          }
+          i = blockEnd < end && text[blockEnd] === '\r' ? blockEnd + 1 : blockEnd
+          if (i < end && text[i] === '\n') i++
+          continue
+        }
+      }
+    }
+
+    if (allowBlocks && i + 5 < end && text.startsWith('```', i)) {
+      const close = text.indexOf('```', i + 3)
+      if (close !== -1 && close < end) {
+        const fenceEnd = close + 3
+        let bodyStart = i + 3
+        let langStart = 0
+        let langLen = 0
+        const nl = text.indexOf('\n', bodyStart)
+        if (nl !== -1 && nl < close) {
+          const header = text.slice(bodyStart, nl).trim()
+          if (header && header.length <= 24 && /^[A-Za-z0-9_+-]+$/.test(header)) {
+            langStart = bodyStart + Math.max(0, text.slice(bodyStart, nl).indexOf(header))
+            langLen = header.length
+          }
+          bodyStart = nl + 1
+        }
+        out.push({
+          kind: 'pre',
+          start: i,
+          length: fenceEnd - i,
+          innerStart: Math.min(bodyStart, close),
+          innerLength: Math.max(0, close - Math.min(bodyStart, close)),
+          metaStart: langStart,
+          metaLength: langLen,
+        })
+        i = fenceEnd
+        continue
+      }
+    }
+
+    if (ch === '`' && !text.startsWith('```', i)) {
+      const close = jsFindInlineClose(text, i + 1, end, '`')
+      if (close !== -1) {
+        const tokEnd = close + 1
+        out.push({
+          kind: 'code',
+          start: i,
+          length: tokEnd - i,
+          innerStart: i + 1,
+          innerLength: close - (i + 1),
+          metaStart: 0,
+          metaLength: 0,
+        })
+        i = tokEnd
+        continue
+      }
+    }
+
+    if (ch === '[') {
+      let p = i + 1
+      let labelClose = -1
+      while (p < end && text[p] !== '\n' && text[p] !== '\r') {
+        if (text[p] === '\\' && p + 1 < end) {
+          p += 2
+          continue
+        }
+        if (text[p] === '[') break
+        if (text[p] === ']') {
+          labelClose = p
+          break
+        }
+        p++
+      }
+      if (labelClose > i + 1 && labelClose + 2 < end && text[labelClose + 1] === '(') {
+        const urlStart = labelClose + 2
+        let u = urlStart
+        let parenDepth = 1
+        let urlClose = -1
+        while (u < end && !/\s/.test(text[u])) {
+          if (text[u] === '(') parenDepth++
+          else if (text[u] === ')') {
+            parenDepth--
+            if (parenDepth === 0) {
+              urlClose = u
+              break
+            }
+          }
+          u++
+        }
+        if (urlClose !== -1) {
+          const urlSlice = text.slice(urlStart, urlClose)
+          if (/^(?:https?:\/\/|tg:\/\/)/i.test(urlSlice)) {
+            const tokEnd = urlClose + 1
+            out.push({
+              kind: 'text_url',
+              start: i,
+              length: tokEnd - i,
+              innerStart: i + 1,
+              innerLength: labelClose - (i + 1),
+              metaStart: urlStart,
+              metaLength: urlClose - urlStart,
+            })
+            jsScanMarkdownRange(text, i + 1, labelClose, depth + 1, false, out)
+            i = tokEnd
+            continue
+          }
+        }
+      }
+    }
+
+    if (i + 4 < end && text.startsWith('**', i)) {
+      const close = jsFindInlineClose(text, i + 2, end, '**')
+      if (close !== -1) {
+        const tokEnd = close + 2
+        out.push({
+          kind: 'bold',
+          start: i,
+          length: tokEnd - i,
+          innerStart: i + 2,
+          innerLength: close - (i + 2),
+          metaStart: 0,
+          metaLength: 0,
+        })
+        jsScanMarkdownRange(text, i + 2, close, depth + 1, false, out)
+        i = tokEnd
+        continue
+      }
+    }
+
+    if (i + 4 < end && text.startsWith('__', i)) {
+      const close = jsFindInlineClose(text, i + 2, end, '__')
+      if (close !== -1) {
+        const tokEnd = close + 2
+        out.push({
+          kind: 'underline',
+          start: i,
+          length: tokEnd - i,
+          innerStart: i + 2,
+          innerLength: close - (i + 2),
+          metaStart: 0,
+          metaLength: 0,
+        })
+        jsScanMarkdownRange(text, i + 2, close, depth + 1, false, out)
+        i = tokEnd
+        continue
+      }
+    }
+
+    if (ch === '_' && text[i + 1] !== '_' && isBoundaryBefore(i)) {
+      const close = jsFindInlineClose(text, i + 1, end, '_')
+      if (close !== -1) {
+        const tokEnd = close + 1
+        out.push({
+          kind: 'italic',
+          start: i,
+          length: tokEnd - i,
+          innerStart: i + 1,
+          innerLength: close - (i + 1),
+          metaStart: 0,
+          metaLength: 0,
+        })
+        jsScanMarkdownRange(text, i + 1, close, depth + 1, false, out)
+        i = tokEnd
+        continue
+      }
+    }
+
+    if (i + 4 < end && text.startsWith('~~', i)) {
+      const close = jsFindInlineClose(text, i + 2, end, '~~')
+      if (close !== -1) {
+        const tokEnd = close + 2
+        out.push({
+          kind: 'strike',
+          start: i,
+          length: tokEnd - i,
+          innerStart: i + 2,
+          innerLength: close - (i + 2),
+          metaStart: 0,
+          metaLength: 0,
+        })
+        jsScanMarkdownRange(text, i + 2, close, depth + 1, false, out)
+        i = tokEnd
+        continue
+      }
+    }
+
+    if (i + 4 < end && text.startsWith('||', i)) {
+      const close = jsFindInlineClose(text, i + 2, end, '||')
+      if (close !== -1) {
+        const tokEnd = close + 2
+        out.push({
+          kind: 'spoiler',
+          start: i,
+          length: tokEnd - i,
+          innerStart: i + 2,
+          innerLength: close - (i + 2),
+          metaStart: 0,
+          metaLength: 0,
+        })
+        jsScanMarkdownRange(text, i + 2, close, depth + 1, false, out)
+        i = tokEnd
+        continue
+      }
+    }
+
+    if (isBoundaryBefore(i) && /^(?:https?:\/\/|tg:\/\/)/i.test(text.slice(i, i + 8))) {
+      const prefixLen = text.slice(i, i + 5).toLowerCase() === 'tg://' ? 5 : text[i + 4].toLowerCase() === 's' ? 8 : 7
+      let j = i + prefixLen
+      while (j < end && !/[\s<>"']/.test(text[j])) j++
+      while (j > i + prefixLen && /[.,;:!?)\]}]/.test(text[j - 1])) j--
+      if (j > i + prefixLen) {
+        out.push({
+          kind: 'url',
+          start: i,
+          length: j - i,
+          innerStart: i,
+          innerLength: j - i,
+          metaStart: 0,
+          metaLength: 0,
+        })
+        i = j
+        continue
+      }
+    }
+
+    if (ch === '@' && isBoundaryBefore(i)) {
+      let j = i + 1
+      while (j < end && /[A-Za-z0-9_]/.test(text[j])) j++
+      const unameLen = j - (i + 1)
+      if (unameLen >= 3 && unameLen <= 32) {
+        out.push({
+          kind: 'mention',
+          start: i,
+          length: j - i,
+          innerStart: i,
+          innerLength: j - i,
+          metaStart: 0,
+          metaLength: 0,
+        })
+        i = j
+        continue
+      }
+    }
+
+    if (ch === '#' && isBoundaryBefore(i)) {
+      let j = i + 1
+      while (j < end && /[\p{L}\p{N}_]/u.test(text[j])) j++
+      if (j > i + 1) {
+        out.push({
+          kind: 'hashtag',
+          start: i,
+          length: j - i,
+          innerStart: i,
+          innerLength: j - i,
+          metaStart: 0,
+          metaLength: 0,
+        })
+        i = j
+        continue
+      }
+    }
+
+    if (ch === '/' && (i === start || /\s/.test(text[i - 1])) && i + 1 < end && /[A-Za-z]/.test(text[i + 1])) {
+      let j = i + 1
+      while (j < end && /[A-Za-z0-9_]/.test(text[j])) j++
+      if (j - (i + 1) <= 32) {
+        if (j + 1 < end && text[j] === '@') {
+          let k = j + 1
+          while (k < end && /[A-Za-z0-9_]/.test(text[k])) k++
+          if (k > j + 1) j = k
+        }
+        out.push({
+          kind: 'botcommand',
+          start: i,
+          length: j - i,
+          innerStart: i,
+          innerLength: j - i,
+          metaStart: 0,
+          metaLength: 0,
+        })
+        i = j
+        continue
+      }
+    }
+
+    i++
+  }
+}
+
+function jsScanMarkdownEntities(text: string): MarkdownEntityToken[] {
+  if (!text) return []
+  const out: MarkdownEntityToken[] = []
+  jsScanMarkdownRange(text, 0, text.length, 0, true, out)
+  return out
+}
+
+function jsHighlightCode(code: string): HighlightToken[] {
+  if (!code) return []
+  const tokens: HighlightToken[] = []
+  const regex =
+    /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|#[^\n]*|--[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:\.\d+)?\b|\b(?:async|await|break|case|catch|class|const|continue|crate|def|default|delete|do|elif|else|enum|except|export|extends|finally|fn|for|from|func|function|go|if|impl|import|in|interface|let|loop|match|mod|mut|new|not|or|package|pub|raise|return|select|self|static|struct|switch|this|throw|trait|try|type|typeof|unsafe|use|var|void|where|while|with|yield|SELECT|FROM|WHERE|INSERT|INTO|VALUES|UPDATE|SET|DELETE|CREATE|ALTER|DROP|JOIN|ON|AND|OR)\b|\b(?:true|false|null|undefined|None|Some|Ok|Err|True|False|nil)\b)/g
+  let m: RegExpExecArray | null
+  while ((m = regex.exec(code)) !== null) {
+    const val = m[0]
+    let kind: HighlightTokenKind = 'keyword'
+    if (val.startsWith('//') || val.startsWith('/*') || val.startsWith('#') || val.startsWith('--')) {
+      kind = 'comment'
+    } else if (val.startsWith('"') || val.startsWith("'") || val.startsWith('`')) {
+      kind = 'string'
+    } else if (/^\d/.test(val)) {
+      kind = 'number'
+    } else if (/^(?:true|false|null|undefined|None|Some|Ok|Err|True|False|nil)$/.test(val)) {
+      kind = 'constant'
+    }
+    tokens.push({ kind, start: m.index, length: val.length })
+  }
+  return tokens
+}
+
+function escapeXmlHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+function jsRenderMathHtml(tex: string, displayMode = false): string {
+  const trimmed = (tex || '').trim()
+  if (!trimmed) return ''
+  const replaced = escapeXmlHtml(trimmed)
+    .replace(/\\alpha\b/g, 'α')
+    .replace(/\\beta\b/g, 'β')
+    .replace(/\\gamma\b/g, 'γ')
+    .replace(/\\delta\b/g, 'δ')
+    .replace(/\\theta\b/g, 'θ')
+    .replace(/\\lambda\b/g, 'λ')
+    .replace(/\\mu\b/g, 'μ')
+    .replace(/\\pi\b/g, 'π')
+    .replace(/\\sigma\b/g, 'σ')
+    .replace(/\\omega\b/g, 'ω')
+    .replace(/\\sum\b/g, '∑')
+    .replace(/\\prod\b/g, '∏')
+    .replace(/\\int\b/g, '∫')
+    .replace(/\\infty\b/g, '∞')
+    .replace(/\\leq\b|\\le\b/g, '≤')
+    .replace(/\\geq\b|\\ge\b/g, '≥')
+    .replace(/\\neq\b|\\ne\b/g, '≠')
+    .replace(/\\approx\b/g, '≈')
+    .replace(/\\times\b/g, '×')
+    .replace(/\\cdot\b/g, '·')
+    .replace(/\\pm\b/g, '±')
+    .replace(/\\to\b|\\rightarrow\b/g, '→')
+    .replace(/\\sqrt\{([^}]+)\}/g, '√($1)')
+    .replace(/\\frac\{([^}]+)\}\{([^}]+)\}/g, '($1)/($2)')
+  const displayAttr = displayMode ? 'block' : 'inline'
+  const cls = displayMode ? 'gg-math gg-math-block' : 'gg-math gg-math-inline'
+  return `<math xmlns="http://www.w3.org/1998/Math/MathML" display="${displayAttr}" class="${cls}"><mtext>${replaced}</mtext></math>`
+}
+
+function jsDetectTextLang(text: string): string {
+  const trimmed = (text || '').trim()
+  if (!trimmed) return 'und'
+  if (/[\u3040-\u30FF]/.test(trimmed)) return 'ja'
+  if (/[\uAC00-\uD7AF]/.test(trimmed)) return 'ko'
+  if (/[\u4E00-\u9FFF]/.test(trimmed)) return 'zh'
+  if (/[\u0400-\u04FF]/.test(trimmed)) return 'ru'
+  if (/[\u0590-\u05FF]/.test(trimmed)) return 'he'
+  if (/[\u0900-\u097F]/.test(trimmed)) return 'hi'
+  if (/[\u0370-\u03FF]/.test(trimmed)) return 'el'
+  if (/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(trimmed)) {
+    if (/[پچژگیک۰-۹]/.test(trimmed)) return 'fa'
+    if (/[ةيكىأإؤئ٠-٩]/.test(trimmed)) return 'ar'
+    return /(?:است|این|های|برای|سلام|می‌|می )/.test(trimmed) ? 'fa' : 'ar'
+  }
+  if (/[ğĞşŞıİ]/.test(trimmed)) return 'tr'
+  if (/[ßäÄöÖüÜ]/.test(trimmed)) return 'de'
+  if (/[éèêëçàùôîœ]/.test(trimmed)) return 'fr'
+  if (/[ñÑáíóú¿¡]/.test(trimmed)) return 'es'
+  if (/[A-Za-z]/.test(trimmed)) return 'en'
+  return 'und'
+}
+
+export function wasmScanMarkdownEntities(text: string): MarkdownEntityToken[] {
+  if (!text) return []
+  const wasm = wasmInstance
+  if (!wasm || typeof wasm.gg_scan_markdown_entities_packed !== 'function') {
+    return jsScanMarkdownEntities(text)
+  }
+  const alloc = encodeAndAllocString(wasm, text)
+  if (!alloc) return jsScanMarkdownEntities(text)
+
+  try {
+    const outPtr = wasm.gg_scan_markdown_entities_packed(alloc.ptr, alloc.len)
+    const outLen = wasm.gg_last_len()
+    if (!outPtr || outLen === 0) return []
+    const outView = new Uint32Array(wasm.memory.buffer, outPtr, outLen)
+    const count = Math.floor(outLen / 7)
+    const tokens: MarkdownEntityToken[] = new Array(count)
+    for (let i = 0; i < count; i++) {
+      const base = i * 7
+      tokens[i] = {
+        kind: MARKDOWN_KIND_MAP[outView[base]] || 'code',
+        start: outView[base + 1],
+        length: outView[base + 2],
+        innerStart: outView[base + 3],
+        innerLength: outView[base + 4],
+        metaStart: outView[base + 5],
+        metaLength: outView[base + 6],
+      }
+    }
+    return tokens
+  } finally {
+    wasm.gg_dealloc(alloc.ptr, alloc.len)
+  }
+}
+
+export function wasmHighlightCode(code: string, language = ''): HighlightToken[] {
+  if (!code) return []
+  const wasm = wasmInstance
+  if (!wasm || typeof wasm.gg_highlight_code_packed !== 'function') {
+    return jsHighlightCode(code)
+  }
+  const codeAlloc = encodeAnyString(wasm, code)
+  if (!codeAlloc) return jsHighlightCode(code)
+  const langAlloc = language ? encodeAnyString(wasm, language) : null
+
+  try {
+    const outPtr = wasm.gg_highlight_code_packed(
+      codeAlloc.ptr,
+      codeAlloc.len,
+      langAlloc ? langAlloc.ptr : 0,
+      langAlloc ? langAlloc.len : 0
+    )
+    const outLen = wasm.gg_last_len()
+    if (!outPtr || outLen === 0) return []
+    const outView = new Uint32Array(wasm.memory.buffer, outPtr, outLen)
+    const count = Math.floor(outLen / 3)
+    const tokens: HighlightToken[] = new Array(count)
+    for (let i = 0; i < count; i++) {
+      const base = i * 3
+      tokens[i] = {
+        kind: HIGHLIGHT_KIND_MAP[outView[base]] || 'operator',
+        start: outView[base + 1],
+        length: outView[base + 2],
+      }
+    }
+    return tokens
+  } finally {
+    wasm.gg_dealloc(codeAlloc.ptr, codeAlloc.len)
+    if (langAlloc) wasm.gg_dealloc(langAlloc.ptr, langAlloc.len)
+  }
+}
+
+export function wasmRenderMathHtml(tex: string, displayMode = false): string {
+  if (!tex || !tex.trim()) return ''
+  const wasm = wasmInstance
+  if (!wasm || typeof wasm.gg_render_math_html !== 'function') {
+    return jsRenderMathHtml(tex, displayMode)
+  }
+  const alloc = encodeAnyString(wasm, tex)
+  if (!alloc) return jsRenderMathHtml(tex, displayMode)
+
+  try {
+    const outPtr = wasm.gg_render_math_html(alloc.ptr, alloc.len, displayMode ? 1 : 0)
+    const outLen = wasm.gg_last_len()
+    if (!outPtr || outLen === 0) return jsRenderMathHtml(tex, displayMode)
+    const outBytes = new Uint8Array(wasm.memory.buffer, outPtr, outLen)
+    return textDecoder.decode(outBytes)
+  } finally {
+    wasm.gg_dealloc(alloc.ptr, alloc.len)
+  }
+}
+
+export function wasmDetectTextLang(text: string): string {
+  if (!text || !text.trim()) return 'und'
+  const wasm = wasmInstance
+  if (!wasm || typeof wasm.gg_detect_text_lang !== 'function') {
+    return jsDetectTextLang(text)
+  }
+  const alloc = encodeAndAllocString(wasm, text)
+  if (!alloc) return jsDetectTextLang(text)
+
+  try {
+    const outPtr = wasm.gg_detect_text_lang(alloc.ptr, alloc.len)
+    const outLen = wasm.gg_last_len()
+    if (!outPtr || outLen === 0) return 'und'
+    const outBytes = new Uint8Array(wasm.memory.buffer, outPtr, outLen)
+    return textDecoder.decode(outBytes)
   } finally {
     wasm.gg_dealloc(alloc.ptr, alloc.len)
   }

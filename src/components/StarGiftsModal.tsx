@@ -35,6 +35,10 @@ import {
   Bell,
   Pin,
   Loader2,
+  Link2,
+  Hammer,
+  Plus,
+  Trash2,
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
 import { StarGiftItem } from '../types/telegram'
@@ -54,6 +58,34 @@ interface StarGiftsModalProps {
 
 type SortCriteria = 'date' | 'rarity_total' | 'model_rarity' | 'backdrop_rarity' | 'price'
 type ActiveTraitTab = 'model' | 'backdrop' | 'symbol'
+type StarGiftsTab =
+  | 'saved'
+  | 'catalog'
+  | 'auctions'
+  | 'upgrades'
+  | 'revenue'
+  | 'unique_giveaways'
+  | 'checkout_offers'
+  | 'gift_management'
+  | 'fragment'
+  | 'onchain'
+  | 'craft'
+
+type InputSavedStarGiftPayload =
+  | { _: 'inputSavedStarGiftUser'; msgId: number }
+  | { _: 'inputSavedStarGiftSlug'; slug: string }
+  | { _: 'inputSavedStarGiftChat'; peer: string; savedId: string | number }
+
+interface CraftBasketEntry {
+  key: string
+  label: string
+  source: 'saved' | 'craft_list' | 'wallet_onchain' | 'manual'
+  input: InputSavedStarGiftPayload
+}
+
+interface RawRecordEntry {
+  [key: string]: unknown
+}
 
 export const StarGiftsModal: React.FC<StarGiftsModalProps> = ({
   isOpen,
@@ -64,13 +96,41 @@ export const StarGiftsModal: React.FC<StarGiftsModalProps> = ({
   initialSelectedGift,
 }) => {
   const { t } = useI18n()
-  const [activeTab, setActiveTab] = useState<'saved' | 'catalog' | 'auctions' | 'upgrades' | 'revenue' | 'unique_giveaways' | 'checkout_offers' | 'gift_management' | 'fragment' | 'onchain'>('saved')
+  const [activeTab, setActiveTab] = useState<StarGiftsTab>('saved')
   const [onchainSlug, setOnchainSlug] = useState('')
   const [onchainAmount, setOnchainAmount] = useState('1000')
   const [onchainOfferMsgId, setOnchainOfferMsgId] = useState('')
   const [onchainQuery, setOnchainQuery] = useState('')
-  const [onchainResults, setOnchainResults] = useState<any>(null)
+  const [unlistedOfferable, setUnlistedOfferable] = useState(true)
+  const [unlistedGiftIdsInput, setUnlistedGiftIdsInput] = useState('')
+  const [unlistedGiftNumInput, setUnlistedGiftNumInput] = useState('')
+  const [onchainResults, setOnchainResults] = useState<RawRecordEntry | null>(null)
   const [onchainLoading, setOnchainLoading] = useState(false)
+  const [onchainError, setOnchainError] = useState<string | null>(null)
+  const [onchainLastAction, setOnchainLastAction] = useState<'resale' | 'unlisted' | 'buy' | 'offer' | 'price' | 'cancel_sale' | 'accept_offer' | 'decline_offer' | 'cancel_offer' | null>(null)
+
+  // Gift Crafting Studio (payments.getCraftStarGifts & payments.craftStarGift)
+  const [craftGiftIdInput, setCraftGiftIdInput] = useState('')
+  const [craftListItems, setCraftListItems] = useState<RawRecordEntry[] | null>(null)
+  const [craftListLoading, setCraftListLoading] = useState(false)
+  const [craftListError, setCraftListError] = useState<string | null>(null)
+  const [walletOnchainGifts, setWalletOnchainGifts] = useState<RawRecordEntry[] | null>(null)
+  const [walletOnchainLoading, setWalletOnchainLoading] = useState(false)
+  const [walletOnchainError, setWalletOnchainError] = useState<string | null>(null)
+  const [craftBasket, setCraftBasket] = useState<CraftBasketEntry[]>([])
+  const [manualCraftInput, setManualCraftInput] = useState('')
+  const [craftExecLoading, setCraftExecLoading] = useState(false)
+  const [craftExecError, setCraftExecError] = useState<string | null>(null)
+  const [craftExecResult, setCraftExecResult] = useState<RawRecordEntry | null>(null)
+
+  // Fragment Username Assignment (fragment.assignUsername)
+  const [assignUsernameInput, setAssignUsernameInput] = useState('')
+  const [assignTargetMode, setAssignTargetMode] = useState<'profile' | 'wallet' | 'channel' | 'bot'>('profile')
+  const [assignTargetPeer, setAssignTargetPeer] = useState(peerId || '')
+  const [assignLoading, setAssignLoading] = useState(false)
+  const [assignError, setAssignError] = useState<string | null>(null)
+  const [assignResult, setAssignResult] = useState<RawRecordEntry | null>(null)
+
   const [savedGifts, setSavedGifts] = useState<StarGiftItem[]>([])
   const [catalogGifts, setCatalogGifts] = useState<StarGiftItem[]>([])
   const [loadingSaved, setLoadingSaved] = useState(true)
@@ -83,6 +143,8 @@ export const StarGiftsModal: React.FC<StarGiftsModalProps> = ({
   const [loadingFragment, setLoadingFragment] = useState<boolean>(false)
   const [fragmentError, setFragmentError] = useState<string | null>(null)
 
+  const getBridge = () => window.guidegram ?? (window as unknown as { guidegramAPI?: typeof window.guidegram }).guidegramAPI
+
   const handleLookupCollectible = async (overrideQuery?: string, overrideType?: 'username' | 'phone') => {
     const q = (overrideQuery ?? fragmentQuery).trim()
     const t = overrideType ?? fragmentType
@@ -94,7 +156,8 @@ export const StarGiftsModal: React.FC<StarGiftsModalProps> = ({
     setFragmentError(null)
     setFragmentResult(null)
     try {
-      const res = await (window as any).guidegramAPI?.fragmentGetCollectibleInfoRaw?.(accountId, {
+      const api = getBridge()
+      const res = await api?.fragmentGetCollectibleInfoRaw?.(accountId, {
         query: q,
         type: t,
       })
@@ -102,12 +165,204 @@ export const StarGiftsModal: React.FC<StarGiftsModalProps> = ({
         setFragmentError('اطلاعاتی برای این دارایی در Fragment یافت نشد.')
       } else {
         setFragmentResult(res)
+        if (t === 'username' && !assignUsernameInput.trim()) {
+          setAssignUsernameInput(q.replace(/^@/, ''))
+        }
       }
     } catch (err: any) {
       console.warn('[StarGiftsModal] handleLookupCollectible error:', err)
       setFragmentError(err?.message || 'خطا در استعلام کالکتیبل از Fragment')
     } finally {
       setLoadingFragment(false)
+    }
+  }
+
+  const handleAssignCollectibleUsername = async () => {
+    const cleanUsername = assignUsernameInput.trim().replace(/^@/, '')
+    if (!accountId || !cleanUsername) {
+      setAssignError('نام کاربری کالکتیبل را وارد کنید.')
+      return
+    }
+    if ((assignTargetMode === 'channel' || assignTargetMode === 'bot') && !assignTargetPeer.trim()) {
+      setAssignError('شناسه یا @username کانال/بات مقصد را وارد کنید.')
+      return
+    }
+    setAssignLoading(true)
+    setAssignError(null)
+    setAssignResult(null)
+    try {
+      const api = getBridge()
+      if (!api?.fragmentAssignUsernameRaw) {
+        throw new Error('متد fragmentAssignUsernameRaw در پل ارتباطی فعال نیست.')
+      }
+      const params: { peer?: string; username: string } = { username: cleanUsername }
+      if (assignTargetMode === 'profile') {
+        params.peer = 'me'
+      } else if (assignTargetMode === 'channel' || assignTargetMode === 'bot') {
+        params.peer = assignTargetPeer.trim()
+      }
+      const res = await api.fragmentAssignUsernameRaw(accountId, params)
+      setAssignResult(res as RawRecordEntry)
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'خطا در اتصال نام کاربری کالکتیبل (fragment.assignUsername)'
+      setAssignError(msg)
+    } finally {
+      setAssignLoading(false)
+    }
+  }
+
+  const runOnchainAction = async (
+    action: NonNullable<typeof onchainLastAction>,
+    fn: () => Promise<unknown>,
+  ) => {
+    setOnchainLastAction(action)
+    setOnchainLoading(true)
+    setOnchainError(null)
+    try {
+      const res = await fn()
+      setOnchainResults((res ?? { ok: true }) as RawRecordEntry)
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'خطا در اجرای عملیات آن‌چین گیفت'
+      setOnchainError(msg)
+    } finally {
+      setOnchainLoading(false)
+    }
+  }
+
+  const handleLoadMergedResale = () =>
+    runOnchainAction('resale', async () => {
+      const api = getBridge()
+      if (!api?.paymentsGetResaleStarGiftsMergedRaw) {
+        throw new Error('paymentsGetResaleStarGiftsMergedRaw unavailable')
+      }
+      const giftIds = unlistedGiftIdsInput
+        .split(',')
+        .map((s) => s.trim())
+        .filter((s) => /^\d+$/.test(s))
+      return api.paymentsGetResaleStarGiftsMergedRaw(accountId, {
+        query: onchainQuery.trim() || undefined,
+        giftIds,
+        sortByPrice: true,
+        offset: '',
+        limit: 20,
+      })
+    })
+
+  const handleLoadUnlistedStarGifts = () =>
+    runOnchainAction('unlisted', async () => {
+      const api = getBridge()
+      if (!api?.paymentsGetUnlistedStarGiftsRaw) {
+        throw new Error('paymentsGetUnlistedStarGiftsRaw unavailable')
+      }
+      const giftIds = unlistedGiftIdsInput
+        .split(',')
+        .map((s) => s.trim())
+        .filter((s) => /^\d+$/.test(s))
+      const parsedNum = Number(unlistedGiftNumInput.trim())
+      return api.paymentsGetUnlistedStarGiftsRaw(accountId, {
+        offerable: unlistedOfferable ? true : undefined,
+        giftIds,
+        giftNum: Number.isFinite(parsedNum) && parsedNum > 0 ? parsedNum : undefined,
+        offset: '',
+        limit: 20,
+      })
+    })
+
+  const toggleCraftBasketItem = (entry: CraftBasketEntry) => {
+    setCraftBasket((prev) => {
+      const exists = prev.some((item) => item.key === entry.key)
+      if (exists) return prev.filter((item) => item.key !== entry.key)
+      return [...prev, entry]
+    })
+  }
+
+  const handleAddManualCraftItem = () => {
+    const val = manualCraftInput.trim()
+    if (!val) return
+    const input: InputSavedStarGiftPayload = /^\d+$/.test(val)
+      ? { _: 'inputSavedStarGiftUser', msgId: Number(val) }
+      : { _: 'inputSavedStarGiftSlug', slug: val }
+    const key = `manual:${val}`
+    toggleCraftBasketItem({
+      key,
+      label: /^\d+$/.test(val) ? `Saved Msg #${val}` : val,
+      source: 'manual',
+      input,
+    })
+    setManualCraftInput('')
+  }
+
+  const handleLoadCraftStarGifts = async () => {
+    const giftId = craftGiftIdInput.trim()
+    if (!accountId || !giftId) {
+      setCraftListError('شناسه پایه گیفت (Gift ID) را برای دریافت لیست کرفت وارد کنید.')
+      return
+    }
+    setCraftListLoading(true)
+    setCraftListError(null)
+    try {
+      const api = getBridge()
+      if (!api?.paymentsGetCraftStarGiftsRaw) {
+        throw new Error('paymentsGetCraftStarGiftsRaw unavailable')
+      }
+      const res = await api.paymentsGetCraftStarGiftsRaw(accountId, {
+        giftId,
+        offset: '',
+        limit: 50,
+      })
+      const gifts = Array.isArray((res as RawRecordEntry)?.gifts)
+        ? ((res as RawRecordEntry).gifts as RawRecordEntry[])
+        : []
+      setCraftListItems(gifts)
+    } catch (err: unknown) {
+      setCraftListError(err instanceof Error ? err.message : 'خطا در دریافت لیست گیفت‌های قابل کرفت')
+    } finally {
+      setCraftListLoading(false)
+    }
+  }
+
+  const handleLoadWalletOnchainGifts = async () => {
+    if (!accountId) return
+    setWalletOnchainLoading(true)
+    setWalletOnchainError(null)
+    try {
+      const api = getBridge()
+      if (!api?.walletGetNftsRaw) {
+        throw new Error('walletGetNftsRaw unavailable')
+      }
+      const res = await api.walletGetNftsRaw(accountId, { offset: '', limit: 50 })
+      const items = Array.isArray((res as RawRecordEntry)?.items)
+        ? ((res as RawRecordEntry).items as RawRecordEntry[])
+        : []
+      setWalletOnchainGifts(items)
+    } catch (err: unknown) {
+      setWalletOnchainError(err instanceof Error ? err.message : 'خطا در دریافت گیفت‌های ذخیره‌شده در ولت TON')
+    } finally {
+      setWalletOnchainLoading(false)
+    }
+  }
+
+  const handleExecuteCraftStarGift = async () => {
+    if (!accountId || craftBasket.length === 0) {
+      setCraftExecError('حداقل یک گیفت مبدأ برای کرفت انتخاب کنید.')
+      return
+    }
+    setCraftExecLoading(true)
+    setCraftExecError(null)
+    setCraftExecResult(null)
+    try {
+      const api = getBridge()
+      if (!api?.paymentsCraftStarGiftRaw) {
+        throw new Error('paymentsCraftStarGiftRaw unavailable')
+      }
+      const res = await api.paymentsCraftStarGiftRaw(accountId, {
+        stargift: craftBasket.map((entry) => entry.input),
+      })
+      setCraftExecResult((res ?? { ok: true }) as RawRecordEntry)
+    } catch (err: unknown) {
+      setCraftExecError(err instanceof Error ? err.message : 'خطا در اجرای کرفت گیفت (payments.craftStarGift)')
+    } finally {
+      setCraftExecLoading(false)
     }
   }
 
@@ -1705,7 +1960,7 @@ export const StarGiftsModal: React.FC<StarGiftsModalProps> = ({
             </div>
 
             {/* Minimalist Tabs */}
-            <div className="px-6 border-b border-white/5 flex items-center gap-6 text-xs">
+            <div className="px-6 border-b border-white/5 flex items-center gap-5 text-xs overflow-x-auto scrollbar-none">
               <button
                 type="button"
                 onClick={() => setActiveTab('saved')}
@@ -1817,7 +2072,7 @@ export const StarGiftsModal: React.FC<StarGiftsModalProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('onchain')}
-                className={`py-3 font-medium border-b-2 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                className={`py-3 font-medium border-b-2 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                   activeTab === 'onchain'
                     ? 'border-amber-400 text-neutral-100 font-semibold'
                     : 'border-transparent text-neutral-400 hover:text-neutral-200'
@@ -1825,6 +2080,18 @@ export const StarGiftsModal: React.FC<StarGiftsModalProps> = ({
               >
                 <Coins className="w-3.5 h-3.5 text-emerald-400" />
                 <span>Onchain Market</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('craft')}
+                className={`py-3 font-medium border-b-2 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                  activeTab === 'craft'
+                    ? 'border-amber-400 text-neutral-100 font-semibold'
+                    : 'border-transparent text-neutral-400 hover:text-neutral-200'
+                }`}
+              >
+                <Hammer className="w-3.5 h-3.5 text-purple-400" />
+                <span>Craft &amp; Forge</span>
               </button>
             </div>
 
@@ -4274,14 +4541,140 @@ export const StarGiftsModal: React.FC<StarGiftsModalProps> = ({
                       </div>
                     </div>
                   )}
+
+                  {/* CAP-007 & CAP-025: Fragment Collectible Username Assignment (fragment.assignUsername) */}
+                  <div className="p-4 rounded-2xl bg-neutral-900/80 border border-white/5 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <div className="w-7 h-7 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
+                          <Link2 className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <h4 className="font-semibold text-neutral-200">اتصال نام کاربری کالکتیبل به پروفایل، کانال، بات یا ولت</h4>
+                          <p className="text-[11px] text-neutral-400">
+                            تخصیص مستقیم نام کاربری Fragment خریداری‌شده بدون نیاز به خروج از کلاینت
+                          </p>
+                        </div>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 text-[10px] font-mono">
+                        fragment.assignUsername
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      {([
+                        { id: 'profile', label: 'پروفایل من (Profile)' },
+                        { id: 'wallet', label: 'ولت TON (Wallet)' },
+                        { id: 'channel', label: 'کانال / گروه (Channel)' },
+                        { id: 'bot', label: 'بات (Bot)' },
+                      ] as const).map((target) => (
+                        <button
+                          key={target.id}
+                          type="button"
+                          onClick={() => {
+                            setAssignTargetMode(target.id)
+                            setAssignError(null)
+                          }}
+                          className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-medium transition-all cursor-pointer ${
+                            assignTargetMode === target.id
+                              ? 'bg-indigo-500/20 border-indigo-500/40 text-indigo-200'
+                              : 'bg-neutral-800/40 border-white/5 text-neutral-400 hover:text-neutral-200'
+                          }`}
+                        >
+                          {target.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={assignUsernameInput}
+                        onChange={(e) => setAssignUsernameInput(e.target.value)}
+                        onKeyDown={(e) => e.key === 'Enter' && handleAssignCollectibleUsername()}
+                        placeholder="نام کاربری کالکتیبل (مثلاً @collectible)"
+                        className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-neutral-100 placeholder-neutral-500 text-xs font-mono focus:outline-none focus:border-indigo-500/50"
+                      />
+                      {(assignTargetMode === 'channel' || assignTargetMode === 'bot') && (
+                        <input
+                          type="text"
+                          value={assignTargetPeer}
+                          onChange={(e) => setAssignTargetPeer(e.target.value)}
+                          placeholder={assignTargetMode === 'channel' ? 'شناسه یا @username کانال' : 'شناسه یا @username بات'}
+                          className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2 text-neutral-100 placeholder-neutral-500 text-xs font-mono focus:outline-none focus:border-indigo-500/50"
+                        />
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleAssignCollectibleUsername}
+                      disabled={assignLoading || !assignUsernameInput.trim()}
+                      className="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs transition-colors cursor-pointer disabled:opacity-40 flex items-center justify-center gap-1.5"
+                    >
+                      {assignLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Link2 className="w-3.5 h-3.5" />}
+                      <span>اتصال نام کاربری کالکتیبل</span>
+                    </button>
+
+                    {assignLoading && (
+                      <div className="p-4 rounded-xl bg-black/30 border border-white/5 flex items-center justify-center gap-2 text-neutral-300">
+                        <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
+                        <span>در حال اجرای fragment.assignUsername روی لایه ۲۳۹...</span>
+                      </div>
+                    )}
+
+                    {assignError && !assignLoading && (
+                      <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-300 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                          <span>{assignError}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleAssignCollectibleUsername}
+                          className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 text-[11px] font-medium cursor-pointer shrink-0"
+                        >
+                          تلاش مجدد
+                        </button>
+                      </div>
+                    )}
+
+                    {!assignLoading && !assignError && !assignResult && (
+                      <div className="p-3 rounded-xl bg-black/25 border border-dashed border-white/10 text-[11px] text-neutral-400 text-center">
+                        نام کاربری کلکسیونی را وارد و مقصد (پروفایل، ولت، کانال یا بات) را انتخاب کنید تا به اکانت یا قرارداد Fragment متصل شود.
+                      </div>
+                    )}
+
+                    {assignResult && !assignLoading && (
+                      <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 space-y-2">
+                        <div className="flex items-center gap-2 text-emerald-300 font-semibold">
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>
+                            {assignResult._ === 'fragment.assignUsernameResultWallet'
+                              ? 'درخواست امضای ولت TON برای تخصیص نام کاربری آماده شد'
+                              : `نام کاربری @${assignUsernameInput.trim().replace(/^@/, '')} با موفقیت متصل شد`}
+                          </span>
+                        </div>
+                        <pre className="p-2 rounded-lg bg-black/50 border border-white/5 font-mono text-[10px] text-neutral-300 overflow-x-auto max-h-32">
+                          {JSON.stringify(assignResult, null, 2)}
+                        </pre>
+                      </div>
+                    )}
+                  </div>
                 </div>
               ) : activeTab === 'onchain' ? (
                 <div className="space-y-4 text-xs animate-in fade-in duration-100">
                   <div className="p-4 rounded-2xl bg-neutral-900/80 border border-white/5 space-y-3">
-                    <div className="font-semibold text-neutral-100 flex items-center gap-2">
-                      <Coins className="w-4 h-4 text-emerald-400" />
-                      <span>Onchain Star Gifts Marketplace &amp; Offers</span>
+                    <div className="flex items-center justify-between">
+                      <div className="font-semibold text-neutral-100 flex items-center gap-2">
+                        <Coins className="w-4 h-4 text-emerald-400" />
+                        <span>Onchain &amp; Unlisted Star Gifts Marketplace</span>
+                      </div>
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-300">
+                        Layer 239 Onchain
+                      </span>
                     </div>
+
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
                       <input
                         value={onchainQuery}
@@ -4293,138 +4686,628 @@ export const StarGiftsModal: React.FC<StarGiftsModalProps> = ({
                         value={onchainSlug}
                         onChange={(e) => setOnchainSlug(e.target.value)}
                         placeholder="Gift slug (e.g. PlushPepe-12)"
-                        className="px-3 py-2 rounded-xl bg-neutral-950 border border-white/10 text-neutral-100"
+                        className="px-3 py-2 rounded-xl bg-neutral-950 border border-white/10 text-neutral-100 font-mono"
                       />
                       <input
                         value={onchainAmount}
                         onChange={(e) => setOnchainAmount(e.target.value)}
                         placeholder="Amount (Stars/nanoTON)"
-                        className="px-3 py-2 rounded-xl bg-neutral-950 border border-white/10 text-neutral-100"
+                        className="px-3 py-2 rounded-xl bg-neutral-950 border border-white/10 text-neutral-100 font-mono"
                       />
                     </div>
+
+                    {/* Layer 239 Unlisted Star Gifts Filters (payments.getUnlistedStarGifts) */}
+                    <div className="p-3 rounded-xl bg-black/30 border border-white/5 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-neutral-300">
+                          Unlisted On-Chain Star Gifts Filter (<code className="text-emerald-300 font-mono">payments.getUnlistedStarGifts</code>)
+                        </span>
+                        <label className="flex items-center gap-1.5 text-[11px] text-neutral-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={unlistedOfferable}
+                            onChange={(e) => setUnlistedOfferable(e.target.checked)}
+                            className="rounded border-white/20 bg-black/40 text-emerald-500"
+                          />
+                          <span>Offerable Only</span>
+                        </label>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          value={unlistedGiftIdsInput}
+                          onChange={(e) => setUnlistedGiftIdsInput(e.target.value)}
+                          placeholder="Gift IDs (comma separated, optional)"
+                          className="px-3 py-1.5 rounded-xl bg-neutral-950 border border-white/10 text-neutral-100 font-mono"
+                        />
+                        <input
+                          value={unlistedGiftNumInput}
+                          onChange={(e) => setUnlistedGiftNumInput(e.target.value)}
+                          placeholder="Gift Number # (optional)"
+                          className="px-3 py-1.5 rounded-xl bg-neutral-950 border border-white/10 text-neutral-100 font-mono"
+                        />
+                      </div>
+                    </div>
+
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
                         disabled={onchainLoading}
-                        onClick={async () => {
-                          setOnchainLoading(true)
-                          try {
-                            const res = await (window as any).guidegram?.paymentsGetResaleStarGiftsMergedRaw?.(accountId, { query: onchainQuery || undefined, sortByPrice: true, limit: 20 })
-                            setOnchainResults(res)
-                          } finally { setOnchainLoading(false) }
-                        }}
-                        className="px-3 py-1.5 rounded-xl bg-emerald-500/20 text-emerald-300 font-medium cursor-pointer"
+                        onClick={handleLoadMergedResale}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 font-medium cursor-pointer disabled:opacity-40"
                       >
                         Load Merged Resale
                       </button>
                       <button
                         type="button"
-                        disabled={onchainLoading || !onchainSlug}
-                        onClick={async () => {
-                          setOnchainLoading(true)
-                          try {
-                            const res = await (window as any).guidegram?.paymentsBuyStarGiftOnchainRaw?.(accountId, { slug: onchainSlug, expectedAmount: Number(onchainAmount || 0) })
-                            setOnchainResults(res)
-                          } finally { setOnchainLoading(false) }
-                        }}
-                        className="px-3 py-1.5 rounded-xl bg-amber-500/20 text-amber-300 font-medium cursor-pointer"
+                        disabled={onchainLoading}
+                        onClick={handleLoadUnlistedStarGifts}
+                        className="px-3 py-1.5 rounded-xl bg-teal-500/20 hover:bg-teal-500/30 text-teal-300 font-medium cursor-pointer disabled:opacity-40"
+                      >
+                        Load Unlisted Gifts
+                      </button>
+                      <button
+                        type="button"
+                        disabled={onchainLoading || !onchainSlug.trim()}
+                        onClick={() =>
+                          runOnchainAction('buy', () =>
+                            getBridge()!.paymentsBuyStarGiftOnchainRaw(accountId, {
+                              slug: onchainSlug.trim(),
+                              expectedAmount: Number(onchainAmount || 0),
+                            }),
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-medium cursor-pointer disabled:opacity-40"
                       >
                         Buy Onchain
                       </button>
                       <button
                         type="button"
-                        disabled={onchainLoading || !onchainSlug}
-                        onClick={async () => {
-                          setOnchainLoading(true)
-                          try {
-                            const res = await (window as any).guidegram?.paymentsSendStarGiftOnchainOfferRaw?.(accountId, { slug: onchainSlug, amount: Number(onchainAmount || 0), duration: 86400 })
-                            setOnchainResults(res)
-                          } finally { setOnchainLoading(false) }
-                        }}
-                        className="px-3 py-1.5 rounded-xl bg-cyan-500/20 text-cyan-300 font-medium cursor-pointer"
+                        disabled={onchainLoading || !onchainSlug.trim()}
+                        onClick={() =>
+                          runOnchainAction('offer', () =>
+                            getBridge()!.paymentsSendStarGiftOnchainOfferRaw(accountId, {
+                              slug: onchainSlug.trim(),
+                              amount: Number(onchainAmount || 0),
+                              duration: 86400,
+                            }),
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 font-medium cursor-pointer disabled:opacity-40"
                       >
                         Send Onchain Offer
                       </button>
                       <button
                         type="button"
-                        disabled={onchainLoading || !onchainSlug}
-                        onClick={async () => {
-                          setOnchainLoading(true)
-                          try {
-                            const res = await (window as any).guidegram?.paymentsUpdateStarGiftOnchainPriceRaw?.(accountId, onchainSlug, Number(onchainAmount || 0))
-                            setOnchainResults(res)
-                          } finally { setOnchainLoading(false) }
-                        }}
-                        className="px-3 py-1.5 rounded-xl bg-white/10 text-neutral-200 font-medium cursor-pointer"
+                        disabled={onchainLoading || !onchainSlug.trim()}
+                        onClick={() =>
+                          runOnchainAction('price', () =>
+                            getBridge()!.paymentsUpdateStarGiftOnchainPriceRaw(
+                              accountId,
+                              onchainSlug.trim(),
+                              Number(onchainAmount || 0),
+                            ),
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-neutral-200 font-medium cursor-pointer disabled:opacity-40"
                       >
                         Update Price
                       </button>
                       <button
                         type="button"
-                        disabled={onchainLoading || !onchainSlug}
-                        onClick={async () => {
-                          setOnchainLoading(true)
-                          try {
-                            const res = await (window as any).guidegram?.paymentsCancelStarGiftOnchainSaleRaw?.(accountId, onchainSlug)
-                            setOnchainResults(res)
-                          } finally { setOnchainLoading(false) }
-                        }}
-                        className="px-3 py-1.5 rounded-xl bg-rose-500/20 text-rose-300 font-medium cursor-pointer"
+                        disabled={onchainLoading || !onchainSlug.trim()}
+                        onClick={() =>
+                          runOnchainAction('cancel_sale', () =>
+                            getBridge()!.paymentsCancelStarGiftOnchainSaleRaw(accountId, onchainSlug.trim()),
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 font-medium cursor-pointer disabled:opacity-40"
                       >
                         Cancel Sale
                       </button>
                     </div>
+
                     <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/5">
                       <input
                         value={onchainOfferMsgId}
                         onChange={(e) => setOnchainOfferMsgId(e.target.value)}
                         placeholder="Offer Msg ID"
-                        className="px-3 py-1.5 rounded-xl bg-neutral-950 border border-white/10 text-neutral-100 w-36"
+                        className="px-3 py-1.5 rounded-xl bg-neutral-950 border border-white/10 text-neutral-100 w-36 font-mono"
                       />
                       <button
                         type="button"
-                        disabled={onchainLoading || !onchainOfferMsgId}
-                        onClick={async () => {
-                          setOnchainLoading(true)
-                          try {
-                            setOnchainResults(await (window as any).guidegram?.paymentsAcceptStarGiftOnchainOfferRaw?.(accountId, Number(onchainOfferMsgId)))
-                          } finally { setOnchainLoading(false) }
-                        }}
-                        className="px-3 py-1.5 rounded-xl bg-emerald-500/20 text-emerald-300 font-medium cursor-pointer"
+                        disabled={onchainLoading || !onchainOfferMsgId.trim()}
+                        onClick={() =>
+                          runOnchainAction('accept_offer', () =>
+                            getBridge()!.paymentsAcceptStarGiftOnchainOfferRaw(
+                              accountId,
+                              Number(onchainOfferMsgId),
+                            ),
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 font-medium cursor-pointer disabled:opacity-40"
                       >
                         Accept Offer
                       </button>
                       <button
                         type="button"
-                        disabled={onchainLoading || !onchainOfferMsgId}
-                        onClick={async () => {
-                          setOnchainLoading(true)
-                          try {
-                            setOnchainResults(await (window as any).guidegram?.paymentsDeclineStarGiftOnchainOfferRaw?.(accountId, Number(onchainOfferMsgId)))
-                          } finally { setOnchainLoading(false) }
-                        }}
-                        className="px-3 py-1.5 rounded-xl bg-rose-500/20 text-rose-300 font-medium cursor-pointer"
+                        disabled={onchainLoading || !onchainOfferMsgId.trim()}
+                        onClick={() =>
+                          runOnchainAction('decline_offer', () =>
+                            getBridge()!.paymentsDeclineStarGiftOnchainOfferRaw(
+                              accountId,
+                              Number(onchainOfferMsgId),
+                            ),
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 font-medium cursor-pointer disabled:opacity-40"
                       >
                         Decline Offer
                       </button>
                       <button
                         type="button"
-                        disabled={onchainLoading || !onchainOfferMsgId}
-                        onClick={async () => {
-                          setOnchainLoading(true)
-                          try {
-                            setOnchainResults(await (window as any).guidegram?.paymentsCancelStarGiftOnchainOfferRaw?.(accountId, Number(onchainOfferMsgId)))
-                          } finally { setOnchainLoading(false) }
-                        }}
-                        className="px-3 py-1.5 rounded-xl bg-white/10 text-neutral-200 font-medium cursor-pointer"
+                        disabled={onchainLoading || !onchainOfferMsgId.trim()}
+                        onClick={() =>
+                          runOnchainAction('cancel_offer', () =>
+                            getBridge()!.paymentsCancelStarGiftOnchainOfferRaw(
+                              accountId,
+                              Number(onchainOfferMsgId),
+                            ),
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-neutral-200 font-medium cursor-pointer disabled:opacity-40"
                       >
                         Cancel Offer
                       </button>
                     </div>
-                    {onchainResults && (
-                      <pre className="p-3 rounded-xl bg-neutral-950 border border-white/10 text-[11px] text-emerald-300 overflow-x-auto max-h-56">
-                        {JSON.stringify(onchainResults, null, 2)}
-                      </pre>
+
+                    {/* 4-State UI: Loading */}
+                    {onchainLoading && (
+                      <div className="p-6 rounded-xl bg-black/30 border border-white/5 flex items-center justify-center gap-2.5 text-neutral-300">
+                        <Loader2 className="w-5 h-5 animate-spin text-emerald-400" />
+                        <span>در حال اجرای درخواست آن‌چین MTProto لایه ۲۳۹...</span>
+                      </div>
+                    )}
+
+                    {/* 4-State UI: Error + Retry */}
+                    {onchainError && !onchainLoading && (
+                      <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                          <span>{onchainError}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (onchainLastAction === 'unlisted') {
+                              handleLoadUnlistedStarGifts()
+                            } else {
+                              handleLoadMergedResale()
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 text-[11px] font-medium cursor-pointer shrink-0"
+                        >
+                          تلاش مجدد
+                        </button>
+                      </div>
+                    )}
+
+                    {/* 4-State UI: Empty */}
+                    {!onchainLoading && !onchainError && !onchainResults && (
+                      <div className="p-6 rounded-xl bg-black/25 border border-dashed border-white/10 text-center text-neutral-400 space-y-1">
+                        <div className="font-semibold text-neutral-200">بازار آن‌چین و گیفت‌های لیست‌نشده آماده است</div>
+                        <p className="text-[11px]">
+                          برای مشاهده لیست فروش‌های تلفیقی یا گیفت‌های آن‌چین لیست‌نشده روی «Load Merged Resale» یا «Load Unlisted Gifts» کلیک کنید.
+                        </p>
+                      </div>
+                    )}
+
+                    {/* 4-State UI: Success */}
+                    {onchainResults && !onchainLoading && (
+                      <div className="space-y-2.5">
+                        {Array.isArray(onchainResults.gifts) && onchainResults.gifts.length === 0 ? (
+                          <div className="p-4 rounded-xl bg-black/30 border border-white/5 text-center text-neutral-400">
+                            هیچ گیفت آن‌چینی با فیلترهای فعلی یافت نشد.
+                          </div>
+                        ) : Array.isArray(onchainResults.gifts) && onchainResults.gifts.length > 0 ? (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {(onchainResults.gifts as RawRecordEntry[]).map((g, idx) => {
+                              const slug = String(g.slug || g.id || `gift-${idx}`)
+                              const title = String(g.title || slug)
+                              const num = g.num !== undefined ? `#${String(g.num)}` : ''
+                              return (
+                                <div
+                                  key={`${slug}-${idx}`}
+                                  className="p-3 rounded-xl bg-black/40 border border-white/10 flex items-center justify-between gap-2"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="font-semibold text-neutral-100 truncate">
+                                      {title} {num}
+                                    </div>
+                                    <div className="text-[10px] text-neutral-400 font-mono truncate">{slug}</div>
+                                  </div>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    {g.slug ? (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => setOnchainSlug(String(g.slug))}
+                                          className="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-[10px] font-medium cursor-pointer"
+                                        >
+                                          انتخاب
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            toggleCraftBasketItem({
+                                              key: `onchain:${String(g.slug)}`,
+                                              label: `${title} ${num}`.trim(),
+                                              source: 'wallet_onchain',
+                                              input: { _: 'inputSavedStarGiftSlug', slug: String(g.slug) },
+                                            })
+                                            setActiveTab('craft')
+                                          }}
+                                          className="px-2 py-1 rounded-lg bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 text-[10px] font-medium cursor-pointer"
+                                        >
+                                          کرفت
+                                        </button>
+                                      </>
+                                    ) : null}
+                                  </div>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        ) : null}
+
+                        <pre className="p-3 rounded-xl bg-neutral-950 border border-white/10 text-[11px] text-emerald-300 overflow-x-auto max-h-56">
+                          {JSON.stringify(onchainResults, null, 2)}
+                        </pre>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : activeTab === 'craft' ? (
+                /* CAP-027: Gift Crafting Studio (payments.getCraftStarGifts + payments.craftStarGift + wallet/on-chain inventory) */
+                <div className="space-y-4 text-xs animate-in fade-in duration-100">
+                  <div className="p-4 rounded-2xl bg-neutral-900/80 border border-white/5 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <div className="w-7 h-7 rounded-lg bg-purple-500/15 border border-purple-500/30 flex items-center justify-center text-purple-300">
+                          <Hammer className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <h4 className="font-semibold text-neutral-100">Gift Crafting Studio</h4>
+                          <p className="text-[11px] text-neutral-400">
+                            ترکیب و کرفت گیفت‌های پروفایل، لیست کرفت و گیفت‌های آن‌چین ذخیره‌شده در ولت TON
+                          </p>
+                        </div>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full bg-purple-500/15 border border-purple-500/30 text-purple-300 text-[10px] font-mono">
+                        payments.craftStarGift
+                      </span>
+                    </div>
+
+                    {/* Craft Basket & Execute */}
+                    <div className="p-3 rounded-xl bg-black/35 border border-purple-500/20 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-purple-200">
+                          سبد کرفت ({craftBasket.length} گیفت انتخاب‌شده)
+                        </span>
+                        {craftBasket.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setCraftBasket([])}
+                            className="text-[10px] text-neutral-400 hover:text-rose-300 cursor-pointer"
+                          >
+                            پاک کردن همه
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex gap-2">
+                        <input
+                          value={manualCraftInput}
+                          onChange={(e) => setManualCraftInput(e.target.value)}
+                          onKeyDown={(e) => e.key === 'Enter' && handleAddManualCraftItem()}
+                          placeholder="افزودن دستی Slug گیفت یا MsgId (مثلاً PlushPepe-12 یا 45120)"
+                          className="flex-1 px-3 py-1.5 rounded-xl bg-neutral-950 border border-white/10 text-neutral-100 font-mono"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleAddManualCraftItem}
+                          disabled={!manualCraftInput.trim()}
+                          className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-neutral-100 font-medium cursor-pointer disabled:opacity-40 flex items-center gap-1"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>افزودن</span>
+                        </button>
+                      </div>
+
+                      {craftBasket.length === 0 ? (
+                        <div className="p-3 rounded-xl bg-black/25 border border-dashed border-white/10 text-center text-[11px] text-neutral-400">
+                          گیفت‌ها را از لیست زیر (ذخیره‌شده‌ها، لیست کرفت یا ولت آن‌چین) انتخاب کنید تا ترکیب شوند.
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap gap-1.5">
+                          {craftBasket.map((item) => (
+                            <span
+                              key={item.key}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-purple-500/20 border border-purple-500/35 text-purple-200 text-[11px] font-mono"
+                            >
+                              <span>{item.label}</span>
+                              <button
+                                type="button"
+                                onClick={() => toggleCraftBasketItem(item)}
+                                className="hover:text-rose-300 cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={handleExecuteCraftStarGift}
+                        disabled={craftExecLoading || craftBasket.length === 0}
+                        className="w-full py-2 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-semibold cursor-pointer disabled:opacity-40 flex items-center justify-center gap-1.5"
+                      >
+                        {craftExecLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Hammer className="w-3.5 h-3.5" />}
+                        <span>اجرای کرفت گیفت (payments.craftStarGift)</span>
+                      </button>
+
+                      {craftExecError && !craftExecLoading && (
+                        <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 flex items-center justify-between gap-2">
+                          <span>{craftExecError}</span>
+                          <button
+                            type="button"
+                            onClick={handleExecuteCraftStarGift}
+                            className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-200 text-[10px] cursor-pointer"
+                          >
+                            تلاش مجدد
+                          </button>
+                        </div>
+                      )}
+
+                      {craftExecResult && !craftExecLoading && (
+                        <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-1.5">
+                          <div className="flex items-center gap-1.5 text-emerald-300 font-semibold">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>عملیات کرفت گیفت ارسال شد</span>
+                          </div>
+                          <pre className="p-2 rounded-lg bg-black/50 text-[10px] text-neutral-300 font-mono overflow-x-auto max-h-32">
+                            {JSON.stringify(craftExecResult, null, 2)}
+                          </pre>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Craftable Gifts from payments.getCraftStarGifts */}
+                  <div className="p-4 rounded-2xl bg-neutral-900/70 border border-white/5 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-neutral-200">لیست گیفت‌های قابل کرفت (payments.getCraftStarGifts)</span>
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        value={craftGiftIdInput}
+                        onChange={(e) => setCraftGiftIdInput(e.target.value)}
+                        onKeyDown={(e) => e.key === 'Enter' && handleLoadCraftStarGifts()}
+                        placeholder="Gift ID (مثلاً 5170145012310081615)"
+                        className="flex-1 px-3 py-1.5 rounded-xl bg-neutral-950 border border-white/10 text-neutral-100 font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleLoadCraftStarGifts}
+                        disabled={craftListLoading || !craftGiftIdInput.trim()}
+                        className="px-3.5 py-1.5 rounded-xl bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 font-medium cursor-pointer disabled:opacity-40 flex items-center gap-1.5"
+                      >
+                        {craftListLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                        <span>دریافت لیست</span>
+                      </button>
+                    </div>
+
+                    {craftListLoading ? (
+                      <div className="p-4 rounded-xl bg-black/25 flex items-center justify-center gap-2 text-neutral-400">
+                        <Loader2 className="w-4 h-4 animate-spin text-purple-400" />
+                        <span>در حال دریافت لیست کرفت...</span>
+                      </div>
+                    ) : craftListError ? (
+                      <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 flex items-center justify-between">
+                        <span>{craftListError}</span>
+                        <button
+                          type="button"
+                          onClick={handleLoadCraftStarGifts}
+                          className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-200 text-[10px] cursor-pointer"
+                        >
+                          تلاش مجدد
+                        </button>
+                      </div>
+                    ) : craftListItems === null ? (
+                      <div className="p-4 rounded-xl bg-black/25 border border-dashed border-white/10 text-center text-neutral-400">
+                        شناسه گیفت مبدا را وارد کنید تا آیتم‌های قابل کرفت بارگذاری شوند.
+                      </div>
+                    ) : craftListItems.length === 0 ? (
+                      <div className="p-4 rounded-xl bg-black/25 text-center text-neutral-400">
+                        گیفت قابل کرفتی برای این شناسه یافت نشد.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {craftListItems.map((entry, idx) => {
+                          const giftObj = (entry.gift as RawRecordEntry | undefined) ?? entry
+                          const slug = giftObj.slug ? String(giftObj.slug) : ''
+                          const msgId = entry.msgId ?? entry.msg_id
+                          const input: InputSavedStarGiftPayload | null = slug
+                            ? { _: 'inputSavedStarGiftSlug', slug }
+                            : msgId !== undefined
+                            ? { _: 'inputSavedStarGiftUser', msgId: Number(msgId) }
+                            : null
+                          const key = `craft:${slug || String(msgId ?? idx)}`
+                          const selected = craftBasket.some((b) => b.key === key)
+                          return (
+                            <div
+                              key={key}
+                              className="p-2.5 rounded-xl bg-black/35 border border-white/10 flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-semibold text-neutral-200 truncate">
+                                  {String(giftObj.title || slug || `Gift #${idx + 1}`)}
+                                </div>
+                                <div className="text-[10px] text-neutral-400 font-mono truncate">
+                                  {slug || (msgId !== undefined ? `msgId:${String(msgId)}` : 'N/A')}
+                                </div>
+                              </div>
+                              {input && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    toggleCraftBasketItem({
+                                      key,
+                                      label: slug || `Msg #${String(msgId)}`,
+                                      source: 'craft_list',
+                                      input,
+                                    })
+                                  }
+                                  className={`px-2.5 py-1 rounded-lg text-[10px] font-medium cursor-pointer shrink-0 ${
+                                    selected
+                                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                                      : 'bg-purple-500/20 text-purple-200 hover:bg-purple-500/30'
+                                  }`}
+                                >
+                                  {selected ? 'انتخاب‌شده ✓' : 'افزودن'}
+                                </button>
+                              )}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* On-Chain / Wallet-Stored Gifts (wallet.getNfts) & Saved Gifts */}
+                  <div className="p-4 rounded-2xl bg-neutral-900/70 border border-white/5 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-neutral-200">گیفت‌های آن‌چین ذخیره‌شده در ولت (wallet.getNfts)</span>
+                      <button
+                        type="button"
+                        onClick={handleLoadWalletOnchainGifts}
+                        disabled={walletOnchainLoading}
+                        className="px-3 py-1 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 text-[11px] font-medium cursor-pointer disabled:opacity-40 flex items-center gap-1"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${walletOnchainLoading ? 'animate-spin' : ''}`} />
+                        <span>بارگذاری از ولت</span>
+                      </button>
+                    </div>
+
+                    {walletOnchainLoading ? (
+                      <div className="p-4 rounded-xl bg-black/25 flex items-center justify-center gap-2 text-neutral-400">
+                        <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
+                        <span>در حال استعلام NFT و گیفت‌های داخل ولت...</span>
+                      </div>
+                    ) : walletOnchainError ? (
+                      <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 flex items-center justify-between">
+                        <span>{walletOnchainError}</span>
+                        <button
+                          type="button"
+                          onClick={handleLoadWalletOnchainGifts}
+                          className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-200 text-[10px] cursor-pointer"
+                        >
+                          تلاش مجدد
+                        </button>
+                      </div>
+                    ) : walletOnchainGifts === null ? (
+                      <div className="p-4 rounded-xl bg-black/25 border border-dashed border-white/10 text-center text-neutral-400">
+                        برای بارگذاری گیفت‌های ذخیره‌شده در ولت TON روی «بارگذاری از ولت» کلیک کنید.
+                      </div>
+                    ) : walletOnchainGifts.length === 0 ? (
+                      <div className="p-4 rounded-xl bg-black/25 text-center text-neutral-400">
+                        هیچ گیفت یا آیتم NFT در ولت شما یافت نشد.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {walletOnchainGifts.map((nft, idx) => {
+                          const embeddedGift = nft.gift as RawRecordEntry | undefined
+                          const slug = String(embeddedGift?.slug || nft.slug || nft.name || '')
+                          const key = `wallet:${String(nft.address || slug || idx)}`
+                          const selected = craftBasket.some((b) => b.key === key)
+                          return (
+                            <div
+                              key={key}
+                              className="p-2.5 rounded-xl bg-black/35 border border-white/10 flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-semibold text-neutral-200 truncate">
+                                  {String(embeddedGift?.title || nft.name || `Wallet NFT #${idx + 1}`)}
+                                </div>
+                                <div className="text-[10px] text-neutral-400 font-mono truncate">
+                                  {slug || String(nft.address || '')}
+                                </div>
+                              </div>
+                              {slug && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    toggleCraftBasketItem({
+                                      key,
+                                      label: slug,
+                                      source: 'wallet_onchain',
+                                      input: { _: 'inputSavedStarGiftSlug', slug },
+                                    })
+                                  }
+                                  className={`px-2.5 py-1 rounded-lg text-[10px] font-medium cursor-pointer shrink-0 ${
+                                    selected
+                                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                                      : 'bg-cyan-500/20 text-cyan-200 hover:bg-cyan-500/30'
+                                  }`}
+                                >
+                                  {selected ? 'انتخاب‌شده ✓' : 'افزودن'}
+                                </button>
+                              )}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+
+                    {savedGifts.length > 0 && (
+                      <div className="pt-2 border-t border-white/5 space-y-2">
+                        <div className="text-[11px] font-semibold text-neutral-300">انتخاب سریع از گیفت‌های پروفایل ({savedGifts.length})</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {savedGifts.slice(0, 12).map((sg, idx) => {
+                            const sgExt = sg as StarGiftItem & { msgId?: number | string; savedId?: string | number }
+                            const input: InputSavedStarGiftPayload | null = sgExt.slug
+                              ? { _: 'inputSavedStarGiftSlug', slug: sgExt.slug }
+                              : sgExt.msgId !== undefined
+                              ? { _: 'inputSavedStarGiftUser', msgId: Number(sgExt.msgId) }
+                              : null
+                            if (!input) return null
+                            const key = `saved:${sgExt.slug || sgExt.msgId || sgExt.id || idx}`
+                            const selected = craftBasket.some((b) => b.key === key)
+                            return (
+                              <button
+                                key={key}
+                                type="button"
+                                onClick={() =>
+                                  toggleCraftBasketItem({
+                                    key,
+                                    label: `${sgExt.title || 'Gift'}${sgExt.num ? ` #${sgExt.num}` : ''}`,
+                                    source: 'saved',
+                                    input,
+                                  })
+                                }
+                                className={`px-2.5 py-1 rounded-lg border text-[11px] cursor-pointer transition-colors ${
+                                  selected
+                                    ? 'bg-purple-500/25 border-purple-400/50 text-purple-200'
+                                    : 'bg-black/30 border-white/10 text-neutral-300 hover:border-white/25'
+                                }`}
+                              >
+                                {sgExt.title || sgExt.slug || `#${sgExt.msgId}`} {selected ? '✓' : '+'}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -4444,12 +5327,18 @@ export const StarGiftsModal: React.FC<StarGiftsModalProps> = ({
                     ? 'Telegram MTProto payments.getStarGiftActiveAuctions & Resale'
                     : activeTab === 'upgrades'
                     ? 'Telegram MTProto payments.getStarGiftCollections, Upgrades & Giveaways'
+                    : activeTab === 'revenue'
+                    ? 'Telegram MTProto payments.getStarsStatus, RevenueStats & Subscriptions'
                     : activeTab === 'unique_giveaways'
                     ? 'Telegram MTProto payments.getUniqueStarGift, TransactionsByID, RefBots & Giveaways'
                     : activeTab === 'checkout_offers'
                     ? 'Telegram MTProto payments.saveStarGift, sendStarGiftOffer, payment forms & chat notifs'
                     : activeTab === 'fragment'
-                    ? 'Telegram MTProto fragment.getCollectibleInfo (TON Collectibles)'
+                    ? 'Telegram MTProto fragment.getCollectibleInfo & fragment.assignUsername'
+                    : activeTab === 'onchain'
+                    ? 'Telegram MTProto payments.getUnlistedStarGifts & *StarGiftOnchain* (Layer 239)'
+                    : activeTab === 'craft'
+                    ? 'Telegram MTProto payments.getCraftStarGifts & payments.craftStarGift'
                     : 'Telegram MTProto payments.transferStarGift, collections, price, upgrade & withdrawal'}
                 </span>
               </div>

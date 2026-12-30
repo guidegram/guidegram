@@ -9,3 +9,5 @@ pub mod locator;
 pub mod messages_repo;
 pub mod migrator;
 pub mod schema;
+pub mod vault_repo;
+pub mod voice_repo;

@@ -23,6 +23,7 @@ pub fn perform_app_quit(app: &AppHandle, runtime: &Arc<AppRuntime>) {
     runtime.is_quitting.store(true, Ordering::SeqCst);
     for (label, win) in app.webview_windows() {
         if label == "notifications"
+            || label == "news"
             || label.starts_with("account-")
             || label.starts_with("miniapp-")
         {
@@ -306,6 +307,39 @@ pub async fn handle_window_ipc(
                 .map_err(|e| format!("Failed creating account window: {e}"))?;
             let _ = win.set_focus();
             Ok(json!({ "success": true }))
+        }
+
+        "window:open-news" => {
+            let account_id = arg_opt_nonempty_str(args, &["accountId", "account_id"], 0);
+            if let Some(existing) = app.get_webview_window("news") {
+                let _ = existing.unminimize();
+                let _ = existing.show();
+                let _ = existing.set_focus();
+                if let Some(ref acc) = account_id {
+                    let _ = existing.emit("news:set-account", json!({ "accountId": acc }));
+                }
+                return Ok(json!({ "success": true, "reused": true }));
+            }
+
+            let app_url = match account_id {
+                Some(ref acc) => {
+                    let encoded: String =
+                        url::form_urlencoded::byte_serialize(acc.as_bytes()).collect();
+                    format!("index.html?view=news&accountId={encoded}")
+                }
+                None => "index.html?view=news".to_string(),
+            };
+            let win = WebviewWindowBuilder::new(app, "news", WebviewUrl::App(app_url.into()))
+                .title("Guidegram News & Feed")
+                .inner_size(960.0, 740.0)
+                .min_inner_size(640.0, 480.0)
+                .decorations(true)
+                .center()
+                .visible(true)
+                .build()
+                .map_err(|e| format!("Failed creating news window: {e}"))?;
+            let _ = win.set_focus();
+            Ok(json!({ "success": true, "reused": false }))
         }
 
         "notifications:sync" => {

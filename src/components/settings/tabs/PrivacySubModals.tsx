@@ -1,6 +1,111 @@
-import React from 'react'
-import { Check, Eye, FolderLock, Globe, Key, Laptop, Lock, Monitor, RefreshCw, ShieldCheck, Trash2, Users, X } from 'lucide-react'
+import React, { useCallback, useEffect, useState } from 'react'
+import { AlertCircle, Check, Eye, FolderLock, Globe, Key, Laptop, Lock, Monitor, RefreshCw, ShieldCheck, Trash2, Users, X } from 'lucide-react'
 import { PrivacySecuritySettings } from '../../../types/telegram'
+
+interface PasskeyItem {
+  id: string
+  name: string
+  date?: number
+  lastUsageDate?: number
+  softwareEmojiId?: string
+}
+
+function isWebAuthnSupported(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof navigator !== 'undefined' &&
+    typeof navigator.credentials !== 'undefined' &&
+    typeof navigator.credentials.create === 'function' &&
+    typeof window.PublicKeyCredential !== 'undefined'
+  )
+}
+
+function base64UrlToArrayBuffer(input: string): ArrayBuffer {
+  const normalized = input.replace(/-/g, '+').replace(/_/g, '/')
+  const padLen = (4 - (normalized.length % 4)) % 4
+  const padded = normalized + '='.repeat(padLen)
+  const binary = atob(padded)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i)
+  }
+  return bytes.buffer
+}
+
+function bufferToBase64Url(buf: ArrayBuffer | Uint8Array): string {
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf)
+  let binary = ''
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i])
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
+}
+
+function bufferToBase64(buf: ArrayBuffer | Uint8Array): string {
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf)
+  let binary = ''
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i])
+  }
+  return btoa(binary)
+}
+
+function buildPublicKeyCreationOptions(rawOptions: any): PublicKeyCredentialCreationOptions {
+  let payload = rawOptions
+  if (typeof payload?.options?.data === 'string') {
+    payload = JSON.parse(payload.options.data)
+  } else if (typeof payload?.options === 'string') {
+    payload = JSON.parse(payload.options)
+  } else if (payload?.options && typeof payload.options === 'object') {
+    payload = payload.options
+  } else if (typeof payload?.data === 'string') {
+    payload = JSON.parse(payload.data)
+  }
+
+  const pk = payload?.publicKey ?? payload
+  if (!pk || typeof pk !== 'object' || !pk.challenge || !pk.user) {
+    throw new Error('Invalid passkey registration options returned by Telegram.')
+  }
+
+  const challengeBuf =
+    typeof pk.challenge === 'string'
+      ? base64UrlToArrayBuffer(pk.challenge)
+      : pk.challenge instanceof ArrayBuffer
+      ? pk.challenge
+      : new Uint8Array(pk.challenge).buffer
+
+  const userIdBuf =
+    typeof pk.user.id === 'string'
+      ? base64UrlToArrayBuffer(pk.user.id)
+      : pk.user.id instanceof ArrayBuffer
+      ? pk.user.id
+      : new Uint8Array(pk.user.id).buffer
+
+  const excludeCredentials = Array.isArray(pk.excludeCredentials)
+    ? pk.excludeCredentials
+        .filter((item: any) => item && item.id)
+        .map((item: any) => ({
+          ...item,
+          type: item.type || 'public-key',
+          id:
+            typeof item.id === 'string'
+              ? base64UrlToArrayBuffer(item.id)
+              : item.id instanceof ArrayBuffer
+              ? item.id
+              : new Uint8Array(item.id).buffer,
+        }))
+    : undefined
+
+  return {
+    ...pk,
+    challenge: challengeBuf,
+    user: {
+      ...pk.user,
+      id: userIdBuf,
+    },
+    ...(excludeCredentials ? { excludeCredentials } : {}),
+  } as PublicKeyCredentialCreationOptions
+}
 
 interface PrivacySubModalsProps {
   activeSubModal: string | null
@@ -81,6 +186,140 @@ export const PrivacySubModals: React.FC<PrivacySubModalsProps> = ({
   onUpdatePrivacyRule,
   isPersian,
 }) => {
+  const [passkeysList, setPasskeysList] = useState<PasskeyItem[]>([])
+  const [isLoadingPasskeys, setIsLoadingPasskeys] = useState(false)
+  const [deletingPasskeyId, setDeletingPasskeyId] = useState<string | null>(null)
+  const [passkeyError, setPasskeyError] = useState<string | null>(null)
+
+  const loadPasskeys = useCallback(async () => {
+    if (!targetAccountId || !window.guidegram?.getPasskeys) return
+    setIsLoadingPasskeys(true)
+    setPasskeyError(null)
+    try {
+      const res = await window.guidegram.getPasskeys(targetAccountId)
+      const rawList = Array.isArray(res?.passkeys) ? res.passkeys : Array.isArray(res) ? res : []
+      const mapped: PasskeyItem[] = rawList
+        .filter((pk: any) => pk && typeof pk.id === 'string' && pk.id.length > 0)
+        .map((pk: any) => ({
+          id: String(pk.id),
+          name: String(pk.name || 'Passkey'),
+          date: typeof pk.date === 'number' ? pk.date : undefined,
+          lastUsageDate: typeof pk.lastUsageDate === 'number' ? pk.lastUsageDate : typeof pk.last_usage_date === 'number' ? pk.last_usage_date : undefined,
+          softwareEmojiId: pk.softwareEmojiId ?? pk.software_emoji_id,
+        }))
+      setPasskeysList(mapped)
+      setPrivacyData((p) => (p ? { ...p, passkeys: mapped.length > 0 } : null))
+    } catch (err: any) {
+      setPasskeyError(err?.message || (isPersian ? 'خطا در دریافت فهرست Passkeyها' : 'Failed to load passkeys'))
+    } finally {
+      setIsLoadingPasskeys(false)
+    }
+  }, [targetAccountId, setPrivacyData, isPersian])
+
+  useEffect(() => {
+    if (activeSubModal === 'passkeys') {
+      void loadPasskeys()
+    }
+  }, [activeSubModal, loadPasskeys])
+
+  const handleRegisterPasskey = async () => {
+    if (!targetAccountId) return
+    setPasskeyError(null)
+
+    if (!isWebAuthnSupported()) {
+      const msg = isPersian
+        ? 'Passkey در این محیط پشتیبانی نمی‌شود (WebAuthn در دسترس نیست).'
+        : 'Passkeys are not supported in this environment (WebAuthn unavailable).'
+      setPasskeyError(msg)
+      showToast(msg)
+      return
+    }
+
+    setIsRegisteringPasskey(true)
+    try {
+      const initRes = await window.guidegram?.initPasskeyRegistration?.(targetAccountId)
+      if (!initRes) {
+        throw new Error('Passkey registration initialization returned empty response.')
+      }
+
+      const publicKey = buildPublicKeyCreationOptions(initRes)
+      const cred = (await navigator.credentials.create({ publicKey })) as PublicKeyCredential | null
+      if (!cred) {
+        throw new Error('Passkey creation was cancelled.')
+      }
+
+      const attestation = cred.response as AuthenticatorAttestationResponse
+      if (!attestation || !attestation.clientDataJSON || !attestation.attestationObject) {
+        throw new Error('Browser did not return a valid WebAuthn attestation payload.')
+      }
+
+      const clientDataJson = new TextDecoder().decode(attestation.clientDataJSON)
+      const credentialPayload = {
+        _: 'inputPasskeyCredentialPublicKey',
+        id: cred.id,
+        rawId: bufferToBase64Url(cred.rawId),
+        response: {
+          _: 'inputPasskeyResponseRegister',
+          clientData: {
+            _: 'dataJSON',
+            data: clientDataJson,
+          },
+          attestationData: `b64:${bufferToBase64(attestation.attestationObject)}`,
+        },
+      }
+
+      const registered = await window.guidegram?.registerPasskey?.(targetAccountId, credentialPayload)
+      if (registered && typeof registered.id === 'string') {
+        setPasskeysList((prev) => [
+          ...prev.filter((pk) => pk.id !== registered.id),
+          {
+            id: String(registered.id),
+            name: String(registered.name || 'Passkey'),
+            date: typeof registered.date === 'number' ? registered.date : Math.floor(Date.now() / 1000),
+            lastUsageDate:
+              typeof registered.lastUsageDate === 'number'
+                ? registered.lastUsageDate
+                : typeof registered.last_usage_date === 'number'
+                ? registered.last_usage_date
+                : undefined,
+          },
+        ])
+      } else {
+        await loadPasskeys()
+      }
+
+      setPrivacyData((p) => (p ? { ...p, passkeys: true } : null))
+      showToast(isPersian ? 'Passkey با موفقیت ثبت شد' : 'Passkey registered')
+    } catch (err: any) {
+      const msg = err?.message || (isPersian ? 'ثبت Passkey ناموفق بود' : 'Passkey registration failed')
+      setPasskeyError(msg)
+      showToast(msg)
+    } finally {
+      setIsRegisteringPasskey(false)
+    }
+  }
+
+  const handleDeletePasskey = async (passkeyId: string) => {
+    if (!targetAccountId || !passkeyId) return
+    setPasskeyError(null)
+    setDeletingPasskeyId(passkeyId)
+    try {
+      await window.guidegram?.deletePasskey?.(targetAccountId, passkeyId)
+      setPasskeysList((prev) => {
+        const next = prev.filter((pk) => pk.id !== passkeyId)
+        setPrivacyData((p) => (p ? { ...p, passkeys: next.length > 0 } : null))
+        return next
+      })
+      showToast(isPersian ? 'Passkey حذف شد' : 'Passkey removed')
+    } catch (err: any) {
+      const msg = err?.message || (isPersian ? 'حذف Passkey ناموفق بود' : 'Failed to remove passkey')
+      setPasskeyError(msg)
+      showToast(msg)
+    } finally {
+      setDeletingPasskeyId(null)
+    }
+  }
+
   if (!activeSubModal) return null
 
   return (
@@ -164,17 +403,69 @@ export const PrivacySubModals: React.FC<PrivacySubModalsProps> = ({
       )}
 
       {activeSubModal === 'passkeys' && (
-        <div className="w-full max-w-sm bg-dark-850 rounded-2xl border border-white/10 shadow-2xl p-5 space-y-4">
+        <div className="w-full max-w-md bg-dark-850 rounded-2xl border border-white/10 shadow-2xl p-5 space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-sm font-bold text-gray-100"><Key className="w-4 h-4 text-accent-cyan" /><span>Passkeys &amp; Biometrics</span></div>
             <button type="button" onClick={onClose} className="p-1 rounded-lg text-gray-400 hover:text-white cursor-pointer"><X className="w-4 h-4" /></button>
           </div>
-          <div className="text-xs text-gray-400">Passkeys allow signing in using Windows Hello or FIDO2 hardware keys.</div>
-          {privacyData?.passkeys ? (
-            <button type="button" onClick={async () => { if (targetAccountId) await window.guidegram?.deletePasskey?.(targetAccountId, 'default_device_passkey'); setPrivacyData((p) => (p ? { ...p, passkeys: false } : null)); showToast('Passkey removed'); onClose() }} className="w-full py-2 rounded-xl text-xs font-semibold bg-rose-500/15 border border-rose-500/20 text-rose-300 cursor-pointer">Remove Passkey</button>
-          ) : (
-            <button type="button" disabled={isRegisteringPasskey} onClick={async () => { setIsRegisteringPasskey(true); try { await window.guidegram?.initPasskeyRegistration?.(targetAccountId); setPrivacyData((p) => (p ? { ...p, passkeys: true } : null)); showToast('Passkey registered') } finally { setIsRegisteringPasskey(false); onClose() } }} className="w-full py-2 rounded-xl text-xs font-semibold bg-primary-600 text-white cursor-pointer">{isRegisteringPasskey ? 'Initializing...' : 'Register Passkey'}</button>
+          <div className="text-xs text-gray-400">Passkeys allow signing in using Windows Hello, Touch ID, or FIDO2 hardware keys.</div>
+
+          {passkeyError && (
+            <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+              <span>{passkeyError}</span>
+            </div>
           )}
+
+          <div className="space-y-2 max-h-56 overflow-y-auto text-xs">
+            {isLoadingPasskeys ? (
+              <div className="p-3 rounded-xl bg-dark-900 text-gray-400 flex items-center gap-2">
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                <span>{isPersian ? 'در حال بارگذاری Passkeyها...' : 'Loading passkeys...'}</span>
+              </div>
+            ) : passkeysList.length === 0 ? (
+              <div className="py-4 text-center text-gray-400 bg-dark-900/60 rounded-xl border border-white/5">
+                {isPersian ? 'هنوز هیچ Passkey ثبت نشده است' : 'No passkeys registered on this account'}
+              </div>
+            ) : (
+              passkeysList.map((pk) => (
+                <div key={pk.id} className="p-2.5 rounded-xl bg-dark-900 border border-white/5 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-gray-100 truncate">{pk.name}</div>
+                    <div className="text-[10px] text-gray-500 font-mono truncate">
+                      ID: {pk.id}
+                      {pk.date ? ` • ${new Date(pk.date * 1000).toLocaleDateString()}` : ''}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={deletingPasskeyId === pk.id}
+                    onClick={() => void handleDeletePasskey(pk.id)}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-rose-500/15 border border-rose-500/20 text-rose-300 hover:bg-rose-500/25 cursor-pointer shrink-0 disabled:opacity-50"
+                    title={isPersian ? 'حذف Passkey' : 'Remove Passkey'}
+                  >
+                    {deletingPasskeyId === pk.id ? '...' : <Trash2 className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/5">
+            <button
+              type="button"
+              disabled={isRegisteringPasskey}
+              onClick={() => void handleRegisterPasskey()}
+              className="flex-1 py-2 rounded-xl text-xs font-semibold bg-primary-600 hover:bg-primary-500 text-white cursor-pointer disabled:opacity-50"
+            >
+              {isRegisteringPasskey
+                ? isPersian ? 'در حال ثبت...' : 'Registering...'
+                : isPersian ? 'افزودن Passkey جدید' : 'Register Passkey'}
+            </button>
+            <button type="button" onClick={onClose} className="px-4 py-2 rounded-xl text-xs text-gray-400 hover:text-white cursor-pointer">
+              {isPersian ? 'بستن' : 'Close'}
+            </button>
+          </div>
         </div>
       )}
 

@@ -1,13 +1,18 @@
 import React, { useState } from 'react'
-import { AlertCircle, Check, Code, Download, Globe, Heart, Minimize2, Power, RefreshCw, ShieldCheck } from 'lucide-react'
+import { AlertCircle, BatteryCharging, Check, Code, Download, Globe, Heart, Minimize2, PauseCircle, Power, RefreshCw, ShieldCheck } from 'lucide-react'
 import { useI18n } from '../../../i18n'
 import { useIsMobile } from '../../../utils/useIsMobile'
+import { SettingsToggleRow } from '../SettingsPrimitives'
 import { SettingsTabProps } from '../types'
 
 const GeneralTab: React.FC<SettingsTabProps> = ({ targetAccountId, draft, updateDraft, onOpenSupport }) => {
   const { t, language, setLanguage, cloudLanguages, isLoadingLanguages, loadTelegramLanguages, selectTelegramLanguage } = useI18n()
   const isPersian = language === 'fa'
   const isMobile = useIsMobile(768)
+
+  const [pauseAnimatedAvatars, setPauseAnimatedAvatars] = useState<boolean>(() =>
+    draft.pauseAnimatedAvatars ?? (typeof window !== 'undefined' && localStorage.getItem('guidegram_pause_animated_avatars') === '1')
+  )
 
   const [langPackPlatform, setLangPackPlatform] = useState('tdesktop')
   const [langPackCode, setLangPackCode] = useState('fa')
@@ -78,8 +83,45 @@ const GeneralTab: React.FC<SettingsTabProps> = ({ targetAccountId, draft, update
       setLangPackStatus({ type: 'success', message: isPersian ? `کل بسته زبان با ${count} رشته دانلود شد (langpack.getLangPack)` : `Downloaded full language pack with ${count} strings (langpack.getLangPack)` })
     }, isPersian ? 'خطا در دریافت کامل بسته زبان' : 'Failed to download full language pack')
 
+  const handleTogglePauseAnimatedAvatars = (next: boolean) => {
+    setPauseAnimatedAvatars(next)
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('guidegram_pause_animated_avatars', next ? '1' : '0')
+      document.documentElement.setAttribute('data-pause-animated-avatars', next ? 'true' : 'false')
+      window.dispatchEvent(new CustomEvent('guidegram:power-usage-changed', { detail: { pauseAnimatedAvatars: next } }))
+    }
+    updateDraft({ pauseAnimatedAvatars: next })
+  }
+
   return (
     <div className="space-y-5 animate-in fade-in duration-100">
+      {/* Power Usage Settings (CAP-034) */}
+      <div className="p-4 rounded-2xl bg-dark-800 border border-white/5 space-y-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <div className="text-xs font-bold text-gray-200 flex items-center gap-2">
+              <BatteryCharging className="w-4 h-4 text-emerald-400" />
+              <span>{isPersian ? 'مصرف انرژی (Power Usage)' : 'Power Usage'}</span>
+            </div>
+            <div className="text-[11px] text-gray-400">
+              {isPersian ? 'کاهش مصرف CPU/باتری با توقف انیمیشن‌های پروفایل در چت‌ها' : 'Save CPU & battery by pausing animated media in chats'}
+            </div>
+          </div>
+          <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
+            {pauseAnimatedAvatars ? (isPersian ? 'بهینه' : 'Power Saving') : (isPersian ? 'عادی' : 'Standard')}
+          </span>
+        </div>
+        <div className="rounded-xl bg-dark-850/80 border border-white/5">
+          <SettingsToggleRow
+            title={isPersian ? 'توقف تصاویر پروفایل متحرک' : 'Pause animated profile pictures'}
+            subtitle={isPersian ? 'فریز کردن ویدیو/گیف آواتار کاربران و گروه‌ها روی فریم اول' : 'Freeze animated user & chat profile avatars on their first frame'}
+            icon={<PauseCircle className="w-4 h-4 text-amber-400" />}
+            checked={pauseAnimatedAvatars}
+            onChange={handleTogglePauseAnimatedAvatars}
+          />
+        </div>
+      </div>
+
       <div className="p-4 rounded-2xl bg-dark-800 border border-white/5 space-y-3">
         <div className="flex items-center justify-between">
           <div>

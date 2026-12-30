@@ -40,6 +40,8 @@ import {
 import { isRTL, detectTextDirection } from '../../utils/textUtils'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { safeOpenExternalUrl, normalizeExternalUrl } from '../../utils/telegramLink'
+import { buildWidgetSrcDoc, WIDGET_SANDBOX_ATTR } from '../../utils/widgetSandbox'
+import { renderMathToHtml } from '../../utils/richMessage/inlineMarkdown'
 import { SpoilerNoiseOverlay } from '../effects/SpoilerNoiseOverlay'
 import { FlagText } from '../common/FlagText'
 import { RichButtonElement, RichTextNodesView } from './RichMessageNodes'
@@ -99,6 +101,57 @@ export const SpoilerSpan: React.FC<{
 }
 
 /**
+ * Mathematical Expression Block (`tmath` parity)
+ * Renders TeX/LaTeX formulas into sanitized MathML via Rust/WASM `renderMathToHtml`.
+ */
+export const RichBlockMathematicalExpression: React.FC<{
+  source: string
+  displayMode?: boolean
+  className?: string
+}> = ({ source, displayMode = true, className = '' }) => {
+  const [copied, setCopied] = useState(false)
+  const mathHtml = useMemo(() => renderMathToHtml(source, displayMode), [source, displayMode])
+
+  const handleCopy = useCallback(
+    async (e: React.MouseEvent) => {
+      e.stopPropagation()
+      const ok = await copyTextToClipboard(source)
+      if (ok) {
+        setCopied(true)
+        setTimeout(() => setCopied(false), 1500)
+      }
+    },
+    [source]
+  )
+
+  if (!mathHtml) {
+    return (
+      <code className="px-1.5 py-0.5 rounded bg-black/40 font-mono text-xs text-accent-cyan" dir="ltr">
+        {source}
+      </code>
+    )
+  }
+
+  return displayMode ? (
+    <div
+      dir="ltr"
+      onClick={(e) => void handleCopy(e)}
+      title={copied ? 'Copied LaTeX!' : 'Click to copy LaTeX'}
+      className={`my-2 px-3 py-2.5 rounded-xl bg-black/50 hover:bg-black/65 text-white border border-white/10 overflow-x-auto text-center cursor-pointer select-text transition-colors ${className}`}
+      dangerouslySetInnerHTML={{ __html: mathHtml }}
+    />
+  ) : (
+    <span
+      dir="ltr"
+      onClick={(e) => void handleCopy(e)}
+      title={copied ? 'Copied LaTeX!' : source}
+      className={`inline-block align-middle px-1 rounded bg-white/[0.06] text-white cursor-pointer ${className}`}
+      dangerouslySetInnerHTML={{ __html: mathHtml }}
+    />
+  )
+}
+
+/**
  * Pre Code Block
  * Renders multi-line code with detected syntax badge and 1-click copy button.
  */
@@ -110,9 +163,11 @@ export const PreCodeBlock: React.FC<{
   const [copied, setCopied] = useState(false)
   const timerRef = useRef<NodeJS.Timeout | null>(null)
 
-  const detectedLang = useMemo(() => {
-    return detectCodeLanguage(code, language).toUpperCase()
+  const detectedLangLower = useMemo(() => {
+    return detectCodeLanguage(code, language)
   }, [code, language])
+
+  const detectedLang = detectedLangLower.toUpperCase()
 
   const handleCopy = useCallback(async (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -129,6 +184,10 @@ export const PreCodeBlock: React.FC<{
       if (timerRef.current) clearTimeout(timerRef.current)
     }
   }, [])
+
+  if (detectedLangLower === 'math' || detectedLangLower === 'latex' || detectedLangLower === 'tex') {
+    return <RichBlockMathematicalExpression source={code} displayMode={true} className={className} />
+  }
 
   return (
     <div
@@ -525,10 +584,65 @@ export const FormattedTextRenderer: React.FC<FormattedTextProps> = ({
   }
 
   // Render a range of inline segments
+  const renderMathAwareText = (val: string, segKey: string): React.ReactNode => {
+    if (!val || !val.includes('$')) {
+      return highlightText(val, segKey)
+    }
+    const mathSplitRegex = /(\$\$[\s\S]+?\$\$|\$(?!\s)(?:[^$\n\\]|\\.)+?(?<!\s)\$)/g
+    const parts = val.split(mathSplitRegex)
+    if (parts.length <= 1) {
+      return highlightText(val, segKey)
+    }
+    return parts.map((part, pIdx) => {
+      if (!part) return null
+      if (part.startsWith('$$') && part.endsWith('$$') && part.length > 4) {
+        return (
+          <RichBlockMathematicalExpression
+            key={`${segKey}-mblk-${pIdx}`}
+            source={part.slice(2, -2)}
+            displayMode={true}
+          />
+        )
+      }
+      if (part.startsWith('$') && part.endsWith('$') && part.length > 2) {
+        const inner = part.slice(1, -1)
+        const looksLikeCurrency = /^\d+(?:[.,]\d+)?(?:\s|$)/.test(inner)
+        const isMath =
+          !looksLikeCurrency &&
+          (inner.length === 1
+            ? /[A-Za-zα-ωΑ-Ω]/.test(inner)
+            : /[\\^_{}=+\-*/<>()\[\]A-Za-z]/.test(inner))
+        if (isMath) {
+          return (
+            <RichBlockMathematicalExpression
+              key={`${segKey}-minl-${pIdx}`}
+              source={inner}
+              displayMode={false}
+            />
+          )
+        }
+      }
+      return (
+        <React.Fragment key={`${segKey}-mtx-${pIdx}`}>
+          {highlightText(part, `${segKey}-m-${pIdx}`)}
+        </React.Fragment>
+      )
+    })
+  }
+
   const renderSegments = (segments: EntitySegment[], keyPrefix: string): React.ReactNode[] => {
     return segments.map((seg, idx) => {
       const segKey = `${keyPrefix}-${seg.start}-${seg.end}-${idx}`
-      let node: React.ReactNode = highlightText(seg.text, segKey)
+      const hasInlineEntities = seg.entities.length > 0
+      let node: React.ReactNode = hasInlineEntities
+        ? highlightText(seg.text, segKey)
+        : renderMathAwareText(seg.text, segKey)
+
+      // 0. Inline Math Entity
+      const mathEnt = seg.entities.find((e) => e.type === 'math' || e.type === 'textMath')
+      if (mathEnt) {
+        return <RichBlockMathematicalExpression key={segKey} source={seg.text} displayMode={false} />
+      }
 
       // 1. Custom Emoji
       const customEmojiEnt = seg.entities.find((e) => e.type === 'custom_emoji' && e.documentId)
@@ -1418,8 +1532,32 @@ export const PageBlockRenderer: React.FC<{
         </div>
       )
     }
-    default:
+    default: {
+      const rawBlock = block as unknown as {
+        type?: string
+        _?: string
+        source?: string
+        text?: string
+        displayMode?: boolean
+      }
+      const kind = rawBlock?._ || rawBlock?.type
+      if (
+        kind === 'math' ||
+        kind === 'mathematical_expression' ||
+        kind === 'RichBlockMathematicalExpression' ||
+        kind === 'pageBlockMath'
+      ) {
+        const tex = String(rawBlock.source ?? rawBlock.text ?? '')
+        if (!tex.trim()) return null
+        return (
+          <RichBlockMathematicalExpression
+            source={tex}
+            displayMode={rawBlock.displayMode !== false}
+          />
+        )
+      }
       return null
+    }
   }
 }
 
@@ -1438,25 +1576,26 @@ export const HtmlWidgetRenderer: React.FC<{
 }> = ({ accountId, peerId, msgId, widgetId, html, publicData, height = 220 }) => {
   const [liveData, setLiveData] = useState<string>(publicData || '')
   const [queryResult, setQueryResult] = useState<string | null>(null)
+  const [sandboxNotice, setSandboxNotice] = useState<string | null>(null)
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
 
-  const srcDoc = useMemo(() => {
-    const safeInitialData = JSON.stringify(liveData || '')
-    return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{margin:0;padding:8px;font-family:system-ui,sans-serif;background:transparent;color:#e5e7eb;}</style><script>
-      window.Telegram = {
-        WebApp: {
-          initData: ${safeInitialData},
-          sendData: function(data) {
-            window.parent.postMessage({ type: 'guidegram_widget_query', data: String(data) }, '*');
-          }
-        }
-      };
-    </script></head><body>${html}</body></html>`
-  }, [html, liveData])
+  const sandboxed = useMemo(
+    () => buildWidgetSrcDoc({ html, publicData: liveData }),
+    [html, liveData]
+  )
 
   useEffect(() => {
+    setSandboxNotice(null)
     const onMsg = async (ev: MessageEvent) => {
       if (ev.source !== iframeRef.current?.contentWindow) return
+      if (ev.data?.type === 'guidegram_widget_timeout') {
+        setSandboxNotice(`Widget script timed out after ${ev.data.timeoutMs || 1500}ms`)
+        return
+      }
+      if (ev.data?.type === 'guidegram_widget_error') {
+        setSandboxNotice(String(ev.data.message || 'Widget runtime error'))
+        return
+      }
       if (ev.data?.type === 'guidegram_widget_query' && peerId && msgId) {
         try {
           const res = await (window as any).guidegram?.messagesGetBotWidgetQueryAnswerRaw?.(accountId, {
@@ -1472,7 +1611,7 @@ export const HtmlWidgetRenderer: React.FC<{
     }
     window.addEventListener('message', onMsg)
     return () => window.removeEventListener('message', onMsg)
-  }, [accountId, peerId, msgId])
+  }, [accountId, peerId, msgId, html])
 
   const handleRefreshPublicData = async () => {
     if (!peerId || !msgId) return
@@ -1498,13 +1637,24 @@ export const HtmlWidgetRenderer: React.FC<{
           </button>
         )}
       </div>
-      <iframe
-        ref={iframeRef}
-        title={`telegram-widget-${msgId || 'inline'}`}
-        sandbox="allow-scripts"
-        srcDoc={srcDoc}
-        style={{ width: '100%', height: `${Math.min(600, Math.max(80, height))}px`, border: 'none' }}
-      />
+      {sandboxed.ok ? (
+        <iframe
+          ref={iframeRef}
+          title={`telegram-widget-${msgId || 'inline'}`}
+          sandbox={WIDGET_SANDBOX_ATTR}
+          srcDoc={sandboxed.srcDoc}
+          style={{ width: '100%', height: `${Math.min(600, Math.max(80, height))}px`, border: 'none' }}
+        />
+      ) : (
+        <div className="px-3 py-4 text-xs text-amber-300 bg-amber-950/30 border-t border-amber-500/20">
+          Widget blocked by security sandbox: {sandboxed.reason || 'Unsafe payload'}
+        </div>
+      )}
+      {sandboxNotice && (
+        <div className="px-3 py-1 text-[10px] text-amber-300 bg-amber-950/30 border-t border-white/5 font-mono truncate">
+          {sandboxNotice}
+        </div>
+      )}
       {queryResult && (
         <div className="px-3 py-1.5 text-[10px] text-cyan-300 bg-cyan-950/30 border-t border-white/5 font-mono truncate">
           {queryResult}
@@ -1552,15 +1702,49 @@ export const RichMessageRenderer: React.FC<RichMessageRendererProps> = ({
   const [translatingRich, setTranslatingRich] = useState(false)
   const [translateError, setTranslateError] = useState<string | null>(null)
 
-  // Parse rich message payload
+  // Parse rich message payload (preserving mathematical expression blocks if pageBlocks omits them)
   const parsedRich = useMemo(() => {
     const targetRich = translatedRich || rich || message?.richMessage
     if (!targetRich) return null
-    return parseRichMessage(targetRich)
+    const parsed = parseRichMessage(targetRich)
+    const rawBlocks = (targetRich as { blocks?: unknown[] })?.blocks
+    if (Array.isArray(rawBlocks)) {
+      const hasMathBlock = rawBlocks.some((b: any) => {
+        const kind = b?._ || b?.type
+        return (
+          kind === 'math' ||
+          kind === 'mathematical_expression' ||
+          kind === 'RichBlockMathematicalExpression' ||
+          kind === 'pageBlockMath'
+        )
+      })
+      if (hasMathBlock) {
+        const mergedBlocks = rawBlocks
+          .map((b: any) => {
+            const kind = b?._ || b?.type
+            if (
+              kind === 'math' ||
+              kind === 'mathematical_expression' ||
+              kind === 'RichBlockMathematicalExpression' ||
+              kind === 'pageBlockMath'
+            ) {
+              return {
+                type: 'math',
+                source: String(b.source ?? b.text ?? ''),
+                displayMode: b.displayMode !== false,
+              } as unknown as ParsedPageBlock
+            }
+            return parseRichMessage({ blocks: [b] }).blocks[0] ?? null
+          })
+          .filter(Boolean) as ParsedPageBlock[]
+        return { ...parsed, blocks: mergedBlocks }
+      }
+    }
+    return parsed
   }, [translatedRich, rich, message?.richMessage])
 
   const globalRtl = isRtl ?? parsedRich?.rtl ?? (effectiveText ? detectTextDirection(effectiveText) === 'rtl' : false)
-  const rawWidget = (message as any)?.widget || (message as any)?.media?.widget
+  const rawWidget = message?.widget || (message as any)?.media?.widget
 
   // 1. If rich message with blocks is present, render blocks container
   if (parsedRich && parsedRich.blocks && parsedRich.blocks.length > 0) {
@@ -1580,9 +1764,9 @@ export const RichMessageRenderer: React.FC<RichMessageRendererProps> = ({
         {rawWidget?.html && (
           <HtmlWidgetRenderer
             accountId={effectiveAccountId}
-            peerId={String((message as any)?.chatId || '')}
-            msgId={Number((message as any)?.id || 0)}
-            widgetId={rawWidget.id}
+            peerId={String(message?.chatId || '')}
+            msgId={Number(message?.id || 0)}
+            widgetId={rawWidget.widgetId ?? rawWidget.id}
             html={rawWidget.html}
             publicData={rawWidget.publicData}
             height={rawWidget.height}
@@ -1644,9 +1828,9 @@ export const RichMessageRenderer: React.FC<RichMessageRendererProps> = ({
     return (
       <HtmlWidgetRenderer
         accountId={effectiveAccountId}
-        peerId={String((message as any)?.chatId || '')}
-        msgId={Number((message as any)?.id || 0)}
-        widgetId={rawWidget.id}
+        peerId={String(message?.chatId || '')}
+        msgId={Number(message?.id || 0)}
+        widgetId={rawWidget.widgetId ?? rawWidget.id}
         html={rawWidget.html}
         publicData={rawWidget.publicData}
         height={rawWidget.height}

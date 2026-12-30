@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { Bookmark } from 'lucide-react'
 
-interface AvatarProps {
+export interface AvatarProps {
   peerId?: string
   accountId?: string
   title?: string
@@ -12,8 +12,52 @@ interface AvatarProps {
   isForum?: boolean
   isSavedMessages?: boolean
   shape?: 'circle' | 'squircle' | 'droplet'
+  pauseAnimated?: boolean
   className?: string
-  onClick?: (e: React.MouseEvent<HTMLDivElement | HTMLImageElement>) => void
+  onClick?: (e: React.MouseEvent<HTMLDivElement | HTMLImageElement | HTMLVideoElement | HTMLCanvasElement>) => void
+}
+
+const pauseAnimatedSubscribers = new Set<(paused: boolean) => void>()
+let pauseAnimatedListenerAttached = false
+
+function readPauseAnimatedAvatars(): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    return window.localStorage.getItem('guidegram_pause_animated_avatars') === '1'
+  } catch {
+    return false
+  }
+}
+
+function subscribePauseAnimatedAvatars(cb: (paused: boolean) => void): () => void {
+  if (!pauseAnimatedListenerAttached && typeof window !== 'undefined') {
+    pauseAnimatedListenerAttached = true
+    window.addEventListener('guidegram:power-usage-changed', (ev: Event) => {
+      const detail = (ev as CustomEvent<{ pauseAnimatedAvatars?: boolean }>).detail
+      const next = typeof detail?.pauseAnimatedAvatars === 'boolean' ? detail.pauseAnimatedAvatars : readPauseAnimatedAvatars()
+      for (const fn of pauseAnimatedSubscribers) fn(next)
+    })
+    window.addEventListener('storage', (ev: StorageEvent) => {
+      if (ev.key === 'guidegram_pause_animated_avatars') {
+        const next = ev.newValue === '1'
+        for (const fn of pauseAnimatedSubscribers) fn(next)
+      }
+    })
+  }
+  pauseAnimatedSubscribers.add(cb)
+  return () => {
+    pauseAnimatedSubscribers.delete(cb)
+  }
+}
+
+function isVideoAvatarUrl(url: string | null): boolean {
+  if (!url) return false
+  return /^data:video\//i.test(url) || /\.(mp4|webm)(?:[?#]|$)/i.test(url)
+}
+
+function isAnimatedGifUrl(url: string | null): boolean {
+  if (!url) return false
+  return /^data:image\/gif/i.test(url) || /\.gif(?:[?#]|$)/i.test(url)
 }
 
 // In-memory module cache to avoid refetching avatars across renders (only holds crystal-clear HD photos)
@@ -212,6 +256,7 @@ export const Avatar: React.FC<AvatarProps> = ({
   isForum,
   isSavedMessages,
   shape,
+  pauseAnimated,
   className = '',
   onClick,
 }) => {
@@ -243,6 +288,17 @@ export const Avatar: React.FC<AvatarProps> = ({
 
   const [currentUrl, setCurrentUrl] = useState<string | null>(effectiveUrl)
   const [hasError, setHasError] = useState(false)
+  const [storedPauseAnimated, setStoredPauseAnimated] = useState<boolean>(() => readPauseAnimatedAvatars())
+  const [frozenGifReady, setFrozenGifReady] = useState(false)
+  const videoAvatarRef = useRef<HTMLVideoElement | null>(null)
+  const gifCanvasRef = useRef<HTMLCanvasElement | null>(null)
+
+  useEffect(() => {
+    if (typeof pauseAnimated === 'boolean') return
+    return subscribePauseAnimatedAvatars(setStoredPauseAnimated)
+  }, [pauseAnimated])
+
+  const isAnimatedPaused = typeof pauseAnimated === 'boolean' ? pauseAnimated : storedPauseAnimated
 
   // React state synchronization for prop updates
   const [prevAvatarUrlProp, setPrevAvatarUrlProp] = useState<string | undefined>(avatarUrl)
@@ -270,7 +326,20 @@ export const Avatar: React.FC<AvatarProps> = ({
   useEffect(() => {
     setCurrentUrl(effectiveUrl)
     setHasError(false)
+    setFrozenGifReady(false)
   }, [effectiveUrl])
+
+  useEffect(() => {
+    const vid = videoAvatarRef.current
+    if (!vid) return
+    if (isAnimatedPaused) {
+      try {
+        vid.pause()
+      } catch {}
+    } else {
+      vid.play().catch(() => {})
+    }
+  }, [isAnimatedPaused, currentUrl])
 
   // Lazy fetch full photo through bounded concurrency queue + scroll-idle deferral
   useEffect(() => {
@@ -365,15 +434,80 @@ export const Avatar: React.FC<AvatarProps> = ({
     !currentUrl.endsWith('base64,')
 
   if (isValidUrl && !hasError) {
+    if (isVideoAvatarUrl(currentUrl)) {
+      return (
+        <video
+          ref={videoAvatarRef}
+          src={currentUrl!}
+          autoPlay={!isAnimatedPaused}
+          loop={!isAnimatedPaused}
+          muted
+          playsInline
+          preload="metadata"
+          data-animated-paused={isAnimatedPaused ? 'true' : 'false'}
+          onLoadedData={(e) => {
+            if (isAnimatedPaused) {
+              try {
+                e.currentTarget.pause()
+              } catch {}
+            }
+          }}
+          onClick={onClick}
+          onError={() => setHasError(true)}
+          className={`${dimensionClasses} ${shapeClasses} object-cover shrink-0 select-none ${isAnimatedPaused ? 'animate-none' : ''} ${cursorClass} ${className}`}
+        />
+      )
+    }
+
+    if (isAnimatedPaused && isAnimatedGifUrl(currentUrl)) {
+      return (
+        <>
+          <canvas
+            ref={gifCanvasRef}
+            data-animated-paused="true"
+            onClick={onClick}
+            className={`${dimensionClasses} ${shapeClasses} object-cover shrink-0 select-none ${frozenGifReady ? '' : 'hidden'} ${cursorClass} ${className}`}
+          />
+          <img
+            src={currentUrl!}
+            alt=""
+            decoding="async"
+            loading="lazy"
+            data-animated-paused="true"
+            onClick={onClick}
+            onError={() => setHasError(true)}
+            onLoad={(e) => {
+              const img = e.currentTarget
+              const canvas = gifCanvasRef.current
+              if (!canvas) return
+              try {
+                canvas.width = img.naturalWidth || 64
+                canvas.height = img.naturalHeight || 64
+                const ctx = canvas.getContext('2d')
+                if (ctx) {
+                  ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+                  setFrozenGifReady(true)
+                }
+              } catch {
+                // Keep static fallback if canvas cannot read cross-origin pixels
+              }
+            }}
+            className={`${dimensionClasses} ${shapeClasses} object-cover shrink-0 select-none animate-none ${frozenGifReady ? 'hidden' : ''} ${cursorClass} ${className}`}
+          />
+        </>
+      )
+    }
+
     return (
       <img
         src={currentUrl!}
         alt=""
         decoding="async"
         loading="lazy"
+        data-animated-paused={isAnimatedPaused ? 'true' : 'false'}
         onClick={onClick}
         onError={() => setHasError(true)}
-        className={`${dimensionClasses} ${shapeClasses} object-cover shrink-0 select-none ${cursorClass} ${className}`}
+        className={`${dimensionClasses} ${shapeClasses} object-cover shrink-0 select-none ${isAnimatedPaused ? 'animate-none' : ''} ${cursorClass} ${className}`}
       />
     )
   }

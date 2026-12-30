@@ -4,6 +4,7 @@ import { AutoDownloadConfig, ChatDetails, DialogItem, MessageItem, MessageReacti
 import { useI18n } from '../../i18n'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { Avatar } from '../Avatar'
+import type { ChatStyleMode } from '../settings/types'
 import { buildMessageContextMenuState } from './chatContextMenuBuilder'
 import { extractFirstUrl, getSenderAdminTitle, getSenderRole } from './chatDateHelpers'
 import { ChatContextMenuState } from './chatTypes'
@@ -17,6 +18,39 @@ import { MessageMediaRenderer } from './MessageMediaRenderer'
 import { MessageReplyQuote } from './MessageReplyQuote'
 import { getTelegramPeerColorClass } from './peerColors'
 import { RichMessageRenderer } from './RichMessageRenderer'
+
+const chatStyleSubscribers = new Set<(mode: ChatStyleMode) => void>()
+let chatStyleListenerAttached = false
+
+function readStoredChatStyle(): ChatStyleMode {
+  if (typeof window === 'undefined') return 'bubbles'
+  try {
+    return window.localStorage.getItem('guidegram_chat_style') === 'plain' ? 'plain' : 'bubbles'
+  } catch {
+    return 'bubbles'
+  }
+}
+
+function subscribeChatStyle(cb: (mode: ChatStyleMode) => void): () => void {
+  if (!chatStyleListenerAttached && typeof window !== 'undefined') {
+    chatStyleListenerAttached = true
+    window.addEventListener('guidegram:chat-style-changed', (ev: Event) => {
+      const detail = (ev as CustomEvent<ChatStyleMode>).detail
+      const nextMode: ChatStyleMode = detail === 'plain' ? 'plain' : 'bubbles'
+      for (const fn of chatStyleSubscribers) fn(nextMode)
+    })
+    window.addEventListener('storage', (ev: StorageEvent) => {
+      if (ev.key === 'guidegram_chat_style') {
+        const nextMode: ChatStyleMode = ev.newValue === 'plain' ? 'plain' : 'bubbles'
+        for (const fn of chatStyleSubscribers) fn(nextMode)
+      }
+    })
+  }
+  chatStyleSubscribers.add(cb)
+  return () => {
+    chatStyleSubscribers.delete(cb)
+  }
+}
 
 export interface MessageBubbleProps {
   msg: MessageItem
@@ -34,6 +68,7 @@ export interface MessageBubbleProps {
   chatFontSize: number
   bubbleRadius: number
   bubblePadding: number
+  chatStyle?: ChatStyleMode
   searchQuery: string
   savedSearchQuery: string
   activeTopicId: number | null
@@ -108,6 +143,15 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo((p) => {
   const { t } = useI18n()
   const { msg, chat, isSelected, isSelectionMode } = p
   const [isHovered, setIsHovered] = React.useState(false)
+  const [storedChatStyle, setStoredChatStyle] = React.useState<ChatStyleMode>(() => readStoredChatStyle())
+
+  React.useEffect(() => {
+    if (p.chatStyle) return
+    return subscribeChatStyle(setStoredChatStyle)
+  }, [p.chatStyle])
+
+  const effectiveChatStyle: ChatStyleMode = p.chatStyle ?? storedChatStyle
+  const isPlainStyle = effectiveChatStyle === 'plain'
 
   const adminTitle = getSenderAdminTitle(msg, p.chatDetails)
   const effectiveRx = p.reactionOverrides[msg.id] ?? msg.reactions ?? []
@@ -173,7 +217,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo((p) => {
         if (target?.closest('.message-bubble-text, pre, code, blockquote, button, a, input, textarea, [role="button"]') || (window.getSelection()?.toString().trim().length ?? 0) > 0) return
         e.stopPropagation(); p.onReply(msg)
       }}
-      className={`flex flex-col group transition-colors select-text message-bubble-container ${chat.isChannel && !chat.isGroup ? 'items-center' : msg.isOutgoing ? 'items-end' : 'items-start'}`}
+      data-chat-style={effectiveChatStyle}
+      className={`flex flex-col group transition-colors select-text message-bubble-container ${chat.isChannel && !chat.isGroup ? 'items-center' : msg.isOutgoing ? 'items-end' : 'items-start'} ${isPlainStyle && isSelected ? 'bg-primary-500/10 rounded-xl' : ''}`}
     >
       <div
         className={`relative flex items-end gap-1.5 ${
@@ -205,8 +250,20 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo((p) => {
 
         <div className="flex flex-col min-w-0 max-w-full w-fit">
           <div
-            className={`transition-colors bubble-haptic-spring ${msg.isSticker || msg.mediaType === 'sticker' ? 'bg-transparent p-0' : `text-xs shadow-sm min-w-[76px] sm:min-w-[84px] break-words ${msg.isOutgoing ? 'bg-primary-600 text-white rounded-br-sm' : 'bg-dark-800 text-gray-200 border border-white/5 rounded-bl-sm'} ${msg.isDeletedLocally ? 'ring-1 ring-rose-500/50 border-rose-500/30' : ''}`} ${isSelected ? 'ring-2 ring-primary-400' : ''}`}
-            style={msg.isSticker || msg.mediaType === 'sticker' ? undefined : { fontSize: `${p.chatFontSize}px`, borderRadius: `${p.bubbleRadius}px`, padding: `${p.bubblePadding}px ${Math.round(p.bubblePadding * 1.4)}px` }}
+            className={`transition-colors bubble-haptic-spring ${
+              msg.isSticker || msg.mediaType === 'sticker'
+                ? 'bg-transparent p-0'
+                : isPlainStyle
+                ? `text-xs min-w-[76px] sm:min-w-[84px] break-words bg-transparent border-0 shadow-none rounded-none ${msg.isOutgoing ? 'text-gray-100' : 'text-gray-200'} ${msg.isDeletedLocally ? 'ring-1 ring-rose-500/50 rounded-xl' : ''}`
+                : `text-xs shadow-sm min-w-[76px] sm:min-w-[84px] break-words ${msg.isOutgoing ? 'bg-primary-600 text-white rounded-br-sm' : 'bg-dark-800 text-gray-200 border border-white/5 rounded-bl-sm'} ${msg.isDeletedLocally ? 'ring-1 ring-rose-500/50 border-rose-500/30' : ''}`
+            } ${isSelected ? (isPlainStyle ? 'ring-1 ring-primary-400/70 rounded-xl' : 'ring-2 ring-primary-400') : ''}`}
+            style={
+              msg.isSticker || msg.mediaType === 'sticker'
+                ? undefined
+                : isPlainStyle
+                ? { fontSize: `${p.chatFontSize}px`, padding: '2px 6px' }
+                : { fontSize: `${p.chatFontSize}px`, borderRadius: `${p.bubbleRadius}px`, padding: `${p.bubblePadding}px ${Math.round(p.bubblePadding * 1.4)}px` }
+            }
           >
             {!msg.isOutgoing && chat.isGroup && msg.senderName && (
               <div className="flex items-center gap-1.5 mb-1 flex-wrap">
@@ -342,6 +399,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo((p) => {
     prev.chatFontSize === next.chatFontSize &&
     prev.bubbleRadius === next.bubbleRadius &&
     prev.bubblePadding === next.bubblePadding &&
+    prev.chatStyle === next.chatStyle &&
     prev.searchQuery === next.searchQuery &&
     prev.savedSearchQuery === next.savedSearchQuery &&
     prev.activeTopicId === next.activeTopicId &&

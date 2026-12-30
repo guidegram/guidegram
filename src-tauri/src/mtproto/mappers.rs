@@ -1,9 +1,11 @@
 use crate::models::{
-    CloudFolderItem, DialogItem, DraftItem, ForwardInfo, MessageEntityItem, MessageItem,
-    MessageReactionItem, PollItem, PollOptionItem, ReplyInfo, ServiceActionData, UserStatusInfo,
+    BotFullInfo, CloudFolderItem, DialogItem, DraftItem, ForwardInfo, MessageEntityItem,
+    MessageItem, MessageReactionItem, MessageWidgetPayload, PollItem, PollOptionItem, ReplyInfo,
+    ServiceActionData, UserStatusInfo,
 };
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
+use flate2::read::GzDecoder;
 use grammers_session::types::{ChannelKind, PeerAuth, PeerId, PeerInfo};
 use grammers_tl_types as tl;
 use guidegram_core::media_waveform::{
@@ -11,6 +13,7 @@ use guidegram_core::media_waveform::{
 };
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
+use std::io::Read;
 
 const STRIPPED_JPEG_HEADER: [u8; 623] = [
     0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00,
@@ -1137,6 +1140,159 @@ struct ParsedMediaFields {
     paid_media_stars: Option<i64>,
     paid_media_count: Option<i32>,
     web_page: Option<Value>,
+    widget: Option<MessageWidgetPayload>,
+}
+
+const MAX_WIDGET_HTML_BYTES: usize = 512 * 1024;
+
+pub fn decode_widget_payload_html(payload: &[u8]) -> String {
+    if payload.is_empty() {
+        return String::new();
+    }
+    // Telegram widget payloads may arrive raw UTF-8 or gzip-compressed
+    if payload.len() >= 2 && payload[0] == 0x1f && payload[1] == 0x8b {
+        let mut decoder = GzDecoder::new(payload).take((MAX_WIDGET_HTML_BYTES + 1) as u64);
+        let mut decompressed = Vec::new();
+        if decoder.read_to_end(&mut decompressed).is_ok() {
+            if decompressed.len() > MAX_WIDGET_HTML_BYTES {
+                decompressed.truncate(MAX_WIDGET_HTML_BYTES);
+            }
+            return String::from_utf8_lossy(&decompressed).into_owned();
+        }
+    }
+    let slice = if payload.len() > MAX_WIDGET_HTML_BYTES {
+        &payload[..MAX_WIDGET_HTML_BYTES]
+    } else {
+        payload
+    };
+    String::from_utf8_lossy(slice).into_owned()
+}
+
+pub fn map_tl_message_widget(w: &tl::types::MessageMediaWidget) -> MessageWidgetPayload {
+    let widget_id = w.widget_id.map(|id| id.to_string());
+    MessageWidgetPayload {
+        id: widget_id.clone(),
+        widget_id,
+        html: decode_widget_payload_html(&w.payload),
+        public_data: w.public_data.clone(),
+        public_data_hash: w.public_data_hash.map(|h| h.to_string()),
+        chat_data: w.chat_data.clone(),
+        width: Some(w.width),
+        height: Some(w.height),
+        can_query: Some(w.can_query),
+        background_query: Some(w.background_query),
+        is_copy: Some(w.is_copy),
+    }
+}
+
+pub fn map_tl_bot_profile_widget(w: &tl::types::BotProfileWidget) -> MessageWidgetPayload {
+    MessageWidgetPayload {
+        id: None,
+        widget_id: None,
+        html: decode_widget_payload_html(&w.payload),
+        public_data: w.public_data.clone(),
+        public_data_hash: w.public_data_hash.map(|h| h.to_string()),
+        chat_data: w.chat_data.clone(),
+        width: None,
+        height: None,
+        can_query: Some(w.can_query),
+        background_query: Some(w.background_query),
+        is_copy: None,
+    }
+}
+
+pub fn map_user_bot_forum_sidebar(user: &tl::types::User) -> bool {
+    user.bot && user.bot_forum_sidebar
+}
+
+pub fn map_bot_full_info(
+    user_opt: Option<&tl::types::User>,
+    full_opt: Option<&tl::types::UserFull>,
+    bot_info_opt: Option<&tl::types::bots::BotInfo>,
+) -> BotFullInfo {
+    let has_topic_sidebar = user_opt.is_some_and(map_user_bot_forum_sidebar);
+    let user_id = user_opt
+        .map(|u| u.id.to_string())
+        .or_else(|| full_opt.map(|f| f.id.to_string()));
+    let name = bot_info_opt
+        .map(|bi| bi.name.clone())
+        .filter(|s| !s.is_empty())
+        .or_else(|| user_opt.map(format_user_name))
+        .unwrap_or_default();
+    let about = bot_info_opt
+        .map(|bi| bi.about.clone())
+        .filter(|s| !s.is_empty())
+        .or_else(|| full_opt.and_then(|f| f.about.clone()))
+        .unwrap_or_default();
+    let description = bot_info_opt
+        .map(|bi| bi.description.clone())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            full_opt.and_then(|f| {
+                f.bot_info.as_ref().and_then(|bi| {
+                    let tl::enums::BotInfo::Info(info) = bi;
+                    info.description.clone()
+                })
+            })
+        })
+        .unwrap_or_default();
+
+    let commands = full_opt.and_then(|f| {
+        f.bot_info.as_ref().and_then(|bi| {
+            let tl::enums::BotInfo::Info(info) = bi;
+            info.commands.as_ref().map(|cmds| {
+                cmds.iter()
+                    .map(|tl::enums::BotCommand::Command(c)| {
+                        json!({
+                            "command": c.command,
+                            "description": c.description,
+                        })
+                    })
+                    .collect()
+            })
+        })
+    });
+
+    let menu_button = full_opt.and_then(|f| {
+        f.bot_info.as_ref().and_then(|bi| {
+            let tl::enums::BotInfo::Info(info) = bi;
+            info.menu_button.as_ref().map(|mb| match mb {
+                tl::enums::BotMenuButton::Commands => {
+                    json!({ "type": "commands", "text": "Commands" })
+                }
+                tl::enums::BotMenuButton::Button(b) => json!({
+                    "type": "web_app",
+                    "text": b.text,
+                    "url": b.url,
+                }),
+                tl::enums::BotMenuButton::Default => json!({ "type": "default" }),
+            })
+        })
+    });
+
+    let profile_widget = full_opt.and_then(|f| {
+        f.bot_profile_widget.as_ref().map(|pw| {
+            let tl::enums::BotProfileWidget::Widget(w) = pw;
+            map_tl_bot_profile_widget(w)
+        })
+    });
+
+    BotFullInfo {
+        user_id,
+        name,
+        about,
+        description,
+        has_topic_sidebar,
+        bot_forum_sidebar: has_topic_sidebar,
+        bot_forum_view: user_opt.map(|u| u.bot_forum_view),
+        bot_forum_can_manage_topics: user_opt.map(|u| u.bot_forum_can_manage_topics),
+        can_manage_bots: user_opt.map(|u| u.bot_can_manage_bots),
+        bot_guestchat: user_opt.map(|u| u.bot_guestchat),
+        bot_guard: user_opt.map(|u| u.bot_guard),
+        commands,
+        menu_button,
+        profile_widget,
+    }
 }
 
 fn extract_media_fields(media: Option<&tl::enums::MessageMedia>, msg_id: i32) -> ParsedMediaFields {
@@ -1361,6 +1517,30 @@ fn extract_media_fields(media: Option<&tl::enums::MessageMedia>, msg_id: i32) ->
             meta.insert("id".to_string(), Value::from(s.id));
             meta.insert("viaMention".to_string(), Value::Bool(s.via_mention));
             out.media_meta = Some(meta);
+        }
+        tl::enums::MessageMedia::Widget(w) => {
+            out.media_type = Some("widget".to_string());
+            if w.width > 0 {
+                out.media_width = Some(w.width as u32);
+            }
+            if w.height > 0 {
+                out.media_height = Some(w.height as u32);
+            }
+            let mapped = map_tl_message_widget(w);
+            let mut meta = HashMap::new();
+            if let Some(ref wid) = mapped.widget_id {
+                meta.insert("widgetId".to_string(), Value::String(wid.clone()));
+            }
+            if let Some(ref pd) = mapped.public_data {
+                meta.insert("publicData".to_string(), Value::String(pd.clone()));
+            }
+            meta.insert("canQuery".to_string(), Value::Bool(w.can_query));
+            meta.insert("backgroundQuery".to_string(), Value::Bool(w.background_query));
+            meta.insert("isCopy".to_string(), Value::Bool(w.is_copy));
+            meta.insert("width".to_string(), Value::from(w.width));
+            meta.insert("height".to_string(), Value::from(w.height));
+            out.media_meta = Some(meta);
+            out.widget = Some(mapped);
         }
         _ => {}
     }
@@ -1647,6 +1827,7 @@ pub fn map_tl_message_to_item(
                 sender_color,
                 sender_is_premium,
                 reply_markup,
+                widget: media_fields.widget,
                 edit_date: m.edit_date.map(|d| d as i64),
                 ..Default::default()
             })
@@ -1697,6 +1878,8 @@ pub fn map_tl_dialog_to_item(
     let mut custom_emoji_status_id = None;
     let mut is_premium = None;
     let mut is_forum = None;
+    let mut bot_forum_sidebar = None;
+    let mut has_topic_sidebar = None;
     let mut is_monoforum = None;
     let mut linked_monoforum_id = None;
     let mut broadcast_messages_allowed = None;
@@ -1710,6 +1893,10 @@ pub fn map_tl_dialog_to_item(
             if let Some(user) = lookup.users.get(&u.user_id) {
                 is_self = is_self || user.is_self;
                 is_bot = user.bot;
+                if user.bot {
+                    bot_forum_sidebar = Some(user.bot_forum_sidebar);
+                    has_topic_sidebar = Some(user.bot_forum_sidebar);
+                }
                 title = format_user_name(user);
                 username = user.username.clone();
                 access_hash = user.access_hash.map(|h| h.to_string());
@@ -1919,6 +2106,8 @@ pub fn map_tl_dialog_to_item(
         custom_emoji_status_id,
         is_premium,
         is_forum,
+        bot_forum_sidebar,
+        has_topic_sidebar,
         is_monoforum,
         linked_monoforum_id,
         broadcast_messages_allowed,
@@ -2548,5 +2737,107 @@ mod tests {
             url: None,
         });
         assert!(map_web_page_preview(&empty_wp).is_none());
+    }
+
+    #[test]
+    fn test_map_message_media_widget_utf8_and_gzip() {
+        use flate2::write::GzEncoder;
+        use flate2::Compression;
+        use std::io::Write;
+
+        let raw_html = "<div>Hello Widget</div>";
+        let widget = tl::enums::MessageMedia::Widget(tl::types::MessageMediaWidget {
+            is_copy: false,
+            can_query: true,
+            background_query: false,
+            width: 320,
+            height: 200,
+            payload: raw_html.as_bytes().to_vec(),
+            public_data: Some("{\"count\":42}".to_string()),
+            public_data_hash: Some(123456),
+            chat_data: Some("{\"theme\":\"dark\"}".to_string()),
+            widget_id: Some(987654321),
+        });
+
+        let parsed = extract_media_fields(Some(&widget), 77);
+        assert_eq!(parsed.media_type.as_deref(), Some("widget"));
+        assert_eq!(parsed.media_width, Some(320));
+        assert_eq!(parsed.media_height, Some(200));
+        let mapped = parsed.widget.expect("mapped widget");
+        assert_eq!(mapped.html, raw_html);
+        assert_eq!(mapped.public_data.as_deref(), Some("{\"count\":42}"));
+        assert_eq!(mapped.widget_id.as_deref(), Some("987654321"));
+        assert_eq!(mapped.id.as_deref(), Some("987654321"));
+        assert_eq!(mapped.can_query, Some(true));
+
+        let mut gz = GzEncoder::new(Vec::new(), Compression::default());
+        gz.write_all(b"<span>Gzipped Widget</span>").unwrap();
+        let gz_bytes = gz.finish().unwrap();
+        assert_eq!(decode_widget_payload_html(&gz_bytes), "<span>Gzipped Widget</span>");
+    }
+
+    #[test]
+    fn test_map_bot_full_info_topic_sidebar() {
+        let bot_user = tl::types::User {
+            is_self: false,
+            contact: false,
+            mutual_contact: false,
+            deleted: false,
+            bot: true,
+            bot_chat_history: false,
+            bot_nochats: false,
+            verified: true,
+            restricted: false,
+            min: false,
+            bot_inline_geo: false,
+            support: false,
+            scam: false,
+            apply_min_photo: false,
+            fake: false,
+            bot_attach_menu: false,
+            premium: false,
+            attach_menu_enabled: false,
+            bot_can_edit: false,
+            close_friend: false,
+            stories_hidden: false,
+            stories_unavailable: false,
+            contact_require_premium: false,
+            bot_business: false,
+            bot_has_main_app: false,
+            bot_forum_view: true,
+            bot_forum_can_manage_topics: true,
+            bot_can_manage_bots: false,
+            bot_guestchat: false,
+            bot_guard: false,
+            bot_forum_sidebar: true,
+            id: 424242,
+            access_hash: Some(999),
+            first_name: Some("TopicBot".to_string()),
+            last_name: None,
+            username: Some("topic_bot".to_string()),
+            phone: None,
+            photo: None,
+            status: None,
+            bot_info_version: Some(1),
+            restriction_reason: None,
+            bot_inline_placeholder: None,
+            lang_code: None,
+            emoji_status: None,
+            usernames: None,
+            stories_max_id: None,
+            color: None,
+            profile_color: None,
+            bot_active_users: None,
+            bot_verification_icon: None,
+            send_paid_messages_stars: None,
+            linked_community_id: None,
+        };
+
+        assert!(map_user_bot_forum_sidebar(&bot_user));
+        let full_info = map_bot_full_info(Some(&bot_user), None, None);
+        assert!(full_info.has_topic_sidebar);
+        assert!(full_info.bot_forum_sidebar);
+        assert_eq!(full_info.bot_forum_view, Some(true));
+        assert_eq!(full_info.bot_forum_can_manage_topics, Some(true));
     }
 }

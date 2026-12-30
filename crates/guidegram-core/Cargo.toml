@@ -1,6 +1,6 @@
 [package]
 name = "guidegram-core"
-version = "3.0.0-rc.5"
+version = "3.0.0-rc.6"
 edition = "2021"
 license = "UNLICENSED"
 
@@ -24,6 +24,7 @@ pbkdf2 = { version = "0.13.0", features = ["hmac"] }
 hmac = { version = "0.13.0", features = ["zeroize"] }
 sha2 = { version = "0.11.3", features = ["zeroize"] }
 sha1 = { version = "0.11.0", features = ["zeroize"] }
+ring = "0.17"
 zeroize = { version = "1.8", features = ["derive"] }
 getrandom = "0.3"
 

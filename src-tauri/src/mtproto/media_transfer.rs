@@ -1190,6 +1190,7 @@ pub async fn send_media(
                     preload_prefix_size: None,
                     video_start_ts: None,
                     video_codec: None,
+                    display_metadata: None,
                 },
             ));
         } else if media_kind == "audio" {
@@ -1285,6 +1286,8 @@ pub async fn send_media(
             effect: None,
             allow_paid_stars: None,
             suggested_post: None,
+            transcribed: false,
+            transcription_timestamps: None,
         })
         .await
         .map_err(|e| format!("messages.sendMedia failed: {e}"))?;
@@ -1637,6 +1640,8 @@ pub async fn send_saved_gif(
             effect: None,
             allow_paid_stars: None,
             suggested_post: None,
+            transcribed: false,
+            transcription_timestamps: None,
         })
         .await
         .map_err(|e| format!("sendSavedGif failed: {e}"))?;

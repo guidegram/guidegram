@@ -1,22 +1,37 @@
-# Guidegram v3.0.0-rc.5 — Native Rust & Tauri v2 Desktop, NSIS Installer & Hover/Scroll Fixes (Pre-Release)
+# Guidegram v3.0.0-rc.6 — Layer 239, Progressive Video Streaming, WASM Engines & Offline NLP (Pre-Release)
 
-> **Native Migration Pre-Release (`v3.0.0-rc.5`):** Completes the full migration from Electron/sidecar to native **Rust + Tauri v2**, ships a single Windows NSIS `Setup.exe` installer with automatic WebView2 bootstrap and legacy Electron cleanup, and eliminates main-screen chat hover delay and scroll jank.
+> **Pre-Release (`v3.0.0-rc.6`):** Brings Guidegram to full **MTProto Layer 239** parity (`926` functions, `1,832` constructors), fixes progressive video playback ([#1](https://github.com/guidegram/guidegram/issues/1)), ships native WASM rendering engines (`tmarkdown`, `libprisma`, `tmath`, `gg_detect_text_lang`), adds AI Agent + encrypted BYOK vault + hardened Bot Widgets, and adds Linux ARM64 Debian packaging.
 
 ---
 
-### What's New & Fixed in v3.0.0-rc.5
+### What's New & Fixed in v3.0.0-rc.6
 
-* **Native Rust & Tauri v2 Migration (Zero Electron / Sidecar):**
-  - Removed `electron/`, sidecar build scripts, `electron-builder.json`, `@mtcute/*`, `electron`, and legacy Node runtime paths.
-  - Migrated all 25 preload API modules and Telegram contracts to pure TypeScript under `src/platform/api/` and `src/types/telegramTypes.ts` with `1,250` native Tauri channel mappings.
-  - Retained Capacitor Android (`android/` + `capacitor.config.ts`) cleanly alongside the native desktop shell.
+* **Progressive MTProto HTTP Range Video Streaming ([#1](https://github.com/guidegram/guidegram/issues/1)):**
+  - Added `src-tauri/src/mtproto/media_stream.rs` serving `guidegram-media://stream/<account>/<chat>/<message_id>` with `HTTP 206 Partial Content` responses using 512 KB aligned MTProto `upload.getFile` chunks, a 2 MB per-response cap for instant startup, file-reference refresh retry, and a 24 MB in-memory LRU chunk cache.
+  - Updated `VideoAndAudioMediaCards.tsx` to open the player immediately using the stream URL (or local cached file when available) with a buffering indicator in `VideoPlayer.tsx`.
 
-* **Single-File Windows NSIS Installer (`Setup.exe`):**
-  - Configured Tauri v2 `webviewInstallMode: downloadBootstrapper` so Windows WebView2 is silently downloaded and installed on first run only if missing.
-  - Added Tauri v2 NSIS lifecycle hooks (`NSIS_HOOK_PREINSTALL`, `NSIS_HOOK_POSTINSTALL`, `NSIS_HOOK_PREUNINSTALL`) in `resources/installer.nsh` to stop running instances, preserve `data/` and sessions via Data Shield backup/restore, and clean up legacy Electron runtime files (`locales/`, `resources/`, `*.dll`, `*.pak`, `*.bin`, `icudtl.dat`, `LICENSES.chromium.html`).
-  - Updated GitHub Actions release workflow to build and attach the Windows NSIS `*-setup.exe` installer alongside the portable archive.
+* **MTProto Layer 239 & Vendored `grammers` `0.12.0`:**
+  - Upgraded `src-tauri/tl/api.tl` and vendored `crates/grammers-{tl-types,client,session}` (`0.12.0`) to Layer 239 (`926` functions, `1,832` constructors, `915` raw-RPC-eligible; `0` missing functions vs live `tdesktop`).
+  - Regenerated `scripts/mtprotoSchemaCompact.json` and `src/platform/ipcChannelMap.generated.ts` (`1,305` IPC channels) and added missing TS wrappers (`rawRpcApiPart9.ts`, `rawRpcApiPart10.ts`).
 
-* **Chat List Hover, Scroll & Keyboard Navigation Fixes:**
-  - Eliminated hover layout reflow and slow hover transitions in `ChatList.tsx`, switched compact custom emoji and sticker mini thumbnails to deferred canvas rendering, and removed heavy avatar SVG filters.
-  - Added a bounded `getProfilePhoto` queue (`maxConcurrent = 3`, scroll-idle deferral) and Rust-side avatar download deduplication, semaphore throttling, negative cache, and indexed lookups.
-  - Guarded continuous `ArrowDown`/`ArrowUp`/`Home`/`End` keyboard navigation inside the virtual dialog list against composer auto-focus steal.
+* **AI Agents, Encrypted BYOK Vault, Bot Widgets & Passkeys:**
+  - Added `src-tauri/src/mtproto/agent.rs` (`agent.*` + `aicompose.setChatStyle`), SQLite schema v2 `vault_repo.rs` (AES-256-GCM BYOK vault), `AiComposeTab.tsx`, `McpAgentsTab.tsx`, and MCP bridge updates.
+  - Added `MessageMedia::Widget` & `bot_forum_sidebar` mappers plus hardened `widgetSandbox.ts` (`default-src 'none'` CSP, depth/SVG `<use>` caps, `sandbox="allow-scripts"`).
+  - Wired real WebAuthn `navigator.credentials.create` passkeys in `PrivacySubModals.tsx` and `SystemToolsModal.tsx`.
+
+* **Gifts, TON Staking, Wallet, Safety & Desktop UX:**
+  - Wired `fragment.assignUsername`, on-chain Star Gifts, TON staking, Gift Crafting, pure-Rust `ton_wallet.rs` (BIP39/Ed25519/v4R2-v3R2/BOC), and conference E2E fingerprints (`secret_chat.rs`).
+  - Added 5-second deferred `undoActionQueue.ts` + `UndoToastBar.tsx`, public-to-private `@username` confirmation, multi-select chats, cross-account triage (`UnifiedInbox.tsx`), CLI flags (`cli.rs`), detached News window, `Plain` chat style, Markdown expandable quotes, topic/Takeout date-range export, call hotkeys, `pauseAnimatedAvatars`, and WebAudio pre-roll voice recorder.
+
+* **WASM Engines, Offline ASR/LID & WebRTC Calls:**
+  - Upgraded `crates/guidegram-wasm` (`tmarkdown`, `libprisma`, `tmath`, `gg_detect_text_lang`; `42.84 KB` gzipped) and added `lottieWorker.ts`.
+  - Added `asr_engine.rs` (on-demand `TinyASR` INT4 model pipeline with SHA-256 verification and consent gating), `text_lid.rs`, SQLite FTS5 `voice_transcripts_fts` (`voice_repo.rs`), `offline_nlp.rs`, AES-256-GCM `./data` backups (`backup.rs`), proxy failover telemetry, and WebView `webrtcCallEngine.ts` + MTProto `phone.*` signaling.
+
+* **Upstream Tracking & Packaging:**
+  - Added `scripts/telegram_upstream_tracker.py` (20 upstream Telegram source groups) and `scripts/telegram_tracker_mcp.mjs` (stdio JSON-RPC 2.0 MCP server) plus Linux ARM64 Debian build job in `.github/workflows/build-release.yml`.
+
+---
+
+### Notes
+- `TinyASR`/`tinylid` model weights are downloaded on demand under `./data/models/` and return `MODEL_NOT_DOWNLOADED` (`consentRequired: true`) until approved.
+- Native C++ `tgcalls`/`tg_owt` and `tde2e` remain external toolchain dependencies; operational WebView WebRTC calls and pure-Rust wallet/E2E fingerprints are included.

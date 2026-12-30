@@ -287,6 +287,7 @@ pub async fn block_user(
     client
         .invoke(&tl::functions::contacts::Block {
             my_stories_from,
+            until_date: None,
             id: input_peer,
         })
         .await

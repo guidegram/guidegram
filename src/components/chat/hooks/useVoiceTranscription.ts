@@ -33,21 +33,105 @@ export function useVoiceTranscription(
       }
       setTranscribingIds((prev) => ({ ...prev, [msgId]: true }))
       try {
+        // 1. Check cached FTS5 SQLite transcript first (works offline)
+        if (window.guidegram?.getVoiceTranscript) {
+          try {
+            const cached = await window.guidegram.getVoiceTranscript(chat.accountId, chat.id, msgId)
+            if (cached?.text) {
+              setTranscriptions((prev) => ({
+                ...prev,
+                [msgId]: { text: cached.text, isPending: false },
+              }))
+              return
+            }
+          } catch (_) {}
+        }
+
+        // 2. Try Telegram cloud transcription when online
+        let cloudText = ''
+        let cloudPending = false
+        let cloudFailed = false
         if (window.guidegram?.transcribeAudio) {
-          const res = await window.guidegram.transcribeAudio(chat.accountId, chat.id, msgId)
-          if (res?.text) {
-            setTranscriptions((prev) => ({ ...prev, [msgId]: { text: res.text, isPending: res.isPending } }))
-          } else {
-            setTranscriptions((prev) => ({ ...prev, [msgId]: { text: '', error: 'No transcription available' } }))
+          try {
+            const res = await window.guidegram.transcribeAudio(chat.accountId, chat.id, msgId)
+            if (res?.text) {
+              cloudText = res.text
+              cloudPending = Boolean(res.isPending)
+              setTranscriptions((prev) => ({
+                ...prev,
+                [msgId]: { text: res.text, isPending: res.isPending },
+              }))
+              if (!res.isPending && window.guidegram?.indexVoiceTranscript) {
+                void window.guidegram
+                  .indexVoiceTranscript({
+                    accountId: chat.accountId,
+                    chatId: chat.id,
+                    messageId: msgId,
+                    text: res.text,
+                    engine: 'telegram',
+                  })
+                  .catch(() => {})
+              }
+              return
+            }
+          } catch (_) {
+            cloudFailed = true
           }
         }
+
+        // 3. CAP-012/CAP-013 Local TinyASR fallback when offline or cloud unavailable
+        if ((!cloudText || cloudFailed) && window.guidegram?.transcribeAudioLocal) {
+          const localSrc = downloadedMedia[msgId]
+          const localRes = await window.guidegram.transcribeAudioLocal({
+            filePath: localSrc,
+            accountId: chat.accountId,
+            chatId: chat.id,
+            messageId: msgId,
+            indexTranscript: true,
+          })
+          if (localRes?.ok && localRes.text) {
+            setTranscriptions((prev) => ({
+              ...prev,
+              [msgId]: { text: localRes.text, isPending: false },
+            }))
+            return
+          }
+          if (localRes?.errorCode === 'MODEL_NOT_DOWNLOADED') {
+            const modelPath = localRes.modelPack?.path || './data/models/tinyasr-int4.gguf'
+            setTranscriptions((prev) => ({
+              ...prev,
+              [msgId]: {
+                text: '',
+                error: `Offline TinyASR pack not downloaded (${modelPath}). Consent required to download (~${localRes.modelPack?.approxSizeMb ?? 48} MB).`,
+              },
+            }))
+            return
+          }
+          if (localRes?.message) {
+            setTranscriptions((prev) => ({
+              ...prev,
+              [msgId]: { text: '', error: localRes.message },
+            }))
+            return
+          }
+        }
+
+        if (!cloudText && !cloudPending) {
+          setTranscriptions((prev) => ({
+            ...prev,
+            [msgId]: { text: '', error: 'No transcription available' },
+          }))
+        }
       } catch (err: any) {
-        setTranscriptions((prev) => ({ ...prev, [msgId]: { text: '', error: err?.message || 'Transcription unavailable' } }))
+        setTranscriptions((prev) => ({
+          ...prev,
+          [msgId]: { text: '', error: err?.message || 'Transcription unavailable' },
+        }))
       } finally {
         setTranscribingIds((prev) => ({ ...prev, [msgId]: false }))
       }
     },
-    [chat, transcriptions]
+    [chat, downloadedMedia, transcriptions]
   )
 
   const handlePlayVoice = useCallback(

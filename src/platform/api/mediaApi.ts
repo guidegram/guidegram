@@ -9,6 +9,83 @@ import type {
   SharedMediaResponse,
 } from '../../types/telegramTypes'
 
+export interface AsrModelPackStatus {
+  id: string
+  filename: string
+  format: string
+  approxSizeMb: number
+  present: boolean
+  verified: boolean
+  consentRequired: boolean
+  path: string
+  downloadUrl: string
+  expectedSha256?: string
+  actualSha256?: string
+  sizeBytes?: number
+  errorCode?: string
+  message?: string
+}
+
+export interface WavFrameInfo {
+  audioFormat: number
+  channels: number
+  sampleRate: number
+  bitsPerSample: number
+  dataBytes: number
+  frameCount: number
+  durationMs: number
+  rmsLevel: number
+  peakLevel: number
+  speechActivityRatio: number
+}
+
+export interface LocalAsrTranscriptionResult {
+  ok: boolean
+  status: string
+  errorCode?: string
+  text: string
+  language: string
+  engine: string
+  consentRequired: boolean
+  frameInfo?: WavFrameInfo
+  modelPack: AsrModelPackStatus
+  message?: string
+}
+
+export interface AudioLidResult {
+  ok: boolean
+  status: string
+  errorCode?: string
+  language: string
+  confidence: number
+  consentRequired: boolean
+  modelPack: AsrModelPackStatus
+  message?: string
+}
+
+export interface VoiceTranscriptRecord {
+  accountId: string
+  chatId: string
+  msgId: number
+  lang: string
+  text: string
+  normalizedText: string
+  engine: string
+  updatedAt: number
+}
+
+export interface VoiceTranscriptHit {
+  accountId: string
+  chatId: string
+  msgId: number
+  lang: string
+  text: string
+  engine: string
+  updatedAt: number
+  snippet: string
+  rank: number
+}
+
 export const mediaApi = {
   sendMedia: (
     accountId: string,
@@ -113,4 +190,48 @@ export const mediaApi = {
     viewOnce?: boolean
   ): Promise<boolean> =>
     ipcContract.invoke('telegram:register-ephemeral-media', { token, filePath, ttlSeconds, viewOnce }),
+  getAsrModelStatus: (
+    modelId?: string,
+    expectedSha256?: string
+  ): Promise<AsrModelPackStatus | AsrModelPackStatus[]> =>
+    ipcContract.invoke('asr:get-model-status', { modelId, expectedSha256 }),
+  transcribeAudioLocal: (params: {
+    filePath?: string
+    audioBase64?: string
+    accountId?: string
+    chatId?: string
+    messageId?: number
+    languageHint?: string
+    expectedSha256?: string
+    indexTranscript?: boolean
+  }): Promise<LocalAsrTranscriptionResult> =>
+    ipcContract.invoke('asr:transcribe-local', params),
+  indexVoiceTranscript: (params: {
+    accountId: string
+    chatId: string
+    messageId: number
+    text: string
+    lang?: string
+    engine?: string
+  }): Promise<VoiceTranscriptRecord> =>
+    ipcContract.invoke('asr:index-transcript', params),
+  getVoiceTranscript: (
+    accountId: string,
+    chatId: string,
+    messageId: number
+  ): Promise<VoiceTranscriptRecord | null> =>
+    ipcContract.invoke('asr:get-transcript', { accountId, chatId, messageId }),
+  searchVoiceTranscripts: (
+    query: string,
+    accountId?: string,
+    chatId?: string,
+    limit = 30
+  ): Promise<VoiceTranscriptHit[]> =>
+    ipcContract.invoke('asr:search-transcripts', { query, accountId, chatId, limit }),
+  detectAudioLanguage: (params: {
+    filePath?: string
+    audioBase64?: string
+    expectedSha256?: string
+  }): Promise<AudioLidResult> =>
+    ipcContract.invoke('lid:detect-audio', params),
 }

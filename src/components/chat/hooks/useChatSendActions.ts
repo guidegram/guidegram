@@ -5,6 +5,178 @@ import { partitionMediaIntoTelegramAlbums } from '../../../utils/telegramMediaGr
 import { classifyDroppedFile } from '../chatDateHelpers'
 import { StagedAttachment } from '../chatTypes'
 
+export interface ParsedComposerBlockquotes {
+  cleanText: string
+  entities: MessageEntityItem[]
+  remapOffset: (rawOffset: number) => number
+}
+
+/**
+ * Converts Markdown blockquote syntax (`>` and `**>` / `||`) in composer input
+ * into clean message text + Telegram `blockquote` / `expandable_blockquote` entities.
+ * Respects fenced ``` code blocks and preserves exact UTF-16 offset mapping.
+ */
+export function parseComposerMarkdownBlockquotes(rawText: string): ParsedComposerBlockquotes {
+  if (!rawText || (!rawText.includes('>') && !rawText.includes('**>'))) {
+    return {
+      cleanText: rawText,
+      entities: [],
+      remapOffset: (n: number) => n,
+    }
+  }
+
+  const lines = rawText.split('\n')
+  const outLines: string[] = []
+  const entities: MessageEntityItem[] = []
+  const lineRemaps: Array<{ rawStart: number; rawEnd: number; cleanStart: number; stripPrefix: number; cleanLen: number }> = []
+
+  let rawCursor = 0
+  let cleanCursor = 0
+  let inFence = false
+  let activeQuote: { type: 'blockquote' | 'expandable_blockquote'; start: number; end: number; lines: number } | null = null
+
+  const flushQuote = () => {
+    if (!activeQuote) return
+    const length = activeQuote.end - activeQuote.start
+    if (length > 0) {
+      entities.push({
+        type: activeQuote.type,
+        offset: activeQuote.start,
+        length,
+      })
+    }
+    activeQuote = null
+  }
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    const rawStart = rawCursor
+    const rawEnd = rawStart + line.length
+    const trimmedStart = line.trimStart()
+
+    if (trimmedStart.startsWith('```')) {
+      flushQuote()
+      inFence = !inFence
+      outLines.push(line)
+      lineRemaps.push({ rawStart, rawEnd, cleanStart: cleanCursor, stripPrefix: 0, cleanLen: line.length })
+      cleanCursor += line.length + (i < lines.length - 1 ? 1 : 0)
+      rawCursor = rawEnd + 1
+      continue
+    }
+
+    if (!inFence) {
+      const expMatch = line.match(/^(\s*\*\*>\s?)(.*)$/)
+      const qMatch = !expMatch ? line.match(/^(\s*>\s?)(.*)$/) : null
+
+      if (expMatch || qMatch) {
+        const prefix = (expMatch ? expMatch[1] : qMatch![1])
+        let body = expMatch ? expMatch[2] : qMatch![2]
+        const isExpStart = Boolean(expMatch)
+        const nextLine = i + 1 < lines.length ? lines[i + 1] : ''
+        const nextContinuesQuote = /^\s*(?:\*\*)?>/.test(nextLine)
+
+        if (isExpStart && activeQuote && activeQuote.type === 'blockquote') {
+          flushQuote()
+        }
+        if (!activeQuote) {
+          activeQuote = {
+            type: isExpStart ? 'expandable_blockquote' : 'blockquote',
+            start: cleanCursor,
+            end: cleanCursor,
+            lines: 0,
+          }
+        } else if (isExpStart) {
+          activeQuote.type = 'expandable_blockquote'
+        }
+
+        if (activeQuote.type === 'expandable_blockquote' && !nextContinuesQuote && body.endsWith('||')) {
+          body = body.slice(0, -2)
+        }
+
+        outLines.push(body)
+        lineRemaps.push({
+          rawStart,
+          rawEnd,
+          cleanStart: cleanCursor,
+          stripPrefix: prefix.length,
+          cleanLen: body.length,
+        })
+        activeQuote.end = cleanCursor + body.length
+        activeQuote.lines += 1
+        cleanCursor += body.length + (i < lines.length - 1 ? 1 : 0)
+        rawCursor = rawEnd + 1
+        continue
+      }
+    }
+
+    flushQuote()
+    outLines.push(line)
+    lineRemaps.push({ rawStart, rawEnd, cleanStart: cleanCursor, stripPrefix: 0, cleanLen: line.length })
+    cleanCursor += line.length + (i < lines.length - 1 ? 1 : 0)
+    rawCursor = rawEnd + 1
+  }
+
+  flushQuote()
+
+  const cleanText = outLines.join('\n')
+  const remapOffset = (rawOffset: number): number => {
+    for (const seg of lineRemaps) {
+      if (rawOffset <= seg.rawEnd) {
+        const rel = Math.max(0, rawOffset - seg.rawStart - seg.stripPrefix)
+        return seg.cleanStart + Math.min(rel, seg.cleanLen)
+      }
+    }
+    return cleanText.length
+  }
+
+  return { cleanText, entities, remapOffset }
+}
+
+function toRawTlEntities(entities: MessageEntityItem[]): Array<Record<string, unknown>> {
+  return entities
+    .filter((e) => e.length > 0)
+    .map((e) => {
+      if (e.type === 'blockquote' || e.type === 'expandable_blockquote') {
+        return {
+          _: 'messageEntityBlockquote',
+          collapsed: e.type === 'expandable_blockquote',
+          offset: e.offset,
+          length: e.length,
+        }
+      }
+      if (e.type === 'custom_emoji' && e.documentId) {
+        return {
+          _: 'messageEntityCustomEmoji',
+          offset: e.offset,
+          length: e.length,
+          documentId: e.documentId,
+        }
+      }
+      return {
+        _: `messageEntity${e.type.charAt(0).toUpperCase()}${e.type.slice(1)}`,
+        offset: e.offset,
+        length: e.length,
+      }
+    })
+}
+
+export const EDIT_GIF_STAGED_EVENT = 'guidegram:edit-gif-staged'
+const stagedEditGifByMessageKey = new Map<string, StickerItem | null>()
+
+export function getStagedEditGif(accountId?: string, chatId?: string, messageId?: number): StickerItem | null {
+  if (!accountId || !chatId || !messageId) return null
+  return stagedEditGifByMessageKey.get(`${accountId}:${chatId}:${messageId}`) || null
+}
+
+export function setStagedEditGif(accountId: string, chatId: string, messageId: number, gif: StickerItem | null): void {
+  const key = `${accountId}:${chatId}:${messageId}`
+  if (gif) stagedEditGifByMessageKey.set(key, gif)
+  else stagedEditGifByMessageKey.delete(key)
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(EDIT_GIF_STAGED_EVENT, { detail: { key, gif } }))
+  }
+}
+
 interface UseChatSendActionsParams {
   chat: DialogItem | null
   chatDetails: ChatDetails | null
@@ -47,7 +219,31 @@ export function useChatSendActions(p: UseChatSendActionsParams) {
   const [stagedAttachments, setStagedAttachments] = useState<StagedAttachment[]>([])
   const [editingAttachment, setEditingAttachment] = useState<{ index: number; attachment: StagedAttachment } | null>(null)
   const [sendMediaModalState, setSendMediaModalState] = useState<{ items: StagedAttachment[]; initialCaption?: string } | null>(null)
+  const [editingReplacementGif, setEditingReplacementGif] = useState<StickerItem | null>(null)
   const dragDepthRef = useRef(0)
+
+  useEffect(() => {
+    if (!p.editingMessage) {
+      setEditingReplacementGif(null)
+      return
+    }
+    const accId = p.chat?.accountId || p.editingMessage.accountId
+    const cId = p.chat?.id || p.editingMessage.chatId
+    const mId = p.editingMessage.id
+    const sync = () => setEditingReplacementGif(getStagedEditGif(accId, cId, mId))
+    sync()
+    const handler = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ key?: string; gif?: StickerItem | null }>).detail
+      if (detail?.key === `${accId}:${cId}:${mId}`) {
+        setEditingReplacementGif(detail.gif || null)
+      }
+    }
+    window.addEventListener(EDIT_GIF_STAGED_EVENT, handler)
+    return () => {
+      window.removeEventListener(EDIT_GIF_STAGED_EVENT, handler)
+      stagedEditGifByMessageKey.delete(`${accId}:${cId}:${mId}`)
+    }
+  }, [p.editingMessage?.id, p.chat?.accountId, p.chat?.id])
   const [isDraggingOver, setIsDraggingOver] = useState(false)
   const inputTextRef = useRef(p.inputText)
   inputTextRef.current = p.inputText
@@ -219,12 +415,52 @@ export function useChatSendActions(p: UseChatSendActionsParams) {
     if (p.slowModeSecondsLeft > 0) return p.showToast(`Slow mode is active. Please wait ${p.slowModeSecondsLeft}s before sending.`)
 
     if (p.editingMessage) {
-      const newText = p.inputText.trim()
-      if (!newText && !p.editingMessage.mediaType && !p.editingMessage.mediaUrl) return
+      const rawEditText = p.inputText.trim()
+      const parsedEdit = parseComposerMarkdownBlockquotes(rawEditText)
+      const cleanEditText = parsedEdit.entities.length > 0 ? parsedEdit.cleanText : rawEditText
+      const activeEditGif =
+        editingReplacementGif ||
+        getStagedEditGif(p.chat?.accountId || p.editingMessage.accountId, p.chat?.id || p.editingMessage.chatId, p.editingMessage.id)
+
+      if (!cleanEditText && !p.editingMessage.mediaType && !p.editingMessage.mediaUrl && !activeEditGif) return
+
       try {
-        await p.onEditMessage?.(p.editingMessage, newText)
+        const accId = p.chat?.accountId || p.editingMessage.accountId
+        const chatId = p.chat?.id || p.editingMessage.chatId
+        if ((activeEditGif || parsedEdit.entities.length > 0) && accId && window.guidegram?.invokeMtprotoRpc) {
+          const rpcParams: Record<string, unknown> = {
+            peer: chatId,
+            id: p.editingMessage.id,
+            message: cleanEditText,
+          }
+          if (parsedEdit.entities.length > 0) {
+            rpcParams.entities = toRawTlEntities(parsedEdit.entities)
+          }
+          if (activeEditGif) {
+            rpcParams.media = {
+              _: 'inputMediaDocument',
+              id: {
+                _: 'inputDocument',
+                id: activeEditGif.id,
+                accessHash: activeEditGif.accessHash,
+                fileReference: activeEditGif.fileReferenceHex || '',
+              },
+            }
+          }
+          await window.guidegram.invokeMtprotoRpc(accId, 'messages.editMessage', rpcParams)
+        } else {
+          await p.onEditMessage?.(p.editingMessage, cleanEditText)
+        }
+        if (accId) setStagedEditGif(accId, chatId, p.editingMessage.id, null)
+        setEditingReplacementGif(null)
         p.setEditingMessage(null); p.setInputText(''); p.setDismissedComposerUrl(null); p.markDraftCleared()
-        p.showToast(p.editingMessage.mediaType || p.editingMessage.mediaUrl ? 'Caption updated' : 'Message edited')
+        p.showToast(
+          activeEditGif
+            ? 'Media replaced with saved GIF'
+            : p.editingMessage.mediaType || p.editingMessage.mediaUrl
+            ? 'Caption updated'
+            : 'Message edited'
+        )
       } catch (err: any) { p.showToast(`Failed to edit message: ${err?.message || err}`) }
       return
     }
@@ -257,17 +493,23 @@ export function useChatSendActions(p: UseChatSendActionsParams) {
     if (p.isMonoforumChat && !monoforumPeerId) return p.showToast(t('monoforum.select_thread_placeholder'))
     const rawText = p.inputText
     const leadingTrim = rawText.length - rawText.trimStart().length
-    const textToSend = rawText.trim(), targetReplyId = p.replyMessage?.id ?? (p.activeTopicId !== null ? p.activeTopicId : undefined)
+    const trimmedRawText = rawText.trim()
+    const parsedQuotes = parseComposerMarkdownBlockquotes(trimmedRawText)
+    const textToSend = parsedQuotes.entities.length > 0 && parsedQuotes.cleanText.trim().length > 0
+      ? parsedQuotes.cleanText
+      : trimmedRawText
+    const targetReplyId = p.replyMessage?.id ?? (p.activeTopicId !== null ? p.activeTopicId : undefined)
     let finalOptions: any = monoforumPeerId ? { ...(options || {}), monoforumPeerId } : options
+    const entities: MessageEntityItem[] = [...parsedQuotes.entities]
     if (p.pendingCustomEmojis.length > 0) {
-      const entities: MessageEntityItem[] = []
       let fallbackPos = 0
       for (const ce of p.pendingCustomEmojis) {
         if (typeof ce.offset === 'number') {
           const adjOffset = ce.offset - leadingTrim
+          const finalOffset = parsedQuotes.entities.length > 0 ? parsedQuotes.remapOffset(adjOffset) : adjOffset
           const len = ce.length ?? ce.emoticon.length
-          if (adjOffset >= 0 && adjOffset + len <= textToSend.length && textToSend.slice(adjOffset, adjOffset + len) === ce.emoticon) {
-            entities.push({ type: 'custom_emoji', offset: adjOffset, length: len, documentId: ce.documentId })
+          if (finalOffset >= 0 && finalOffset + len <= textToSend.length && textToSend.slice(finalOffset, finalOffset + len) === ce.emoticon) {
+            entities.push({ type: 'custom_emoji', offset: finalOffset, length: len, documentId: ce.documentId })
           }
         } else {
           const idx = textToSend.indexOf(ce.emoticon, fallbackPos)
@@ -277,10 +519,10 @@ export function useChatSendActions(p: UseChatSendActionsParams) {
           }
         }
       }
-      if (entities.length > 0) {
-        entities.sort((a, b) => a.offset - b.offset)
-        finalOptions = { ...(finalOptions || {}), entities }
-      }
+    }
+    if (entities.length > 0) {
+      entities.sort((a, b) => a.offset - b.offset)
+      finalOptions = { ...(finalOptions || {}), entities }
     }
     p.onSendMessage(textToSend, targetReplyId, finalOptions)
     p.setPendingCustomEmojis([]); p.setInputText(''); p.setReplyMessage(null); p.setDismissedComposerUrl(null); p.markDraftCleared()
@@ -294,6 +536,14 @@ export function useChatSendActions(p: UseChatSendActionsParams) {
 
   const sendStickerOrGif = async (item: StickerItem, kind: 'sticker' | 'gif') => {
     if (!p.chat?.accountId || !p.chat?.id) return
+    if (kind === 'gif' && p.editingMessage) {
+      if (!p.canSendMedia) return p.showToast('Sending media is not allowed in this group.')
+      setEditingReplacementGif(item)
+      setStagedEditGif(p.chat.accountId, p.chat.id, p.editingMessage.id, item)
+      p.setIsStickerDrawerOpen(false)
+      p.showToast('Saved GIF staged to replace media — click Save to apply')
+      return
+    }
     if (kind === 'sticker' && !p.canSendStickers) return p.showToast('Sending stickers is not allowed in this group.')
     if (kind === 'gif' && !p.canSendMedia) return p.showToast('Sending media is not allowed in this group.')
     if (p.slowModeSecondsLeft > 0) return p.showToast(`Slow mode is active. Please wait ${p.slowModeSecondsLeft}s before sending.`)
@@ -364,7 +614,8 @@ export function useChatSendActions(p: UseChatSendActionsParams) {
 
   return {
     stagedAttachments, setStagedAttachments, editingAttachment, setEditingAttachment,
-    sendMediaModalState, setSendMediaModalState, isDraggingOver,
+    sendMediaModalState, setSendMediaModalState, editingReplacementGif, setEditingReplacementGif,
+    isDraggingOver,
     handleDragEnter, handleDragOver, handleDragLeave, handleDrop, handlePaste,
     handleSendFromPreviewModal, handleSend,
     handleSendSticker: (s: StickerItem) => sendStickerOrGif(s, 'sticker'),

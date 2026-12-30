@@ -35,8 +35,8 @@ mod tests {
     fn test_lookup_function_meta_and_method_count() {
         let all = get_all_mtproto_methods();
         assert!(
-            all.len() >= 850,
-            "Expected >= 850 Layer 233 methods, got {}",
+            all.len() >= 910,
+            "Expected >= 910 Layer 239 methods, got {}",
             all.len()
         );
 

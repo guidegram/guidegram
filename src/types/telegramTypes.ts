@@ -158,6 +158,8 @@ export interface DialogItem {
   customEmojiStatusId?: string
   isPremium?: boolean
   isForum?: boolean
+  botForumSidebar?: boolean
+  hasTopicSidebar?: boolean
   isMonoforum?: boolean
   linkedMonoforumId?: string
   broadcastMessagesAllowed?: boolean
@@ -321,6 +323,13 @@ export interface RichDocumentBlock {
   caption?: string
 }
 
+export interface RichMathBlock {
+  type: 'math' | 'mathematical_expression' | 'RichBlockMathematicalExpression' | 'pageBlockMath'
+  source?: string
+  text?: string
+  displayMode?: boolean
+}
+
 export type RichBlock =
   | RichTableBlock
   | RichDetailsBlock
@@ -335,6 +344,7 @@ export type RichBlock =
   | RichVideoBlock
   | RichButtonsBlock
   | RichDocumentBlock
+  | RichMathBlock
 
 export interface RichMessagePayload {
   rtl?: boolean
@@ -440,7 +450,7 @@ export interface MessageEditRevision {
   text: string
   date: number
   entities?: MessageEntityItem[]
-  mediaType?: 'photo' | 'video' | 'document' | 'voice' | 'sticker' | 'webpage' | 'poll' | 'paid_media' | 'audio' | 'dice' | 'geo' | 'venue' | 'contact' | 'invoice' | 'game' | 'giveaway' | 'story'
+  mediaType?: 'photo' | 'video' | 'document' | 'voice' | 'sticker' | 'webpage' | 'poll' | 'paid_media' | 'audio' | 'dice' | 'geo' | 'venue' | 'contact' | 'invoice' | 'game' | 'giveaway' | 'story' | 'widget'
   mediaMeta?: Record<string, any>
   mediaThumbnailUrl?: string
   strippedThumb?: string
@@ -464,6 +474,41 @@ export interface PollItem {
   quiz: boolean
   totalVoters?: number
   solution?: string
+}
+
+export interface MessageWidgetPayload {
+  id?: string
+  widgetId?: string
+  html: string
+  publicData?: string
+  publicDataHash?: string
+  chatData?: string
+  width?: number
+  height?: number
+  canQuery?: boolean
+  backgroundQuery?: boolean
+  isCopy?: boolean
+}
+
+export interface BotFullInfo {
+  userId?: string
+  name: string
+  about: string
+  description: string
+  hasTopicSidebar: boolean
+  botForumSidebar: boolean
+  botForumView?: boolean
+  botForumCanManageTopics?: boolean
+  canManageBots?: boolean
+  botGuestchat?: boolean
+  botGuard?: boolean
+  commands?: Array<{ command: string; description: string }>
+  menuButton?: {
+    type?: 'default' | 'commands' | 'web_app'
+    text?: string
+    url?: string
+  }
+  profileWidget?: MessageWidgetPayload
 }
 
 export interface MessageItem {
@@ -498,7 +543,7 @@ export interface MessageItem {
   voiceWaveform?: number[]
   reactions?: MessageReactionItem[]
   groupedId?: string
-  mediaType?: 'photo' | 'video' | 'document' | 'voice' | 'sticker' | 'webpage' | 'poll' | 'paid_media' | 'audio' | 'dice' | 'geo' | 'venue' | 'contact' | 'invoice' | 'game' | 'giveaway' | 'story'
+  mediaType?: 'photo' | 'video' | 'document' | 'voice' | 'sticker' | 'webpage' | 'poll' | 'paid_media' | 'audio' | 'dice' | 'geo' | 'venue' | 'contact' | 'invoice' | 'game' | 'giveaway' | 'story' | 'widget'
   mediaMeta?: Record<string, any>
   mediaTitle?: string
   mediaPerformer?: string
@@ -538,6 +583,7 @@ export interface MessageItem {
     placeholder?: string
   }
   richMessage?: RichMessagePayload
+  widget?: MessageWidgetPayload
   // Local Anti-Delete & Edit History (64Gram Parity)
   isDeletedLocally?: boolean
   deletedAt?: number
@@ -640,12 +686,18 @@ export interface ChatDetails {
   botInfo?: {
     isBot: boolean
     privacyMode: boolean
+    hasTopicSidebar?: boolean
+    botForumSidebar?: boolean
+    botForumView?: boolean
+    botForumCanManageTopics?: boolean
     commands?: Array<{ command: string; description: string }>
     menuButton?: {
       text?: string
       url?: string
     }
   }
+  botForumSidebar?: boolean
+  hasTopicSidebar?: boolean
   customEmojiStatusId?: string
   isPremium?: boolean
   personalChannelId?: string

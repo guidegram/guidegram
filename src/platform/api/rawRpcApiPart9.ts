@@ -70,8 +70,15 @@ export const rawRpcApiPart9 = {
     ipcContract.invoke('telegram:bots:set-bot-settings-raw', { accountId, ...params }),
   accountRequestSimBindRaw: (accountId: string, settings?: MtprotoDynamicParams): Promise<MtprotoDynamicResult> =>
     ipcContract.invoke('telegram:account:request-sim-bind-raw', { accountId, settings }),
-  accountConfirmSimBindRaw: (accountId: string, phoneCodeHash: string, phoneCode: string, sim?: any): Promise<MtprotoDynamicResult> =>
+  accountRequestSimBindNativeRaw: (accountId: string): Promise<MtprotoDynamicResult> =>
+    ipcContract.invoke('telegram:account:request-sim-bind-native-raw', { accountId }),
+  accountConfirmSimBindRaw: (accountId: string, phoneCodeHash: string, phoneCode: string, sim?: MtprotoDynamicParams): Promise<MtprotoDynamicResult> =>
     ipcContract.invoke('telegram:account:confirm-sim-bind-raw', { accountId, phoneCodeHash, phoneCode, sim }),
+  accountConfirmSimBindNativeRaw: (
+    accountId: string,
+    params: { nonce: string; status: MtprotoDynamicParams },
+  ): Promise<MtprotoDynamicResult> =>
+    ipcContract.invoke('telegram:account:confirm-sim-bind-native-raw', { accountId, ...params }),
   accountRequestSimBindOutboundRaw: (accountId: string): Promise<MtprotoDynamicResult> =>
     ipcContract.invoke('telegram:account:request-sim-bind-outbound-raw', { accountId }),
   accountConfirmSimBindOutboundRaw: (accountId: string, token: string): Promise<MtprotoDynamicResult> =>
@@ -80,7 +87,12 @@ export const rawRpcApiPart9 = {
     ipcContract.invoke('telegram:account:get-sim-bind-state-raw', { accountId }),
   accountReportSimStateRaw: (accountId: string, params: MtprotoDynamicParams = {}): Promise<MtprotoDynamicResult> =>
     ipcContract.invoke('telegram:account:report-sim-state-raw', { accountId, ...params }),
-  accountReportSimBindDiagnosticsRaw: (accountId: string, events: any[] = []): Promise<MtprotoDynamicResult> =>
+  accountReportSimStatusRaw: (
+    accountId: string,
+    params: { status: MtprotoDynamicParams },
+  ): Promise<MtprotoDynamicResult> =>
+    ipcContract.invoke('telegram:account:report-sim-status-raw', { accountId, ...params }),
+  accountReportSimBindDiagnosticsRaw: (accountId: string, events: MtprotoDynamicParams[] = []): Promise<MtprotoDynamicResult> =>
     ipcContract.invoke('telegram:account:report-sim-bind-diagnostics-raw', { accountId, events }),
   paymentsAcceptStarGiftOnchainOfferRaw: (accountId: string, offerMsgId: number): Promise<MtprotoDynamicResult> =>
     ipcContract.invoke('telegram:payments:accept-star-gift-onchain-offer-raw', { accountId, offerMsgId }),
@@ -94,6 +106,18 @@ export const rawRpcApiPart9 = {
     ipcContract.invoke('telegram:payments:decline-star-gift-onchain-offer-raw', { accountId, offerMsgId }),
   paymentsGetResaleStarGiftsMergedRaw: (accountId: string, params: MtprotoDynamicParams = {}): Promise<MtprotoDynamicResult> =>
     ipcContract.invoke('telegram:payments:get-resale-star-gifts-merged-raw', { accountId, ...params }),
+  paymentsGetUnlistedStarGiftsRaw: (
+    accountId: string,
+    params: {
+      offerable?: boolean
+      giftIds?: Array<number | string>
+      attributes?: MtprotoDynamicParams[]
+      giftNum?: number
+      offset?: string
+      limit?: number
+    } = {},
+  ): Promise<MtprotoDynamicResult> =>
+    ipcContract.invoke('telegram:payments:get-unlisted-star-gifts-raw', { accountId, ...params }),
   paymentsSendStarGiftOnchainOfferRaw: (accountId: string, params: MtprotoDynamicParams): Promise<MtprotoDynamicResult> =>
     ipcContract.invoke('telegram:payments:send-star-gift-onchain-offer-raw', { accountId, ...params }),
   paymentsUpdateStarGiftOnchainPriceRaw: (accountId: string, slug: string, amount: bigint | number): Promise<MtprotoDynamicResult> =>

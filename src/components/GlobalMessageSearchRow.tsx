@@ -174,8 +174,13 @@ export const GlobalMessageSearchRow: React.FC<GlobalMessageSearchRowProps> = ({
   const primaryTitle = msg.chatTitle || msg.senderName || 'Telegram'
   const showSenderSub = Boolean(msg.chatTitle && msg.senderName && msg.senderName !== msg.chatTitle)
   const mediaMeta = renderMediaMeta(msg)
-  const snippet = msg.text ? buildCenteredSnippet(msg.text, query) : ''
+  const transcriptText = msg.transcription?.trim() || ''
+  const snippetSource = msg.text || transcriptText
+  const snippet = snippetSource ? buildCenteredSnippet(snippetSource, query) : ''
+  const transcriptSnippet =
+    transcriptText && msg.text ? buildCenteredSnippet(transcriptText, query, 120) : ''
   const rtlSnippet = snippet ? isRTL(snippet) : false
+  const rtlTranscript = transcriptSnippet ? isRTL(transcriptSnippet) : false
 
   return (
     <div
@@ -221,7 +226,7 @@ export const GlobalMessageSearchRow: React.FC<GlobalMessageSearchRowProps> = ({
         )}
 
         {mediaMeta && (
-          <div className="flex items-center gap-2 mb-1">
+          <div className="flex items-center gap-2 mb-1 flex-wrap">
             {msg.strippedThumb && (
               <img
                 src={msg.strippedThumb}
@@ -235,6 +240,12 @@ export const GlobalMessageSearchRow: React.FC<GlobalMessageSearchRowProps> = ({
               {mediaMeta.icon}
               <span className="truncate">{mediaMeta.label}</span>
             </span>
+            {transcriptText && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 text-emerald-300 text-[10px] font-semibold">
+                <Mic className="w-2.5 h-2.5 shrink-0" />
+                <span>Voice Transcript Match</span>
+              </span>
+            )}
           </div>
         )}
 
@@ -244,6 +255,15 @@ export const GlobalMessageSearchRow: React.FC<GlobalMessageSearchRowProps> = ({
             className="text-[11px] text-gray-300 line-clamp-2 leading-relaxed break-words"
           >
             {highlightSnippet(snippet, query)}
+          </div>
+        )}
+
+        {transcriptSnippet && (
+          <div
+            dir={rtlTranscript ? 'rtl' : 'ltr'}
+            className="mt-1 px-2 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[10px] text-emerald-200 line-clamp-2 leading-relaxed break-words"
+          >
+            {highlightSnippet(transcriptSnippet, query)}
           </div>
         )}
       </div>

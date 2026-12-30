@@ -1,8 +1,28 @@
 import React, { useCallback, useImperativeHandle, useRef } from 'react'
+import { Check } from 'lucide-react'
 import { DialogItem } from '../../types/telegram'
 import { useVirtualList, VirtualScrollToOptions } from './useVirtualList'
 
 export const DIALOG_ROW_HEIGHT = 68
+
+export function computeShiftRangeIds<T extends { id: string }>(
+  items: readonly T[],
+  anchorIndex: number,
+  targetIndex: number
+): string[] {
+  if (!items.length) return []
+  const clampedTarget = Math.max(0, Math.min(items.length - 1, targetIndex))
+  const clampedAnchor =
+    anchorIndex >= 0 && anchorIndex < items.length ? anchorIndex : clampedTarget
+  const start = Math.min(clampedAnchor, clampedTarget)
+  const end = Math.max(clampedAnchor, clampedTarget)
+  const ids: string[] = []
+  for (let i = start; i <= end; i++) {
+    const item = items[i]
+    if (item) ids.push(item.id)
+  }
+  return ids
+}
 
 export interface VirtualDialogListHandle {
   scrollToIndex: (index: number, opts?: VirtualScrollToOptions) => void
@@ -15,6 +35,9 @@ interface VirtualDialogListProps {
   ariaLabel?: string
   itemHeight?: number
   overscan?: number
+  isSelectionMode?: boolean
+  selectedChatIds?: Set<string>
+  onToggleChatSelection?: (chatId: string, index: number, shiftKey: boolean) => void
   onScroll?: (e: React.UIEvent<HTMLDivElement>) => void
   onSelectChat?: (chatId: string) => void
   renderItem: (dialog: DialogItem, index: number) => React.ReactNode
@@ -29,6 +52,9 @@ export const VirtualDialogList = React.forwardRef<VirtualDialogListHandle, Virtu
       ariaLabel,
       itemHeight = DIALOG_ROW_HEIGHT,
       overscan = 5,
+      isSelectionMode = false,
+      selectedChatIds,
+      onToggleChatSelection,
       onScroll,
       onSelectChat,
       renderItem,
@@ -99,6 +125,7 @@ export const VirtualDialogList = React.forwardRef<VirtualDialogListHandle, Virtu
         ref={scrollContainerRef}
         role="listbox"
         aria-label={ariaLabel}
+        aria-multiselectable={isSelectionMode || undefined}
         onScroll={onScroll}
         onKeyDown={handleKeyDown}
         className="flex-1 overflow-y-auto min-h-0 focus-visible:outline-none smooth-scroll-physics"
@@ -114,10 +141,19 @@ export const VirtualDialogList = React.forwardRef<VirtualDialogListHandle, Virtu
           {virtualizer.virtualItems.map((vItem) => {
             const dialog = dialogs[vItem.index]
             if (!dialog) return null
+            const isRowSelected = Boolean(selectedChatIds?.has(dialog.id))
             return (
               <div
                 key={vItem.key}
                 data-dialog-index={vItem.index}
+                onClickCapture={(e) => {
+                  if (!onToggleChatSelection) return
+                  if (isSelectionMode || e.shiftKey) {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    onToggleChatSelection(dialog.id, vItem.index, e.shiftKey)
+                  }
+                }}
                 style={{
                   position: 'absolute',
                   top: 0,
@@ -127,8 +163,37 @@ export const VirtualDialogList = React.forwardRef<VirtualDialogListHandle, Virtu
                   transform: `translate3d(0, ${vItem.start}px, 0)`,
                   contain: 'layout style paint',
                 }}
+                className={`flex items-center ${
+                  isRowSelected ? 'bg-primary-500/10' : ''
+                }`}
               >
-                {renderItem(dialog, vItem.index)}
+                {isSelectionMode && (
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={isRowSelected}
+                    aria-label={`Select ${dialog.title}`}
+                    onClick={(e) => {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      onToggleChatSelection?.(dialog.id, vItem.index, e.shiftKey)
+                    }}
+                    className="ms-2 shrink-0 w-7 h-11 flex items-center justify-center cursor-pointer focus-visible:outline-none"
+                  >
+                    <span
+                      className={`w-5 h-5 rounded-md border flex items-center justify-center transition-colors ${
+                        isRowSelected
+                          ? 'bg-primary-500 border-primary-400 text-white shadow-sm'
+                          : 'bg-dark-800 border-white/25 text-transparent hover:border-primary-400/60'
+                      }`}
+                    >
+                      <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                    </span>
+                  </button>
+                )}
+                <div className="flex-1 min-w-0">
+                  {renderItem(dialog, vItem.index)}
+                </div>
               </div>
             )
           })}

@@ -344,6 +344,8 @@ pub async fn send_sticker(
             effect: None,
             allow_paid_stars: None,
             suggested_post: None,
+            transcribed: false,
+            transcription_timestamps: None,
         })
         .await
         .map_err(|e| format!("messages.sendMedia (sticker) failed: {e}"))?;

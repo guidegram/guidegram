@@ -16,6 +16,7 @@ import {
   Lock,
   AlertCircle,
   RefreshCw,
+  Sparkles,
 } from 'lucide-react'
 import { ChatDetails, ChatRestrictionsPayload, ChatSettingsInput } from '../types/telegram'
 import { useI18n } from '../i18n'
@@ -132,6 +133,13 @@ export const ChatSettingsModal: React.FC<ChatSettingsModalProps> = ({
   const [errors, setErrors] = useState<FieldErrors>({})
   const [isSaving, setIsSaving] = useState(false)
   const [saved, setSaved] = useState(false)
+  const [showMakePrivateConfirm, setShowMakePrivateConfirm] = useState(false)
+  const [collectibleUsername, setCollectibleUsername] = useState('')
+  const [isAssigningCollectible, setIsAssigningCollectible] = useState(false)
+  const [collectibleFeedback, setCollectibleFeedback] = useState<{
+    ok: boolean
+    message: string
+  } | null>(null)
   const initializedRef = useRef(false)
 
   const isChannelLike = Boolean(details?.isChannel || details?.isSupergroup)
@@ -160,6 +168,9 @@ export const ChatSettingsModal: React.FC<ChatSettingsModalProps> = ({
     canEditPermissions ||
     canEditForum
   const normalizedUsername = normalizeUsernameInput(username)
+  const isMakingChannelPrivate = Boolean(
+    canEditUsername && details?.username && !normalizedUsername
+  )
   const canEnableJoinRequests = Boolean(normalizedUsername)
 
   useEffect(() => {
@@ -167,6 +178,8 @@ export const ChatSettingsModal: React.FC<ChatSettingsModalProps> = ({
       initializedRef.current = false
       setErrors({})
       setSaved(false)
+      setShowMakePrivateConfirm(false)
+      setCollectibleFeedback(null)
       return
     }
     if (!details || initializedRef.current) return
@@ -219,7 +232,7 @@ export const ChatSettingsModal: React.FC<ChatSettingsModalProps> = ({
     return next
   }
 
-  const handleSave = async () => {
+  const handleSave = async (confirmedMakePrivate = false) => {
     if (!details || !window.guidegram?.updateChatSettings) return
 
     const validation: FieldErrors = {}
@@ -285,6 +298,12 @@ export const ChatSettingsModal: React.FC<ChatSettingsModalProps> = ({
       return
     }
 
+    if (!confirmedMakePrivate && isMakingChannelPrivate) {
+      setShowMakePrivateConfirm(true)
+      return
+    }
+
+    setShowMakePrivateConfirm(false)
     setIsSaving(true)
     setErrors({})
     setSaved(false)
@@ -318,6 +337,56 @@ export const ChatSettingsModal: React.FC<ChatSettingsModalProps> = ({
       setErrors({ general: err?.message || String(err) })
     } finally {
       setIsSaving(false)
+    }
+  }
+
+  const handleAssignCollectibleUsername = async () => {
+    const clean = normalizeUsernameInput(collectibleUsername)
+    if (!clean || !/^[a-z][a-z0-9_]{3,31}$/.test(clean)) {
+      setCollectibleFeedback({
+        ok: false,
+        message: 'Enter a valid Fragment collectible username (4-32 chars, letters/digits/_).',
+      })
+      return
+    }
+    if (!window.guidegram?.fragmentAssignUsernameRaw) {
+      setCollectibleFeedback({
+        ok: false,
+        message: 'Fragment username assignment bridge is unavailable.',
+      })
+      return
+    }
+
+    setIsAssigningCollectible(true)
+    setCollectibleFeedback(null)
+    try {
+      const res = await window.guidegram.fragmentAssignUsernameRaw(accountId, {
+        peer: chatId,
+        username: clean,
+      })
+      if (res && typeof (res as Record<string, unknown>).nft_address === 'string') {
+        const nftAddr = String((res as Record<string, unknown>).nft_address)
+        setCollectibleFeedback({
+          ok: true,
+          message: `TON wallet confirmation required to link @${clean} (NFT: ${nftAddr.slice(0, 12)}...).`,
+        })
+      } else {
+        setCollectibleFeedback({
+          ok: true,
+          message: `Collectible username @${clean} linked to ${chatTitle}.`,
+        })
+        setCollectibleUsername('')
+        if (details) {
+          onUpdated({ ...details, username: details.username || clean })
+        }
+      }
+    } catch (err: any) {
+      setCollectibleFeedback({
+        ok: false,
+        message: err?.message || String(err),
+      })
+    } finally {
+      setIsAssigningCollectible(false)
     }
   }
 
@@ -773,6 +842,68 @@ export const ChatSettingsModal: React.FC<ChatSettingsModalProps> = ({
                       </span>
                     </p>
                   )}
+
+                  {isMakingChannelPrivate && (
+                    <div className="mt-2 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[11px] flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      <span>
+                        Clearing <span className="font-mono font-bold">@{details?.username}</span> will make this {details?.isChannel ? 'channel' : 'group'} private and release the public username.
+                      </span>
+                    </div>
+                  )}
+
+                  {/* CAP-025: Fragment Collectible Username Assignment */}
+                  <div className="mt-3 p-3 rounded-2xl bg-dark-850/80 border border-white/10 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-cyan-300">
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>Fragment Collectible Username</span>
+                      </div>
+                      <span className="text-[10px] text-gray-500 font-mono">fragment.assignUsername</span>
+                    </div>
+                    <p className="text-[10px] text-gray-400 leading-relaxed">
+                      Link an owned Fragment collectible @username directly to this {details?.isBot ? 'bot' : details?.isChannel ? 'channel' : 'supergroup'}.
+                    </p>
+                    <div className="flex items-center gap-2" dir="ltr">
+                      <div className="flex-1 flex items-center gap-1.5 bg-dark-900 border border-white/10 rounded-xl px-2.5 focus-within:border-cyan-400/50">
+                        <span className="text-[11px] text-gray-500 font-mono">@</span>
+                        <input
+                          type="text"
+                          value={collectibleUsername}
+                          onChange={(e) => {
+                            setCollectibleUsername(e.target.value)
+                            setCollectibleFeedback(null)
+                          }}
+                          placeholder="collectible_name"
+                          maxLength={32}
+                          spellCheck={false}
+                          autoCapitalize="off"
+                          autoCorrect="off"
+                          className="flex-1 min-w-0 bg-transparent py-2 text-xs text-white placeholder-gray-500 focus:outline-none"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleAssignCollectibleUsername()}
+                        disabled={isAssigningCollectible || !collectibleUsername.trim()}
+                        className="px-3 py-2 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/30 text-cyan-200 disabled:opacity-40 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                      >
+                        {isAssigningCollectible && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                        <span>Link Collectible</span>
+                      </button>
+                    </div>
+                    {collectibleFeedback && (
+                      <div
+                        className={`px-2.5 py-2 rounded-xl text-[11px] border ${
+                          collectibleFeedback.ok
+                            ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
+                            : 'bg-rose-500/10 border-rose-500/25 text-rose-300'
+                        }`}
+                      >
+                        {collectibleFeedback.message}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -1289,6 +1420,60 @@ export const ChatSettingsModal: React.FC<ChatSettingsModalProps> = ({
             </button>
           )}
         </div>
+
+        {/* CAP-035: Explicit Confirmation Dialog Before Making Public Channel/Group Private */}
+        <AnimatePresence>
+          {showMakePrivateConfirm && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="make-private-confirm-title"
+              className="absolute inset-0 z-20 bg-black/80 backdrop-blur-sm flex items-center justify-center p-5"
+              onClick={() => setShowMakePrivateConfirm(false)}
+            >
+              <motion.div
+                initial={{ opacity: 0, scale: 0.94, y: 8 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.94, y: 8 }}
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-sm rounded-2xl bg-dark-900 border border-amber-500/35 shadow-2xl p-5 space-y-4"
+              >
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h4 id="make-private-confirm-title" className="text-sm font-bold text-white">
+                      Make {details?.isChannel ? 'Channel' : 'Group'} Private?
+                    </h4>
+                    <p className="mt-1.5 text-xs text-gray-300 leading-relaxed">
+                      Removing <span className="font-mono font-bold text-amber-300">@{details?.username}</span> will convert <span className="font-semibold text-white">{chatTitle}</span> to private and permanently release this public `@username` so others can claim it.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowMakePrivateConfirm(false)}
+                    className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    {t('app.cancel') || 'Cancel'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSave(true)}
+                    className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-dark-950 text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    Make Private & Release @{details?.username}
+                  </button>
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </motion.div>
     </div>
   )

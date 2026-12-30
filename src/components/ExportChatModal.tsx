@@ -24,8 +24,17 @@ import { useModalStack } from '../utils/modalStack'
 interface ExportChatModalProps {
   isOpen: boolean
   onClose: () => void
-  chat: DialogItem
+  chat: DialogItem | { id: string; title: string; accountId?: string }
   accountId: string
+  topicId?: number
+  topicTitle?: string
+  includeTopics?: boolean
+}
+
+type ExportChatOptionsWithTopic = ExportChatHistoryOptions & {
+  topicId?: number
+  topicTitle?: string
+  includeTopics?: boolean
 }
 
 const MEDIA_TYPES: Array<{ id: 'photo' | 'video' | 'voice' | 'document' | 'audio'; label: string; icon: React.ElementType }> = [
@@ -41,6 +50,9 @@ export const ExportChatModal: React.FC<ExportChatModalProps> = ({
   onClose,
   chat,
   accountId,
+  topicId,
+  topicTitle,
+  includeTopics = false,
 }) => {
   const { t, language } = useI18n()
   const isPersian = language === 'fa'
@@ -48,6 +60,7 @@ export const ExportChatModal: React.FC<ExportChatModalProps> = ({
   const [format, setFormat] = useState<'html' | 'json'>('html')
   const [limit, setLimit] = useState<number>(500)
   const [includeMedia, setIncludeMedia] = useState(true)
+  const [exportTopicOnly, setExportTopicOnly] = useState<boolean>(Boolean(topicId))
   const [selectedTypes, setSelectedTypes] = useState<Array<'text' | 'photo' | 'video' | 'voice' | 'audio' | 'document' | 'sticker'>>([])
   const [fromDateStr, setFromDateStr] = useState<string>('')
   const [toDateStr, setToDateStr] = useState<string>('')
@@ -58,6 +71,13 @@ export const ExportChatModal: React.FC<ExportChatModalProps> = ({
     filePath?: string
     error?: string
   } | null>(null)
+
+  React.useEffect(() => {
+    setExportTopicOnly(Boolean(topicId))
+    setExportResult(null)
+  }, [topicId, isOpen])
+
+  useModalStack(isOpen, onClose)
 
   if (!isOpen) return null
 
@@ -73,15 +93,17 @@ export const ExportChatModal: React.FC<ExportChatModalProps> = ({
 
     try {
       const fromDate = fromDateStr ? Math.floor(new Date(fromDateStr).getTime() / 1000) : undefined
-      const toDate = toDateStr ? Math.floor(new Date(toDateStr).getTime() / 1000) : undefined
+      const toDate = toDateStr ? Math.floor(new Date(`${toDateStr}T23:59:59`).getTime() / 1000) : undefined
 
-      const options: ExportChatHistoryOptions = {
+      const options: ExportChatOptionsWithTopic = {
         format,
         limit,
         includeMedia,
         selectedTypes: selectedTypes.length > 0 ? selectedTypes : undefined,
         fromDate,
         toDate,
+        ...(topicId && exportTopicOnly ? { topicId, topicTitle } : {}),
+        ...(includeTopics && (!topicId || !exportTopicOnly) ? { includeTopics: true } : {}),
       }
 
       const res = await window.guidegram?.exportChatHistory?.(
@@ -134,7 +156,10 @@ export const ExportChatModal: React.FC<ExportChatModalProps> = ({
               <h3 className="font-bold text-sm text-white">
                 {t('export_chat.title')}
               </h3>
-              <p className="text-[11px] text-gray-400 truncate max-w-[280px]">{chat.title}</p>
+              <p className="text-[11px] text-gray-400 truncate max-w-[280px]">
+                {chat.title}
+                {topicId && exportTopicOnly ? ` · #${topicId}${topicTitle ? ` ${topicTitle}` : ''}` : ''}
+              </p>
             </div>
           </div>
           <button
@@ -148,6 +173,46 @@ export const ExportChatModal: React.FC<ExportChatModalProps> = ({
 
         {/* Form Body */}
         <div className="p-5 space-y-4 max-h-[70vh] overflow-y-auto">
+          {topicId ? (
+            <div className="p-3 rounded-2xl bg-accent-cyan/10 border border-accent-cyan/25 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-white truncate">
+                  {isPersian
+                    ? `خروجی موضوع #${topicId}${topicTitle ? ` (${topicTitle})` : ''}`
+                    : `Topic Export #${topicId}${topicTitle ? ` (${topicTitle})` : ''}`}
+                </div>
+                <div className="text-[11px] text-gray-400">
+                  {exportTopicOnly
+                    ? isPersian
+                      ? 'فقط پیام‌های این موضوع ذخیره می‌شوند'
+                      : 'Only messages in this topic thread will be exported'
+                    : isPersian
+                    ? 'کل پیام‌های تالار گفتگو ذخیره می‌شوند'
+                    : 'All messages in the forum will be exported'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExportTopicOnly((prev) => !prev)}
+                className="px-2.5 py-1 rounded-xl text-[11px] font-bold bg-white/10 hover:bg-white/15 text-accent-cyan shrink-0 cursor-pointer"
+              >
+                {exportTopicOnly
+                  ? isPersian
+                    ? 'تغییر به کل تالار'
+                    : 'Switch to Full Forum'
+                  : isPersian
+                  ? 'فقط این موضوع'
+                  : 'Topic Only'}
+              </button>
+            </div>
+          ) : includeTopics ? (
+            <div className="p-2.5 rounded-2xl bg-primary-500/10 border border-primary-500/25 text-xs text-primary-200">
+              {isPersian
+                ? 'خروجی کامل تالار گفتگو (شامل فهرست موضوعات)'
+                : 'Full Forum Export (includes topic metadata)'}
+            </div>
+          ) : null}
+
           {/* Format Selection */}
           <div>
             <label className="text-xs font-semibold text-gray-300 block mb-2">

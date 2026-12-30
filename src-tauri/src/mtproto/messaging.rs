@@ -73,6 +73,76 @@ pub struct SearchMessagesOptions {
     pub min_date: Option<i32>,
     pub max_date: Option<i32>,
     pub from_id: Option<String>,
+    pub top_msg_id: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportHistoryFilter {
+    pub limit: usize,
+    pub topic_id: Option<i32>,
+    pub from_date: Option<i64>,
+    pub to_date: Option<i64>,
+    pub selected_types: Vec<String>,
+}
+
+pub fn normalize_export_epoch_secs(v: i64) -> i64 {
+    if v > 10_000_000_000 {
+        v / 1000
+    } else {
+        v
+    }
+}
+
+pub fn filter_cached_topic_messages(
+    messages: Vec<MessageItem>,
+    topic_id: i32,
+) -> Vec<MessageItem> {
+    if topic_id <= 0 {
+        return messages;
+    }
+    messages
+        .into_iter()
+        .filter(|m| m.id == topic_id || m.reply_to_msg_id == Some(topic_id))
+        .collect()
+}
+
+pub fn filter_messages_for_export(
+    messages: Vec<MessageItem>,
+    filter: &ExportHistoryFilter,
+) -> Vec<MessageItem> {
+    let from_date = filter.from_date.map(normalize_export_epoch_secs);
+    let to_date = filter.to_date.map(normalize_export_epoch_secs);
+    let limit = filter.limit.clamp(1, 10_000);
+    let mut out: Vec<MessageItem> = messages
+        .into_iter()
+        .filter(|m| {
+            if let Some(fd) = from_date {
+                if m.date < fd {
+                    return false;
+                }
+            }
+            if let Some(td) = to_date {
+                if m.date > td {
+                    return false;
+                }
+            }
+            if !filter.selected_types.is_empty() {
+                let m_type = m
+                    .media_type
+                    .as_deref()
+                    .unwrap_or("text")
+                    .to_ascii_lowercase();
+                if !filter.selected_types.iter().any(|t| t == &m_type) {
+                    return false;
+                }
+            }
+            true
+        })
+        .take(limit)
+        .collect();
+    out.sort_by(|a, b| a.date.cmp(&b.date).then_with(|| a.id.cmp(&b.id)));
+    out
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -772,6 +842,8 @@ pub async fn edit_message(
             schedule_repeat_period: None,
             quick_reply_shortcut_id: None,
             rich_message: None,
+            transcribed: false,
+            transcription_timestamps: None,
         })
         .await
         .map_err(|e| format!("messages.editMessage failed: {e}"))?;
@@ -992,6 +1064,7 @@ pub async fn translate_message(
             text: None,
             to_lang: to_lang.to_string(),
             tone: None,
+            r#ref: None,
         })
         .await
         .map_err(|e| format!("messages.translateText failed: {e}"))?;
@@ -1170,6 +1243,8 @@ pub async fn create_poll(
             effect: None,
             allow_paid_stars: None,
             suggested_post: None,
+            transcribed: false,
+            transcription_timestamps: None,
         })
         .await
         .map_err(|e| format!("createPoll failed: {e}"))?;
@@ -1267,6 +1342,8 @@ pub async fn stop_poll(
             schedule_repeat_period: None,
             quick_reply_shortcut_id: None,
             rich_message: None,
+            transcribed: false,
+            transcription_timestamps: None,
         })
         .await
         .map_err(|e| format!("stopPoll failed: {e}"))?;
@@ -1309,7 +1386,7 @@ pub async fn search_messages(
             from_id,
             saved_peer_id,
             saved_reaction,
-            top_msg_id: None,
+            top_msg_id: opts.top_msg_id,
             filter,
             min_date: opts.min_date.unwrap_or(0),
             max_date: opts.max_date.unwrap_or(0),
@@ -1815,6 +1892,118 @@ pub async fn get_discussion_message(
     }))
 }
 
+pub async fn get_topic_messages_for_export(
+    pool: &MtprotoPool,
+    account_id: &str,
+    chat_id: &str,
+    topic_id: i32,
+    limit: Option<usize>,
+    offset_id: i32,
+    from_date: Option<i64>,
+    to_date: Option<i64>,
+) -> Result<Vec<MessageItem>, String> {
+    let client = pool.get_connected_client(account_id)?;
+    let input_peer = pool.resolve_input_peer(account_id, chat_id).await?;
+    let lim = limit.unwrap_or(100).clamp(1, 100) as i32;
+    let is_self = chat_id.eq_ignore_ascii_case("me")
+        || chat_id.eq_ignore_ascii_case("self")
+        || chat_id == account_id;
+
+    let replies_res = client
+        .invoke(&tl::functions::messages::GetReplies {
+            peer: input_peer.clone(),
+            msg_id: topic_id,
+            offset_id,
+            offset_date: 0,
+            add_offset: 0,
+            limit: lim,
+            max_id: 0,
+            min_id: 0,
+            hash: 0,
+        })
+        .await;
+
+    let (raw_msgs, users, chats) = match replies_res {
+        Ok(res) => {
+            let (m, u, c, _) = unpack_messages_response(res);
+            if !m.is_empty() {
+                (m, u, c)
+            } else {
+                let search_res = client
+                    .invoke(&tl::functions::messages::Search {
+                        peer: input_peer,
+                        q: String::new(),
+                        from_id: None,
+                        saved_peer_id: None,
+                        saved_reaction: None,
+                        top_msg_id: Some(topic_id),
+                        filter: tl::enums::MessagesFilter::InputMessagesFilterEmpty,
+                        min_date: from_date.map(normalize_export_epoch_secs).unwrap_or(0) as i32,
+                        max_date: to_date.map(normalize_export_epoch_secs).unwrap_or(0) as i32,
+                        offset_id,
+                        add_offset: 0,
+                        limit: lim,
+                        max_id: 0,
+                        min_id: 0,
+                        hash: 0,
+                    })
+                    .await
+                    .map_err(|e| format!("messages.search (topic export) failed: {e}"))?;
+                let (sm, su, sc, _) = unpack_messages_response(search_res);
+                (sm, su, sc)
+            }
+        }
+        Err(_) => {
+            let search_res = client
+                .invoke(&tl::functions::messages::Search {
+                    peer: input_peer,
+                    q: String::new(),
+                    from_id: None,
+                    saved_peer_id: None,
+                    saved_reaction: None,
+                    top_msg_id: Some(topic_id),
+                    filter: tl::enums::MessagesFilter::InputMessagesFilterEmpty,
+                    min_date: from_date.map(normalize_export_epoch_secs).unwrap_or(0) as i32,
+                    max_date: to_date.map(normalize_export_epoch_secs).unwrap_or(0) as i32,
+                    offset_id,
+                    add_offset: 0,
+                    limit: lim,
+                    max_id: 0,
+                    min_id: 0,
+                    hash: 0,
+                })
+                .await
+                .map_err(|e| format!("messages.search (topic export) failed: {e}"))?;
+            let (sm, su, sc, _) = unpack_messages_response(search_res);
+            (sm, su, sc)
+        }
+    };
+
+    let lookup = TlPeerLookup::from_vecs(users, chats);
+    pool.cache_tl_peers(account_id, &lookup).await;
+    let mut raw_map = HashMap::with_capacity(raw_msgs.len());
+    for m in &raw_msgs {
+        raw_map.insert(m.id(), m.clone());
+    }
+    let read_outbox = pool.get_read_outbox_max_id(account_id, chat_id);
+    let mut items: Vec<MessageItem> = raw_msgs
+        .iter()
+        .filter_map(|m| {
+            map_tl_message_to_item(
+                m,
+                account_id,
+                chat_id,
+                &lookup,
+                &raw_map,
+                is_self,
+                read_outbox,
+            )
+        })
+        .collect();
+    items.sort_by_key(|m| (m.date, m.id));
+    Ok(items)
+}
+
 #[allow(dead_code)]
 fn _peer_kind_check(k: PeerKind) -> bool {
     matches!(k, PeerKind::User | PeerKind::Chat | PeerKind::Channel)
@@ -1916,6 +2105,8 @@ mod tests {
             schedule_repeat_period: None,
             summary_from_language: None,
             rich_message: None,
+            transcribed: false,
+            transcription_timestamps: None,
         })
     }
 
@@ -1967,5 +2158,54 @@ mod tests {
         );
         assert_eq!(filtered_chan.len(), 1);
         assert_eq!(filtered_chan[0].id(), 20);
+    }
+
+    #[test]
+    fn test_export_topic_and_date_range_filtering() {
+        assert_eq!(normalize_export_epoch_secs(1_700_000_000_000), 1_700_000_000);
+        assert_eq!(normalize_export_epoch_secs(1_700_000_000), 1_700_000_000);
+
+        let msgs = vec![
+            MessageItem {
+                id: 10,
+                date: 1_700_000_100,
+                reply_to_msg_id: Some(42),
+                media_type: None,
+                text: "Topic 42 early".to_string(),
+                ..Default::default()
+            },
+            MessageItem {
+                id: 42,
+                date: 1_700_000_200,
+                reply_to_msg_id: None,
+                media_type: Some("photo".to_string()),
+                text: "Topic 42 root".to_string(),
+                ..Default::default()
+            },
+            MessageItem {
+                id: 99,
+                date: 1_700_000_300,
+                reply_to_msg_id: Some(77),
+                media_type: Some("photo".to_string()),
+                text: "Other topic".to_string(),
+                ..Default::default()
+            },
+        ];
+
+        let topic_msgs = filter_cached_topic_messages(msgs.clone(), 42);
+        assert_eq!(topic_msgs.len(), 2);
+
+        let filtered = filter_messages_for_export(
+            topic_msgs,
+            &ExportHistoryFilter {
+                limit: 100,
+                topic_id: Some(42),
+                from_date: Some(1_700_000_150_000),
+                to_date: Some(1_700_000_250),
+                selected_types: vec!["photo".to_string()],
+            },
+        );
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].id, 42);
     }
 }

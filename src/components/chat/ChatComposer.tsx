@@ -1,8 +1,8 @@
-import React, { useMemo, useRef, useState } from 'react'
-import { Lock, Paperclip, Smile, Star, Volume2, VolumeX, X } from 'lucide-react'
-import { ChatDetails, DialogItem, InlineBotResultItem, InlineBotResultsPayload, MessageItem, QuickReplyShortcutItem, ScheduledMessageItem } from '../../types/telegram'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { Film, Lock, Paperclip, Quote, Send, Smile, Sparkles, Star, Trash2, Video, Volume2, VolumeX, X } from 'lucide-react'
+import { ChatDetails, DialogItem, InlineBotResultItem, InlineBotResultsPayload, MessageItem, QuickReplyShortcutItem, ScheduledMessageItem, StickerItem } from '../../types/telegram'
 import { useI18n } from '../../i18n'
-import { isRTL } from '../../utils/textUtils'
+import { formatDuration, isRTL } from '../../utils/textUtils'
 import { safeOpenExternalUrl } from '../../utils/telegramLink'
 import { BotMenuButtonType, BotMenuDrawer } from './BotMenuDrawer'
 import { formatScheduledRemaining } from './chatDateHelpers'
@@ -12,6 +12,18 @@ import { SendButtonGroup, VoiceRecorderBar } from './ComposerControls'
 import { AttachmentPopover, FloatingFormatToolbar, MentionAutocompletePopup } from './ComposerPopovers'
 import { ComposerTopBars } from './ComposerTopBars'
 import { CustomEmojiView } from './CustomEmojiView'
+import {
+  EDIT_GIF_STAGED_EVENT,
+  getStagedEditGif,
+  parseComposerMarkdownBlockquotes,
+  setStagedEditGif,
+} from './hooks/useChatSendActions'
+import {
+  getVideoNoteClipStyle,
+  useVideoNoteRecorder,
+  VIDEO_NOTE_SHAPES,
+  VideoNoteShape,
+} from './hooks/useVoiceRecorder'
 import { InlineBotResultsPanel } from './InlineBotResultsPanel'
 import { QuickRepliesPanel } from './QuickRepliesPanel'
 import { ReplyKeyboardPanel, ReplyKeyboardToggleButton } from './ReplyKeyboardPanel'
@@ -79,6 +91,15 @@ export interface ChatComposerProps {
   onStartRecording: () => void
   onCancelRecording: () => void
   onStopAndSendRecording: () => void
+  isRecordingVideoNote?: boolean
+  videoNoteDuration?: number
+  videoNoteShape?: VideoNoteShape
+  setVideoNoteShape?: React.Dispatch<React.SetStateAction<VideoNoteShape>>
+  videoNoteStream?: MediaStream | null
+  isUploadingVideoNote?: boolean
+  onStartVideoNoteRecording?: (shape?: VideoNoteShape) => void
+  onCancelVideoNoteRecording?: () => void
+  onStopAndSendVideoNoteRecording?: () => void
   botInfoState: any
   botMenuButtonState: BotMenuButtonType | null
   activeReplyMarkup: any
@@ -115,6 +136,62 @@ export const ChatComposer: React.FC<ChatComposerProps> = (p) => {
   const [isFormatAiOpen, setIsFormatAiOpen] = useState(false)
   const [customScheduleTime, setCustomScheduleTime] = useState('')
   const [mentionQuery, setMentionQuery] = useState<{ query: string; startPos: number } | null>(null)
+  const [stagedEditGif, setStagedEditGifLocal] = useState<StickerItem | null>(null)
+  const videoPreviewRef = useRef<HTMLVideoElement | null>(null)
+
+  const fallbackVideoRecorder = useVideoNoteRecorder({
+    chat,
+    replyMessage: p.replyMessage,
+    setReplyMessage: p.setReplyMessage,
+    activeTopicId: null,
+    isMonoforumChat: p.isMonoforumChat,
+    activeMonoforumPeerId: p.activeMonoforumPeerId,
+    showToast: p.onShowToast,
+  })
+
+  const isRecordingVideoNote = p.isRecordingVideoNote ?? fallbackVideoRecorder.isRecordingVideoNote
+  const videoNoteDuration = p.videoNoteDuration ?? fallbackVideoRecorder.videoNoteDuration
+  const videoNoteShape = p.videoNoteShape ?? fallbackVideoRecorder.videoNoteShape
+  const setVideoNoteShape = p.setVideoNoteShape ?? fallbackVideoRecorder.setVideoNoteShape
+  const videoNoteStream = p.videoNoteStream ?? fallbackVideoRecorder.videoNoteStream
+  const isUploadingVideoNote = p.isUploadingVideoNote ?? fallbackVideoRecorder.isUploadingVideoNote
+  const onStartVideoNoteRecording = p.onStartVideoNoteRecording ?? fallbackVideoRecorder.handleStartVideoNoteRecording
+  const onCancelVideoNoteRecording = p.onCancelVideoNoteRecording ?? fallbackVideoRecorder.handleCancelVideoNoteRecording
+  const onStopAndSendVideoNoteRecording = p.onStopAndSendVideoNoteRecording ?? fallbackVideoRecorder.handleStopAndSendVideoNoteRecording
+
+  useEffect(() => {
+    if (!videoPreviewRef.current) return
+    if (videoNoteStream) {
+      videoPreviewRef.current.srcObject = videoNoteStream
+      videoPreviewRef.current.play().catch(() => {})
+    } else {
+      videoPreviewRef.current.srcObject = null
+    }
+  }, [videoNoteStream, isRecordingVideoNote])
+
+  useEffect(() => {
+    if (!p.editingMessage) {
+      setStagedEditGifLocal(null)
+      return
+    }
+    const accId = chat?.accountId || p.editingMessage.accountId
+    const chatId = chat?.id || p.editingMessage.chatId
+    const msgId = p.editingMessage.id
+    setStagedEditGifLocal(getStagedEditGif(accId, chatId, msgId))
+    const handler = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ key?: string; gif?: StickerItem | null }>).detail
+      if (detail?.key === `${accId}:${chatId}:${msgId}`) {
+        setStagedEditGifLocal(detail.gif || null)
+      }
+    }
+    window.addEventListener(EDIT_GIF_STAGED_EVENT, handler)
+    return () => window.removeEventListener(EDIT_GIF_STAGED_EVENT, handler)
+  }, [p.editingMessage?.id, chat?.accountId, chat?.id])
+
+  const parsedBlockquotes = useMemo(
+    () => parseComposerMarkdownBlockquotes(p.inputText.trim()),
+    [p.inputText]
+  )
 
   const mentionCandidates = useMemo(() => {
     if (!mentionQuery || (!chat?.isGroup && !chatDetails?.isGroup)) return []
@@ -185,8 +262,105 @@ export const ChatComposer: React.FC<ChatComposerProps> = (p) => {
           </div>
         ) : (
           <div className="p-3 relative z-30">
+            {p.editingMessage && (
+              <div className="mb-2 flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-accent-cyan/10 border border-accent-cyan/25 text-[11px]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Film className="w-3.5 h-3.5 text-accent-cyan shrink-0" />
+                  {stagedEditGif ? (
+                    <span className="text-emerald-300 font-semibold truncate">
+                      Saved GIF #{stagedEditGif.id} staged to replace media
+                    </span>
+                  ) : (
+                    <span className="text-gray-300 truncate">
+                      Editing message — attach a saved GIF or type <code className="font-mono text-accent-cyan">&gt;</code> / <code className="font-mono text-accent-cyan">**&gt;</code> for quote
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {stagedEditGif && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const accId = chat?.accountId || p.editingMessage!.accountId
+                        const chatId = chat?.id || p.editingMessage!.chatId
+                        setStagedEditGif(accId, chatId, p.editingMessage!.id, null)
+                        setStagedEditGifLocal(null)
+                      }}
+                      className="p-1 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                      title="Clear replacement GIF"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={!p.canSendMedia}
+                    onClick={() => p.canSendMedia && p.setIsStickerDrawerOpen(true)}
+                    className="px-2.5 py-1 rounded-lg bg-accent-cyan/20 hover:bg-accent-cyan/30 text-accent-cyan font-semibold cursor-pointer disabled:opacity-40"
+                  >
+                    {stagedEditGif ? 'Change GIF' : 'Replace with GIF'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {parsedBlockquotes.entities.length > 0 && (
+              <div className="mb-1.5 px-2.5 py-1 rounded-lg bg-primary-500/10 border border-primary-500/20 text-[10.5px] text-primary-300 flex items-center gap-1.5">
+                <Quote className="w-3 h-3 shrink-0" />
+                <span>
+                  {parsedBlockquotes.entities.some((e) => e.type === 'expandable_blockquote')
+                    ? 'Expandable Telegram Quote entity ready (**>)'
+                    : 'Telegram Quote entity ready (>)'}
+                </span>
+              </div>
+            )}
+
             {p.isRecordingVoice ? (
               <VoiceRecorderBar recordingDuration={p.recordingDuration} recordingWaveform={p.recordingWaveform} isUploadingVoice={p.isUploadingVoice} onCancel={p.onCancelRecording} onStopAndSend={p.onStopAndSendRecording} />
+            ) : isRecordingVideoNote ? (
+              <div className="flex flex-col sm:flex-row items-center gap-3 w-full bg-dark-800/95 border border-accent-violet/35 rounded-2xl px-4 py-2.5 shadow-lg animate-in fade-in duration-150">
+                <div className="flex items-center gap-3 shrink-0">
+                  <div className="w-16 h-16 bg-black/70 border border-white/15 overflow-hidden relative shrink-0" style={getVideoNoteClipStyle(videoNoteShape)}>
+                    <video ref={videoPreviewRef} autoPlay muted playsInline className="w-full h-full object-cover scale-x-[-1]" />
+                  </div>
+                  <div className="flex flex-col">
+                    <div className="flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse" />
+                      <span className="font-mono text-xs font-bold text-rose-300">{formatDuration(videoNoteDuration)}</span>
+                    </div>
+                    <span className="text-[10px] text-gray-400 flex items-center gap-1 mt-0.5">
+                      <Sparkles className="w-3 h-3 text-amber-400" />
+                      <span>Premium Shape: {VIDEO_NOTE_SHAPES.find((s) => s.id === videoNoteShape)?.label}</span>
+                    </span>
+                  </div>
+                </div>
+                <div className="flex-1 flex items-center gap-1.5 flex-wrap justify-center">
+                  {VIDEO_NOTE_SHAPES.map((shapeOpt) => (
+                    <button
+                      key={shapeOpt.id}
+                      type="button"
+                      onClick={() => setVideoNoteShape(shapeOpt.id)}
+                      className={`px-2 py-1 rounded-xl text-[11px] font-medium border transition-colors cursor-pointer flex items-center gap-1 ${
+                        videoNoteShape === shapeOpt.id
+                          ? 'bg-accent-violet/25 border-accent-violet text-white'
+                          : 'bg-dark-900/70 border-white/10 text-gray-300 hover:text-white'
+                      }`}
+                      title={`Mask shape: ${shapeOpt.label}`}
+                    >
+                      <span>{shapeOpt.emoji}</span>
+                      <span>{shapeOpt.label}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button type="button" onClick={onCancelVideoNoteRecording} disabled={isUploadingVideoNote} className="p-2 text-gray-400 hover:text-red-400 hover:bg-red-500/10 rounded-xl cursor-pointer" title="Cancel video note">
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                  <button type="button" onClick={onStopAndSendVideoNoteRecording} disabled={isUploadingVideoNote} className="p-2.5 bg-accent-violet hover:bg-violet-500 text-white rounded-xl shadow-glow flex items-center justify-center cursor-pointer" title="Send video note">
+                    {isUploadingVideoNote ? <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" /> : <Send className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
             ) : (!p.canSendMessages && !p.editingMessage) ? (
               <div className="flex items-center justify-center py-3.5 px-4 bg-dark-850/80 border border-white/5 rounded-2xl text-xs text-gray-400 gap-2">
                 <Lock className="w-4 h-4 text-gray-500" /><span>{chat.isChannel ? 'Posting in this channel is restricted' : 'Sending messages is not allowed in this group'}</span>
@@ -291,6 +465,11 @@ export const ChatComposer: React.FC<ChatComposerProps> = (p) => {
                       if (e.ctrlKey || e.metaKey) {
                         if (e.key === 'b' || e.key === 'B') { e.preventDefault(); applyTextFormat('**'); return }
                         if (e.key === 'i' || e.key === 'I' || e.key === 'u' || e.key === 'U') { e.preventDefault(); applyTextFormat('__'); return }
+                        if (e.shiftKey && (e.key === '.' || e.key === '>')) {
+                          e.preventDefault()
+                          applyTextFormat((s) => (s.trimStart().startsWith('>') ? `**> ${s.replace(/^\s*>\s?/, '')}||` : `> ${s}`))
+                          return
+                        }
                       }
                       if (e.key === 'Escape' && p.editingMessage && !p.isScheduleModalOpen && !p.isSendMenuOpen && !p.isStickerDrawerOpen && !p.isAttachMenuOpen) {
                         e.preventDefault(); e.stopPropagation(); p.onCancelEdit(); return
@@ -315,6 +494,26 @@ export const ChatComposer: React.FC<ChatComposerProps> = (p) => {
                   onOpenScheduleModal={() => p.setIsScheduleModalOpen(true)} onOpenScheduledList={p.onOpenScheduledList}
                   onStartRecording={p.onStartRecording} onShowToast={p.onShowToast}
                 />
+                {!p.editingMessage && !p.inputText.trim() && p.stagedAttachments.length === 0 && (
+                  <button
+                    type="button"
+                    disabled={!p.canSendMedia || p.slowModeSecondsLeft > 0}
+                    aria-label="Record Video Note"
+                    onClick={() => {
+                      if (!p.canSendMedia) p.onShowToast('Sending video notes is restricted in this group.')
+                      else if (p.slowModeSecondsLeft > 0) p.onShowToast(`Slow mode active. Please wait ${p.slowModeSecondsLeft}s.`)
+                      else void onStartVideoNoteRecording(videoNoteShape)
+                    }}
+                    className={`p-2.5 rounded-2xl shrink-0 min-w-[40px] min-h-[40px] flex items-center justify-center ${
+                      !p.canSendMedia || p.slowModeSecondsLeft > 0
+                        ? 'opacity-30 cursor-not-allowed text-gray-600'
+                        : 'text-gray-400 hover:text-accent-violet hover:bg-dark-800 cursor-pointer'
+                    }`}
+                    title="Record Round / Multi-Shape Video Note"
+                  >
+                    <Video className="w-4 h-4" />
+                  </button>
+                )}
               </form>
             )}
 

@@ -1160,6 +1160,8 @@ mod tests {
             schedule_repeat_period: None,
             summary_from_language: None,
             rich_message: None,
+            transcribed: false,
+            transcription_timestamps: None,
         });
 
         handle_new_message_logic(&pool, "1001", &outgoing_msg, &lookup, false);
@@ -1219,6 +1221,8 @@ mod tests {
             schedule_repeat_period: None,
             summary_from_language: None,
             rich_message: None,
+            transcribed: false,
+            transcription_timestamps: None,
         });
         handle_new_message_logic(&pool, "1001", &new_out_msg, &lookup, false);
         let new_dlg = dialogs_repo::get_dialog(&pool.db, "1001", "777")
@@ -1277,6 +1281,8 @@ mod tests {
             schedule_repeat_period: None,
             summary_from_language: None,
             rich_message: None,
+            transcribed: false,
+            transcription_timestamps: None,
         });
         handle_new_message_logic(&pool, "1001", &incoming_msg, &lookup, false);
         let dlg_after_in = dialogs_repo::get_dialog(&pool.db, "1001", "555")
@@ -1335,6 +1341,8 @@ mod tests {
             schedule_repeat_period: None,
             summary_from_language: None,
             rich_message: None,
+            transcribed: false,
+            transcription_timestamps: None,
         });
         handle_edit_message_logic(&pool, "1001", &edited_msg, &lookup);
         handle_delete_messages_logic(&pool, "1001", None, &[52]);

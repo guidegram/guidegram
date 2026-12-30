@@ -1,5 +1,6 @@
+use crate::models::BotFullInfo;
 use crate::mtproto::client_pool::MtprotoPool;
-use crate::mtproto::mappers::TlPeerLookup;
+use crate::mtproto::mappers::{map_bot_full_info, TlPeerLookup};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 use grammers_tl_types as tl;
@@ -21,6 +22,27 @@ pub struct SendInlineResultOptions {
 pub struct BotCommandInput {
     pub command: String,
     pub description: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BotSettingsInput {
+    pub inline_mode: Option<bool>,
+    pub inline_placeholder: Option<String>,
+    pub inline_geo: Option<bool>,
+    pub inline_feedback: Option<i32>,
+    pub nochats: Option<bool>,
+    pub chat_history: Option<bool>,
+    pub business: Option<bool>,
+    pub can_manage_bots: Option<bool>,
+    pub guestchat: Option<bool>,
+    pub guard: Option<bool>,
+    pub forum_view: Option<bool>,
+    pub forum_can_manage_topics: Option<bool>,
+    pub forum_sidebar: Option<bool>,
+    pub has_topic_sidebar: Option<bool>,
+    pub bot_to_bot_communication_mode: Option<bool>,
+    pub callback_mode: Option<String>,
 }
 
 fn default_webview_theme_params() -> tl::enums::DataJson {
@@ -454,6 +476,167 @@ pub async fn get_bot_info(
     }))
 }
 
+pub async fn get_bot_full_info(
+    pool: &MtprotoPool,
+    account_id: &str,
+    bot_id: Option<&str>,
+    lang_code: Option<&str>,
+) -> Result<BotFullInfo, String> {
+    let client = pool.get_connected_client(account_id)?;
+    let input_bot = match bot_id.filter(|s| !s.trim().is_empty()) {
+        Some(bid) => Some(pool.resolve_input_user(account_id, bid).await?),
+        None => None,
+    };
+
+    let info_res = client
+        .invoke(&tl::functions::bots::GetBotInfo {
+            bot: input_bot.clone(),
+            lang_code: lang_code.unwrap_or("").to_string(),
+        })
+        .await
+        .map_err(|e| format!("bots.getBotInfo failed: {e}"))?;
+    let tl::enums::bots::BotInfo::Info(bot_info) = info_res;
+
+    let full_target = input_bot.unwrap_or(tl::enums::InputUser::UserSelf);
+    match client
+        .invoke(&tl::functions::users::GetFullUser { id: full_target })
+        .await
+    {
+        Ok(tl::enums::users::UserFull::Full(uf)) => {
+            let lookup = TlPeerLookup::from_vecs(uf.users.clone(), uf.chats.clone());
+            pool.cache_tl_peers(account_id, &lookup).await;
+            let tl::enums::UserFull::Full(full) = uf.full_user;
+            let target_user = uf
+                .users
+                .iter()
+                .find_map(|u| match u {
+                    tl::enums::User::User(usr) if usr.id == full.id => Some(usr),
+                    _ => None,
+                })
+                .or_else(|| {
+                    uf.users.first().and_then(|u| match u {
+                        tl::enums::User::User(usr) => Some(usr),
+                        _ => None,
+                    })
+                });
+            Ok(map_bot_full_info(target_user, Some(&full), Some(&bot_info)))
+        }
+        Err(_) => Ok(map_bot_full_info(None, None, Some(&bot_info))),
+    }
+}
+
+pub fn build_set_bot_settings_request(
+    bot: Option<tl::enums::InputUser>,
+    settings: &BotSettingsInput,
+) -> tl::functions::bots::SetBotSettings {
+    tl::functions::bots::SetBotSettings {
+        bot,
+        inline_mode: settings.inline_mode,
+        inline_placeholder: settings.inline_placeholder.clone(),
+        inline_geo: settings.inline_geo,
+        inline_feedback: settings.inline_feedback,
+        nochats: settings.nochats,
+        chat_history: settings.chat_history,
+        business: settings.business,
+        can_manage_bots: settings.can_manage_bots,
+        guestchat: settings.guestchat,
+        guard: settings.guard,
+        forum_view: settings.forum_view,
+        forum_can_manage_topics: settings.forum_can_manage_topics,
+        forum_sidebar: settings.forum_sidebar.or(settings.has_topic_sidebar),
+        bot_to_bot_communication_mode: settings.bot_to_bot_communication_mode,
+        callback_mode: settings.callback_mode.clone(),
+    }
+}
+
+pub async fn set_bot_settings(
+    pool: &MtprotoPool,
+    account_id: &str,
+    bot_id: Option<&str>,
+    settings: BotSettingsInput,
+) -> Result<Value, String> {
+    let client = pool.get_connected_client(account_id)?;
+    let bot = match bot_id.filter(|s| !s.trim().is_empty()) {
+        Some(bid) => Some(pool.resolve_input_user(account_id, bid).await?),
+        None => None,
+    };
+
+    let req = build_set_bot_settings_request(bot, &settings);
+    let tl::enums::User::User(u) = client
+        .invoke(&req)
+        .await
+        .map_err(|e| format!("bots.setBotSettings failed: {e}"))?
+    else {
+        return Ok(json!({ "ok": true }));
+    };
+
+    Ok(json!({
+        "id": u.id.to_string(),
+        "username": u.username,
+        "botForumSidebar": u.bot_forum_sidebar,
+        "hasTopicSidebar": u.bot_forum_sidebar,
+        "botForumView": u.bot_forum_view,
+        "botForumCanManageTopics": u.bot_forum_can_manage_topics,
+        "canManageBots": u.bot_can_manage_bots,
+        "botGuestchat": u.bot_guestchat,
+        "botGuard": u.bot_guard,
+    }))
+}
+
+pub async fn get_bot_widget_query_answer(
+    pool: &MtprotoPool,
+    account_id: &str,
+    peer_id: &str,
+    msg_id: i32,
+    data: &[u8],
+) -> Result<Value, String> {
+    let client = pool.get_connected_client(account_id)?;
+    let peer = pool.resolve_input_peer(account_id, peer_id).await?;
+    let tl::enums::messages::BotWidgetQueryAnswer::Answer(ans) = client
+        .invoke(&tl::functions::messages::GetBotWidgetQueryAnswer {
+            peer,
+            msg_id,
+            query_type: tl::enums::WidgetQueryType::Data(tl::types::WidgetQueryTypeData {
+                with_wallet: false,
+            }),
+            data: data.to_vec(),
+        })
+        .await
+        .map_err(|e| format!("messages.getBotWidgetQueryAnswer failed: {e}"))?;
+    Ok(json!({ "result": ans.result }))
+}
+
+pub fn map_widget_public_data_to_json(res: &tl::enums::messages::WidgetPublicData) -> Value {
+    match res {
+        tl::enums::messages::WidgetPublicData::NotModified(nm) => json!({
+            "modified": false,
+            "period": nm.period,
+        }),
+        tl::enums::messages::WidgetPublicData::Data(d) => json!({
+            "modified": true,
+            "hash": d.hash.to_string(),
+            "data": d.data,
+            "period": d.period,
+        }),
+    }
+}
+
+pub async fn get_widget_public_data(
+    pool: &MtprotoPool,
+    account_id: &str,
+    peer_id: &str,
+    msg_id: i32,
+    hash: i64,
+) -> Result<Value, String> {
+    let client = pool.get_connected_client(account_id)?;
+    let peer = pool.resolve_input_peer(account_id, peer_id).await?;
+    let res = client
+        .invoke(&tl::functions::messages::GetWidgetPublicData { peer, msg_id, hash })
+        .await
+        .map_err(|e| format!("messages.getWidgetPublicData failed: {e}"))?;
+    Ok(map_widget_public_data_to_json(&res))
+}
+
 pub async fn set_bot_commands(
     pool: &MtprotoPool,
     account_id: &str,
@@ -533,5 +716,37 @@ mod tests {
             )),
             json!({ "type": "web_app", "text": "Open App", "url": "https://example.com/app" })
         );
+    }
+
+    #[test]
+    fn test_bot_settings_has_topic_sidebar_and_widget_public_data() {
+        let req = build_set_bot_settings_request(
+            None,
+            &BotSettingsInput {
+                has_topic_sidebar: Some(true),
+                forum_view: Some(true),
+                ..Default::default()
+            },
+        );
+        assert_eq!(req.forum_sidebar, Some(true));
+        assert_eq!(req.forum_view, Some(true));
+
+        let modified = map_widget_public_data_to_json(
+            &tl::enums::messages::WidgetPublicData::Data(tl::types::messages::WidgetPublicData {
+                hash: 777,
+                data: "{\"ok\":true}".to_string(),
+                period: 30,
+            }),
+        );
+        assert_eq!(modified["modified"], json!(true));
+        assert_eq!(modified["data"], json!("{\"ok\":true}"));
+
+        let not_modified = map_widget_public_data_to_json(
+            &tl::enums::messages::WidgetPublicData::NotModified(
+                tl::types::messages::WidgetPublicDataNotModified { period: 60 },
+            ),
+        );
+        assert_eq!(not_modified["modified"], json!(false));
+        assert_eq!(not_modified["period"], json!(60));
     }
 }

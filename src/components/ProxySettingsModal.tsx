@@ -21,8 +21,18 @@ import {
   ShieldCheck,
   ShieldOff,
   ExternalLink,
+  HardDrive,
+  Lock,
+  Upload,
+  Download,
 } from 'lucide-react'
 import { ProxyConfig, AccountInfo, AutoHarvestStatus, WarpStatus } from '../types/telegram'
+import type { ProxyHealthReport } from '../types/telegramTypes'
+import type {
+  EncryptedBackupManifest,
+  EncryptedBackupSummary,
+  EncryptedRestoreSummary,
+} from '../platform/api'
 import { useI18n } from '../i18n'
 import { useModalStack } from '../utils/modalStack'
 
@@ -206,6 +216,17 @@ export const ProxySettingsModal: React.FC<ProxySettingsModalProps> = ({
   const [isBenchmarking, setIsBenchmarking] = useState(false)
   const [isRotating, setIsRotating] = useState(false)
   const [autoConnectOnVpnDrop, setAutoConnectOnVpnDrop] = useState<boolean>(true)
+  const [proxyHealthReport, setProxyHealthReport] = useState<ProxyHealthReport | null>(null)
+  const [dohLatencyMs, setDohLatencyMs] = useState<number | null>(null)
+  const [dohStatus, setDohStatus] = useState<'unknown' | 'ok' | 'degraded'>('unknown')
+  const [backupPassphrase, setBackupPassphrase] = useState('')
+  const [backupArchivePath, setBackupArchivePath] = useState('')
+  const [backupStatusText, setBackupStatusText] = useState<string | null>(null)
+  const [backupErrorText, setBackupErrorText] = useState<string | null>(null)
+  const [isRunningBackupOp, setIsRunningBackupOp] = useState(false)
+  const [backupSummary, setBackupSummary] = useState<EncryptedBackupSummary | null>(null)
+  const [backupManifest, setBackupManifest] = useState<EncryptedBackupManifest | null>(null)
+  const [restoreSummary, setRestoreSummary] = useState<EncryptedRestoreSummary | null>(null)
 
   // Sync selectedAccountId if activeAccountId changes
   useEffect(() => {
@@ -245,6 +266,25 @@ export const ProxySettingsModal: React.FC<ProxySettingsModalProps> = ({
       window.guidegram.getHarvestStatus().then((st) => {
         if (st) setHarvestStatus(st)
       }).catch(() => {})
+    }
+
+    if (window.guidegram?.getProxyHealthReport) {
+      window.guidegram.getProxyHealthReport().then((rep) => {
+        if (rep) setProxyHealthReport(rep)
+      }).catch(() => {})
+    }
+
+    if ((window.guidegram as any)?.resolveDoh) {
+      const t0 = performance.now()
+      ;(window.guidegram as any)
+        .resolveDoh('api.telegram.org', 'A')
+        .then((ips: string[]) => {
+          setDohLatencyMs(Math.round(performance.now() - t0))
+          setDohStatus(Array.isArray(ips) && ips.length > 0 ? 'ok' : 'degraded')
+        })
+        .catch(() => {
+          setDohStatus('degraded')
+        })
     }
 
     const effectiveWarpId = targetAccount?.id || accounts[0]?.id || 'global'
@@ -294,6 +334,146 @@ export const ProxySettingsModal: React.FC<ProxySettingsModalProps> = ({
 
   const proxyOnCount = accounts.filter((a) => a.proxyConfig?.enabled).length
   const directCount = accounts.length - proxyOnCount
+
+  const failoverRecommendation = (() => {
+    const healthyCustom = proxies
+      .filter((p) => (p.pingMs ?? -1) > 0)
+      .sort((a, b) => (a.pingMs ?? 9999) - (b.pingMs ?? 9999))[0]
+    const healthyHarvest = harvestedProxies
+      .filter((p) => (p.pingMs ?? -1) > 0)
+      .sort((a, b) => (a.pingMs ?? 9999) - (b.pingMs ?? 9999))[0]
+
+    if (warpStatus.connected) {
+      return {
+        mode: 'warp',
+        label: `Cloudflare WARP Active (${warpStatus.pingMs ?? '~'}ms)`,
+        action: 'healthy',
+      }
+    }
+    if (healthyHarvest && (!healthyCustom || (healthyHarvest.pingMs ?? 9999) <= (healthyCustom.pingMs ?? 9999))) {
+      return {
+        mode: 'mtproto',
+        label: `Recommended Failover: ${healthyHarvest.name} (${healthyHarvest.pingMs}ms)`,
+        proxy: healthyHarvest,
+      }
+    }
+    if (healthyCustom) {
+      return {
+        mode: 'custom',
+        label: `Recommended Failover: ${healthyCustom.name} (${healthyCustom.pingMs}ms)`,
+        proxy: healthyCustom,
+      }
+    }
+    return {
+      mode: 'warp_fallback',
+      label: dohStatus === 'degraded'
+        ? 'DoH degraded — enable Cloudflare WARP tunnel or scan proxies'
+        : 'Enable Cloudflare WARP or scan channel proxies for resilient failover',
+    }
+  })()
+
+  const handleRefreshTelemetry = async () => {
+    try {
+      const [rep, warp] = await Promise.all([
+        window.guidegram?.getProxyHealthReport?.(),
+        window.guidegram?.getWarpStatus?.(targetAccount?.id || accounts[0]?.id || 'global'),
+      ])
+      if (rep) setProxyHealthReport(rep)
+      if (warp) setWarpStatus(warp)
+      if ((window.guidegram as any)?.resolveDoh) {
+        const t0 = performance.now()
+        const ips = await (window.guidegram as any).resolveDoh('api.telegram.org', 'A')
+        setDohLatencyMs(Math.round(performance.now() - t0))
+        setDohStatus(Array.isArray(ips) && ips.length > 0 ? 'ok' : 'degraded')
+      }
+    } catch (_) {}
+  }
+
+  const handleExportEncryptedBackup = async () => {
+    if (backupPassphrase.length < 4) {
+      setBackupErrorText('Passphrase must be at least 4 characters.')
+      return
+    }
+    setIsRunningBackupOp(true)
+    setBackupErrorText(null)
+    setBackupStatusText(null)
+    try {
+      const summary = await window.guidegram?.exportEncryptedDataBackup?.(backupPassphrase)
+      if (summary?.canceled) {
+        setBackupStatusText('Backup export canceled.')
+      } else if (summary) {
+        setBackupSummary(summary)
+        if (summary.outputPath) setBackupArchivePath(summary.outputPath)
+        setBackupStatusText(
+          `Encrypted snapshot saved (${summary.fileCount ?? 0} files, ${Math.round((summary.encryptedBytes ?? 0) / 1024)} KB).`
+        )
+      }
+    } catch (err: any) {
+      setBackupErrorText(err?.message || 'Encrypted backup export failed.')
+    } finally {
+      setIsRunningBackupOp(false)
+    }
+  }
+
+  const handleInspectEncryptedBackup = async () => {
+    if (!backupArchivePath.trim() || backupPassphrase.length < 4) {
+      setBackupErrorText('Provide backup archive path and passphrase (>= 4 chars).')
+      return
+    }
+    setIsRunningBackupOp(true)
+    setBackupErrorText(null)
+    try {
+      const manifest = await window.guidegram?.inspectEncryptedDataBackup?.(
+        backupArchivePath.trim(),
+        backupPassphrase
+      )
+      if (manifest) {
+        setBackupManifest(manifest)
+        setBackupStatusText(`Verified AES-256-GCM archive: ${manifest.entryCount} entries.`)
+      }
+    } catch (err: any) {
+      setBackupErrorText(err?.message || 'Archive verification failed (wrong passphrase or corrupted file).')
+    } finally {
+      setIsRunningBackupOp(false)
+    }
+  }
+
+  const handleRestoreEncryptedBackup = async () => {
+    if (!backupArchivePath.trim() || backupPassphrase.length < 4) {
+      setBackupErrorText('Provide backup archive path and passphrase (>= 4 chars).')
+      return
+    }
+    setIsRunningBackupOp(true)
+    setBackupErrorText(null)
+    try {
+      const res = await window.guidegram?.restoreEncryptedDataBackup?.(
+        backupArchivePath.trim(),
+        backupPassphrase,
+        true
+      )
+      if (res) {
+        setRestoreSummary(res)
+        setBackupStatusText(
+          `Restored ${res.restoredFiles} files into ${res.targetDir}. Restart app if DB was replaced.`
+        )
+      }
+    } catch (err: any) {
+      setBackupErrorText(err?.message || 'Encrypted restore failed.')
+    } finally {
+      setIsRunningBackupOp(false)
+    }
+  }
+
+  const handleSelectBackupArchive = async () => {
+    try {
+      const picked = await (window.guidegram as any)?.openFileDialog?.('document', false, 'Select Encrypted Backup (.ggbackup)')
+      const path = picked?.filePaths?.[0]
+      if (path) {
+        setBackupArchivePath(path)
+        setBackupErrorText(null)
+      }
+    } catch (_) {}
+  }
 
   const handleDirectAllAccounts = () => {
     if (accounts.length === 0) return
@@ -915,6 +1095,76 @@ export const ProxySettingsModal: React.FC<ProxySettingsModalProps> = ({
               <span className="w-2 h-2 rounded-full bg-accent-emerald animate-pulse" />
             )}
           </button>
+
+          <button
+            onClick={() => setActiveTab('backup' as any)}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-t-xl text-xs font-semibold transition-colors border-b-2 ${
+              (activeTab as string) === 'backup'
+                ? 'border-amber-400 text-amber-300 bg-amber-500/10'
+                : 'border-transparent text-gray-400 hover:text-gray-200'
+            }`}
+          >
+            <HardDrive className="w-3.5 h-3.5" />
+            <span>Encrypted Backup (L4)</span>
+          </button>
+        </div>
+
+        {/* L4 Health Telemetry & Failover Recommendation Strip */}
+        <div className="px-5 pt-3">
+          <div className="p-3 rounded-2xl bg-dark-900/70 border border-white/10 flex items-center justify-between gap-3 flex-wrap text-xs">
+            <div className="flex items-center gap-3 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-gray-300">
+                <Activity className="w-3.5 h-3.5 text-accent-cyan" />
+                <span>
+                  Proxies: {proxyHealthReport?.healthy ?? harvestStatus.healthyCount}/{proxyHealthReport?.total ?? harvestedProxies.length}
+                  {proxyHealthReport?.avgLatencyMs ? ` (${proxyHealthReport.avgLatencyMs}ms avg)` : ''}
+                </span>
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold border ${
+                  warpStatus.connected
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                    : 'bg-white/5 text-gray-400 border-white/10'
+                }`}
+              >
+                WARP: {warpStatus.connected ? `Connected (${warpStatus.pingMs ?? 0}ms)` : 'Standby'}
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold border ${
+                  dohStatus === 'ok'
+                    ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+                    : dohStatus === 'degraded'
+                    ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                    : 'bg-white/5 text-gray-400 border-white/10'
+                }`}
+              >
+                DoH: {dohStatus === 'ok' ? `Healthy (${dohLatencyMs ?? 0}ms)` : dohStatus === 'degraded' ? 'Degraded' : 'Checking'}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] text-amber-300 font-medium">
+                {failoverRecommendation.label}
+              </span>
+              {'proxy' in failoverRecommendation && failoverRecommendation.proxy && accounts.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleAssignProxyToAccount(failoverRecommendation.proxy)}
+                  className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/30 text-[10px] font-bold cursor-pointer"
+                >
+                  Apply Failover
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleRefreshTelemetry}
+                title="Refresh L4 Telemetry"
+                className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 cursor-pointer"
+              >
+                <RefreshCw className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
         </div>
 
         {/* Content */}
@@ -1557,6 +1807,132 @@ export const ProxySettingsModal: React.FC<ProxySettingsModalProps> = ({
                 <div>
                   Ephemeral WireGuard keys are generated entirely in-memory and discarded on exit. Zero personal data or identifiers are transmitted.
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 4: L4 Encrypted Portable Data Backup & Restore */}
+          {(activeTab as string) === 'backup' && (
+            <div className="space-y-4">
+              <div className="p-4 rounded-2xl bg-gradient-to-br from-amber-500/10 to-dark-800 border border-amber-500/25 space-y-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-300 flex items-center justify-center border border-amber-500/30">
+                    <Lock className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <div className="text-sm font-bold text-gray-100">
+                      AES-256-GCM Encrypted Portable Snapshot (`./data`)
+                    </div>
+                    <div className="text-[11px] text-gray-400">
+                      PBKDF2-HMAC-SHA256 (120k iterations) + authenticated SQLite & session snapshot with zeroized passphrase handling.
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <label className="block text-[11px] font-semibold text-gray-300">
+                    Encryption / Decryption Passphrase
+                  </label>
+                  <input
+                    type="password"
+                    value={backupPassphrase}
+                    onChange={(e) => setBackupPassphrase(e.target.value)}
+                    placeholder="Enter strong passphrase (>= 4 characters)..."
+                    className="w-full bg-dark-900 border border-white/10 rounded-xl px-3 py-2 text-xs text-gray-100 placeholder-gray-500 focus:outline-none focus:border-amber-400/50"
+                  />
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={handleExportEncryptedBackup}
+                    disabled={isRunningBackupOp || backupPassphrase.length < 4}
+                    className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-dark-900 text-xs font-bold flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Export Encrypted Snapshot</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-dark-800/80 border border-white/10 space-y-3">
+                <div className="text-xs font-bold text-gray-200 flex items-center gap-1.5">
+                  <Upload className="w-3.5 h-3.5 text-accent-cyan" />
+                  <span>Inspect & Restore Portable Snapshot</span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={backupArchivePath}
+                    onChange={(e) => setBackupArchivePath(e.target.value)}
+                    placeholder="Path to .ggbackup encrypted archive..."
+                    className="flex-1 bg-dark-900 border border-white/10 rounded-xl px-3 py-2 text-xs text-gray-100 font-mono placeholder-gray-500 focus:outline-none focus:border-accent-cyan/50"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSelectBackupArchive}
+                    className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-200 border border-white/10 text-xs font-semibold cursor-pointer"
+                  >
+                    Browse
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={handleInspectEncryptedBackup}
+                    disabled={isRunningBackupOp || !backupArchivePath.trim() || backupPassphrase.length < 4}
+                    className="px-3 py-1.5 rounded-xl bg-accent-cyan/20 hover:bg-accent-cyan/30 text-accent-cyan border border-accent-cyan/30 text-xs font-bold disabled:opacity-40 cursor-pointer"
+                  >
+                    Verify & Inspect
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRestoreEncryptedBackup}
+                    disabled={isRunningBackupOp || !backupArchivePath.trim() || backupPassphrase.length < 4}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 text-xs font-bold disabled:opacity-40 cursor-pointer"
+                  >
+                    Restore into ./data
+                  </button>
+                </div>
+
+                {backupStatusText && (
+                  <div className="p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-medium">
+                    {backupStatusText}
+                  </div>
+                )}
+                {backupErrorText && (
+                  <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-medium">
+                    {backupErrorText}
+                  </div>
+                )}
+
+                {backupSummary && (
+                  <div className="p-2.5 rounded-xl bg-dark-900/80 border border-white/5 text-[11px] text-gray-300 font-mono space-y-0.5">
+                    <div>Files: {backupSummary.fileCount} • Raw: {backupSummary.rawBytes} B • Encrypted: {backupSummary.encryptedBytes} B</div>
+                    <div className="truncate">SHA-256: {backupSummary.sha256Hex}</div>
+                  </div>
+                )}
+
+                {backupManifest && (
+                  <div className="p-2.5 rounded-xl bg-dark-900/80 border border-white/5 text-[11px] text-gray-300 space-y-1 max-h-36 overflow-y-auto">
+                    <div className="font-bold text-accent-cyan">
+                      {backupManifest.format} • {backupManifest.entryCount} verified files
+                    </div>
+                    {backupManifest.entries.slice(0, 20).map((e) => (
+                      <div key={e.path} className="font-mono text-[10px] text-gray-400 truncate">
+                        {e.path} ({e.sizeBytes} B)
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {restoreSummary && (
+                  <div className="p-2.5 rounded-xl bg-dark-900/80 border border-emerald-500/20 text-[11px] text-emerald-300 font-mono">
+                    Restored {restoreSummary.restoredFiles} files ({restoreSummary.skippedFiles} skipped), {restoreSummary.totalBytes} bytes.
+                  </div>
+                )}
               </div>
             </div>
           )}

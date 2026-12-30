@@ -15,3 +15,8 @@ strip = true
 
 [profile.release.package.guidegram-core]
 opt-level = 3
+
+[patch.crates-io]
+grammers-tl-types = { path = "crates/grammers-tl-types" }
+grammers-client = { path = "crates/grammers-client" }
+grammers-session = { path = "crates/grammers-session" }

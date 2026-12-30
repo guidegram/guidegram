@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
-import { Search, Pin, ShieldCheck, ShieldOff, X, Clock, Trash2, Globe, MessageSquare, Radio, Users, User, Archive, RefreshCw, Sparkles, Check, CheckCheck, Plus, Image, Link2, FileText, Music, Mic, Lock, UserCheck, UserX, Calendar, Bot, ExternalLink, Volume2, VolumeX } from 'lucide-react'
+import { Search, Pin, ShieldCheck, ShieldOff, X, Clock, Trash2, Globe, MessageSquare, Radio, Users, User, Archive, RefreshCw, Sparkles, Check, CheckCheck, CheckSquare, Plus, Image, Link2, FileText, Music, Mic, Lock, UserCheck, UserX, Calendar, Bot, ExternalLink, Volume2, VolumeX } from 'lucide-react'
 import { motion, AnimatePresence } from 'motion/react'
 import { DialogItem, AccountInfo, MessageItem, CloudFolderItem, ActiveStoryPeer, MessageEntityItem } from '../types/telegram'
 import { TabCategory } from './ChatTabs'
@@ -9,7 +9,8 @@ import { isRTL, formatFileSize, formatDuration } from '../utils/textUtils'
 import { CustomEmojiView } from './chat/CustomEmojiView'
 import { useI18n } from '../i18n'
 import { SmartContextMenu } from './SmartContextMenu'
-import { DIALOG_ROW_HEIGHT, VirtualDialogList, VirtualDialogListHandle } from './virtual/VirtualDialogList'
+import { computeShiftRangeIds, DIALOG_ROW_HEIGHT, VirtualDialogList, VirtualDialogListHandle } from './virtual/VirtualDialogList'
+import { undoActionQueue } from '../utils/undoActionQueue'
 
 const StoryViewerModal = React.lazy(() => import('./StoryViewerModal').then((m) => ({ default: m.StoryViewerModal })))
 const StoryComposerModal = React.lazy(() => import('./StoryComposerModal').then((m) => ({ default: m.StoryComposerModal })))
@@ -32,6 +33,7 @@ interface ChatListProps {
   onOpenProxyModal?: () => void
   onFoldersUpdated?: (folders: CloudFolderItem[]) => void
   onToggleMute?: (accountId: string, chatId: string, nextMuted: boolean) => void
+  onDialogsMutated?: (accountId: string, updater: (dialogs: DialogItem[]) => DialogItem[]) => void
 }
 
 /**
@@ -201,6 +203,7 @@ export const ChatList = React.memo<ChatListProps>(({
   onOpenProxyModal,
   onFoldersUpdated,
   onToggleMute,
+  onDialogsMutated,
 }) => {
   const { t, language, isRTL: isAppRtl, formatNumber } = useI18n()
   const isFa = language === 'fa'
@@ -219,6 +222,31 @@ export const ChatList = React.memo<ChatListProps>(({
   const [activeStoryPeers, setActiveStoryPeers] = useState<ActiveStoryPeer[]>([])
   const [storyRefreshKey, setStoryRefreshKey] = useState(0)
   const [pvFilter, setPvFilter] = useState<'all' | 'contacts' | 'non_contacts'>('all')
+  const [isMultiSelectMode, setIsMultiSelectMode] = useState(false)
+  const [selectedChatIds, setSelectedChatIds] = useState<Set<string>>(() => new Set())
+  const lastSelectedIndexRef = useRef<number | null>(null)
+  const [localHiddenChatIds, setLocalHiddenChatIds] = useState<Set<string>>(() => new Set())
+
+  useEffect(() => {
+    setIsMultiSelectMode(false)
+    setSelectedChatIds(new Set())
+    lastSelectedIndexRef.current = null
+    setLocalHiddenChatIds(new Set())
+  }, [account?.id])
+
+  useEffect(() => {
+    if (!isMultiSelectMode && selectedChatIds.size === 0) return
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setIsMultiSelectMode(false)
+        setSelectedChatIds(new Set())
+        lastSelectedIndexRef.current = null
+      }
+    }
+    window.addEventListener('keydown', handleEsc)
+    return () => window.removeEventListener('keydown', handleEsc)
+  }, [isMultiSelectMode, selectedChatIds.size])
 
   const isFolderTab = activeTab.startsWith('folder:')
   const currentFolderId = isFolderTab ? Number(activeTab.replace('folder:', '')) : null
@@ -284,22 +312,20 @@ export const ChatList = React.memo<ChatListProps>(({
   const handleTogglePin = useCallback(async (dialog: DialogItem) => {
     setContextMenu(null)
     if (currentFolder && currentFolder.id) {
+      const folderId = currentFolder.id
       const isCurrentlyPinned = peerMatches(currentFolder.pinnedPeerIds, dialog.id)
       const nextPinned = !isCurrentlyPinned
+      const prevFoldersSnapshot = cloudFolders ? [...cloudFolders] : null
 
-      if (window.guidegram?.toggleFolderPin) {
-        await window.guidegram.toggleFolderPin(dialog.accountId, currentFolder.id, dialog.id, nextPinned)
-      }
-
-      // Optimistically update cloudFolders
-      if (cloudFolders && onFoldersUpdated) {
+      const applyFolderPinOptimistic = (pinnedState: boolean) => {
+        if (!cloudFolders || !onFoldersUpdated) return
         const cleanId = dialog.id.replace(/^-100/, '').replace(/^-/, '')
         const updated = cloudFolders.map((f) => {
-          if (f.id !== currentFolder.id) return f
+          if (f.id !== folderId) return f
           let nextPinnedList = (f.pinnedPeerIds || []).filter((p) => p !== dialog.id && p.replace(/^-100/, '').replace(/^-/, '') !== cleanId)
           let nextIncludeList = (f.includePeerIds || []).filter((p) => p !== dialog.id && p.replace(/^-100/, '').replace(/^-/, '') !== cleanId)
 
-          if (nextPinned) {
+          if (pinnedState) {
             nextPinnedList.unshift(dialog.id)
           } else {
             const hasBroadFlags = f.contacts || f.nonContacts || f.groups || f.broadcasts || f.bots
@@ -316,14 +342,51 @@ export const ChatList = React.memo<ChatListProps>(({
         })
         onFoldersUpdated(updated)
       }
+
+      applyFolderPinOptimistic(nextPinned)
+      if (!nextPinned) {
+        undoActionQueue.enqueue({
+          kind: 'unpin',
+          accountId: dialog.accountId,
+          label: isFa ? `سنجاق «${dialog.title}» برداشته شد` : `Unpinned "${dialog.title}"`,
+          onCommit: async () => {
+            await window.guidegram?.toggleFolderPin?.(dialog.accountId, folderId, dialog.id, false)
+          },
+          onRollback: () => {
+            if (prevFoldersSnapshot && onFoldersUpdated) {
+              onFoldersUpdated(prevFoldersSnapshot)
+            }
+          },
+        })
+      } else if (window.guidegram?.toggleFolderPin) {
+        await window.guidegram.toggleFolderPin(dialog.accountId, folderId, dialog.id, true)
+      }
     } else {
       const nextPinned = !dialog.isPinned
-      dialog.isPinned = nextPinned
-      if (window.guidegram?.toggleDialogPin) {
-        await window.guidegram.toggleDialogPin(dialog.accountId, dialog.id, nextPinned)
+      const applyDialogPin = (pinnedState: boolean) => {
+        dialog.isPinned = pinnedState
+        onDialogsMutated?.(dialog.accountId, (list) =>
+          list.map((d) => (d.id === dialog.id ? { ...d, isPinned: pinnedState } : d))
+        )
+      }
+      applyDialogPin(nextPinned)
+      if (!nextPinned) {
+        undoActionQueue.enqueue({
+          kind: 'unpin',
+          accountId: dialog.accountId,
+          label: isFa ? `سنجاق «${dialog.title}» برداشته شد` : `Unpinned "${dialog.title}"`,
+          onCommit: async () => {
+            await window.guidegram?.toggleDialogPin?.(dialog.accountId, dialog.id, false)
+          },
+          onRollback: () => {
+            applyDialogPin(true)
+          },
+        })
+      } else if (window.guidegram?.toggleDialogPin) {
+        await window.guidegram.toggleDialogPin(dialog.accountId, dialog.id, true)
       }
     }
-  }, [currentFolder, cloudFolders, onFoldersUpdated])
+  }, [currentFolder, cloudFolders, onFoldersUpdated, onDialogsMutated, isFa])
 
   const handleToggleRead = useCallback(async (dialog: DialogItem) => {
     setContextMenu(null)
@@ -361,19 +424,80 @@ export const ChatList = React.memo<ChatListProps>(({
     }
   }, [t])
 
-  const handleDeleteOrLeave = useCallback(async (dialog: DialogItem) => {
+  const handleDeleteOrLeave = useCallback((dialog: DialogItem) => {
     setContextMenu(null)
+    const snapshot = { ...dialog }
     const actionLabel = dialog.isChannel
-      ? (t('chat.leave_channel') || 'Leave channel')
+      ? (isFa ? `خروج از کانال «${dialog.title}»` : `Left "${dialog.title}"`)
       : dialog.isGroup
-      ? (t('chat.leave_group') || 'Leave group')
-      : (t('chat.delete_chat') || 'Delete chat')
-    if (window.confirm(t('chat.confirm_delete') || `Are you sure you want to ${actionLabel.toLowerCase()} "${dialog.title}"?`)) {
-      if (window.guidegram?.leaveChat) {
-        await window.guidegram.leaveChat(dialog.accountId, dialog.id)
-      }
+      ? (isFa ? `خروج از گروه «${dialog.title}»` : `Left "${dialog.title}"`)
+      : (isFa ? `حذف گفتگوی «${dialog.title}»` : `Deleted "${dialog.title}"`)
+
+    setLocalHiddenChatIds((prev) => {
+      const next = new Set(prev)
+      next.add(dialog.id)
+      return next
+    })
+    onDialogsMutated?.(dialog.accountId, (list) => list.filter((d) => d.id !== dialog.id))
+
+    undoActionQueue.enqueue({
+      kind: 'delete_chat',
+      accountId: dialog.accountId,
+      label: actionLabel,
+      onCommit: async () => {
+        if (dialog.isChannel || dialog.isGroup) {
+          await window.guidegram?.leaveChat?.(dialog.accountId, dialog.id)
+        } else if (window.guidegram?.deleteChatHistory) {
+          await window.guidegram.deleteChatHistory(dialog.accountId, dialog.id, true)
+        } else {
+          await window.guidegram?.leaveChat?.(dialog.accountId, dialog.id)
+        }
+      },
+      onRollback: () => {
+        setLocalHiddenChatIds((prev) => {
+          const next = new Set(prev)
+          next.delete(dialog.id)
+          return next
+        })
+        onDialogsMutated?.(dialog.accountId, (list) =>
+          list.some((d) => d.id === snapshot.id) ? list : [snapshot, ...list]
+        )
+      },
+    })
+  }, [onDialogsMutated, isFa])
+
+  const handleToggleArchiveSingle = useCallback((dialog: DialogItem) => {
+    setContextMenu(null)
+    const wasArchived = dialog.folderId === 1 || Boolean((dialog as any).archived)
+    const nextFolderId = wasArchived ? 0 : 1
+    const prevFolderId = dialog.folderId ?? 0
+
+    const applyFolder = (folderId: number) => {
+      dialog.folderId = folderId
+      onDialogsMutated?.(dialog.accountId, (list) =>
+        list.map((d) =>
+          d.id === dialog.id ? { ...d, folderId, archived: folderId === 1 } as DialogItem : d
+        )
+      )
     }
-  }, [t])
+
+    applyFolder(nextFolderId)
+    undoActionQueue.enqueue({
+      kind: 'archive',
+      accountId: dialog.accountId,
+      label: wasArchived
+        ? isFa ? `«${dialog.title}» از آرشیو خارج شد` : `Unarchived "${dialog.title}"`
+        : isFa ? `«${dialog.title}» آرشیو شد` : `Archived "${dialog.title}"`,
+      onCommit: async () => {
+        await window.guidegram?.foldersEditPeerFoldersRaw?.(dialog.accountId, {
+          folderPeers: [{ peer: dialog.id, folderId: nextFolderId }],
+        })
+      },
+      onRollback: () => {
+        applyFolder(prevFolderId)
+      },
+    })
+  }, [onDialogsMutated, isFa])
 
   const dialogsRef = useRef(dialogs)
   useEffect(() => {
@@ -473,6 +597,9 @@ export const ChatList = React.memo<ChatListProps>(({
   const cleanQuery = searchQuery.trim().toLowerCase().replace(/^@/, '')
   const normQuery = normalizeSearchText(cleanQuery)
   const filteredDialogs = React.useMemo(() => dialogs.filter((dialog) => {
+    if (localHiddenChatIds.has(dialog.id)) {
+      return false
+    }
     // Suppress proxy sponsor channels & promoted dialogs to keep chat list ad-free
     if (dialog.isSponsored || dialog.isSponsorChannel) {
       return false
@@ -573,7 +700,7 @@ export const ChatList = React.memo<ChatListProps>(({
     }
 
     return true
-  }), [dialogs, normQuery, cleanQuery, searchQuery, searchScope, searchFilter, activeTab, pvFilter, cloudFolders])
+  }), [dialogs, localHiddenChatIds, normQuery, cleanQuery, searchQuery, searchScope, searchFilter, activeTab, pvFilter, cloudFolders])
 
   // Order folder dialogs: pinnedPeerIds in their exact specified order, followed by other dialogs
   const sortedFilteredDialogs = React.useMemo(() => {
@@ -842,6 +969,197 @@ export const ChatList = React.memo<ChatListProps>(({
     [isLoadingMoreDialogs, searchQuery, onLoadMoreDialogs]
   )
 
+  const handleToggleChatSelection = useCallback(
+    (chatId: string, index: number, shiftKey: boolean) => {
+      setIsMultiSelectMode(true)
+      setSelectedChatIds((prev) => {
+        const next = new Set(prev)
+        if (shiftKey && lastSelectedIndexRef.current !== null) {
+          const rangeIds = computeShiftRangeIds(
+            sortedFilteredDialogs,
+            lastSelectedIndexRef.current,
+            index
+          )
+          for (const id of rangeIds) {
+            next.add(id)
+          }
+        } else {
+          if (next.has(chatId)) next.delete(chatId)
+          else next.add(chatId)
+        }
+        return next
+      })
+      if (!shiftKey || lastSelectedIndexRef.current === null) {
+        lastSelectedIndexRef.current = index
+      }
+    },
+    [sortedFilteredDialogs]
+  )
+
+  const handleExitMultiSelect = useCallback(() => {
+    setIsMultiSelectMode(false)
+    setSelectedChatIds(new Set())
+    lastSelectedIndexRef.current = null
+  }, [])
+
+  const handleSelectAllVisible = useCallback(() => {
+    setIsMultiSelectMode(true)
+    setSelectedChatIds(new Set(sortedFilteredDialogs.map((d) => d.id)))
+  }, [sortedFilteredDialogs])
+
+  const selectedDialogs = React.useMemo(() => {
+    if (selectedChatIds.size === 0) return []
+    return dialogs.filter((d) => selectedChatIds.has(d.id))
+  }, [dialogs, selectedChatIds])
+
+  const handleBulkArchive = useCallback(() => {
+    if (!account?.id || selectedDialogs.length === 0) return
+    const accId = account.id
+    const targetDialogs = [...selectedDialogs]
+    const prevFolderById = new Map(targetDialogs.map((d) => [d.id, d.folderId ?? 0]))
+    const nextFolderId = activeTab === 'archived' ? 0 : 1
+
+    const applyBulkFolder = (idSet: Set<string>, folderId: number) => {
+      onDialogsMutated?.(accId, (list) =>
+        list.map((d) =>
+          idSet.has(d.id) ? { ...d, folderId, archived: folderId === 1 } as DialogItem : d
+        )
+      )
+    }
+
+    const idSet = new Set(targetDialogs.map((d) => d.id))
+    for (const d of targetDialogs) {
+      d.folderId = nextFolderId
+    }
+    applyBulkFolder(idSet, nextFolderId)
+    handleExitMultiSelect()
+
+    undoActionQueue.enqueue({
+      kind: 'archive',
+      accountId: accId,
+      label:
+        nextFolderId === 1
+          ? isFa
+            ? `${formatNumber(targetDialogs.length)} گفتگو آرشیو شد`
+            : `Archived ${targetDialogs.length} chats`
+          : isFa
+            ? `${formatNumber(targetDialogs.length)} گفتگو از آرشیو خارج شد`
+            : `Unarchived ${targetDialogs.length} chats`,
+      onCommit: async () => {
+        await window.guidegram?.foldersEditPeerFoldersRaw?.(accId, {
+          folderPeers: targetDialogs.map((d) => ({ peer: d.id, folderId: nextFolderId })),
+        })
+      },
+      onRollback: () => {
+        for (const d of targetDialogs) {
+          d.folderId = prevFolderById.get(d.id) ?? 0
+        }
+        onDialogsMutated?.(accId, (list) =>
+          list.map((d) =>
+            prevFolderById.has(d.id)
+              ? {
+                  ...d,
+                  folderId: prevFolderById.get(d.id),
+                  archived: prevFolderById.get(d.id) === 1,
+                } as DialogItem
+              : d
+          )
+        )
+      },
+    })
+  }, [account?.id, selectedDialogs, activeTab, onDialogsMutated, handleExitMultiSelect, isFa, formatNumber])
+
+  const handleBulkToggleMute = useCallback(async () => {
+    if (!account?.id || selectedDialogs.length === 0) return
+    const accId = account.id
+    const targetDialogs = [...selectedDialogs]
+    const nextMuted = targetDialogs.some((d) => !isDialogMuted(d))
+    handleExitMultiSelect()
+
+    const idSet = new Set(targetDialogs.map((d) => d.id))
+    onDialogsMutated?.(accId, (list) =>
+      list.map((d) => (idSet.has(d.id) ? { ...d, isMuted: nextMuted } : d))
+    )
+
+    await Promise.allSettled(
+      targetDialogs.map(async (d) => {
+        if (onToggleMute) {
+          onToggleMute(accId, d.id, nextMuted)
+        } else {
+          d.isMuted = nextMuted
+          await window.guidegram?.toggleChatNotifications?.(accId, d.id, nextMuted)
+        }
+      })
+    )
+  }, [account?.id, selectedDialogs, onDialogsMutated, onToggleMute, handleExitMultiSelect])
+
+  const handleBulkMarkRead = useCallback(async () => {
+    if (!account?.id || selectedDialogs.length === 0) return
+    const accId = account.id
+    const targetDialogs = [...selectedDialogs]
+    handleExitMultiSelect()
+
+    const idSet = new Set(targetDialogs.map((d) => d.id))
+    onDialogsMutated?.(accId, (list) =>
+      list.map((d) => (idSet.has(d.id) ? { ...d, unreadCount: 0 } : d))
+    )
+
+    await Promise.allSettled(
+      targetDialogs.map(async (d) => {
+        d.unreadCount = 0
+        await window.guidegram?.markAsRead?.(accId, d.id, d.readInboxMaxId || 0)
+      })
+    )
+  }, [account?.id, selectedDialogs, onDialogsMutated, handleExitMultiSelect])
+
+  const handleBulkDelete = useCallback(() => {
+    if (!account?.id || selectedDialogs.length === 0) return
+    const accId = account.id
+    const targetDialogs = selectedDialogs.map((d) => ({ ...d }))
+    const idSet = new Set(targetDialogs.map((d) => d.id))
+
+    setLocalHiddenChatIds((prev) => {
+      const next = new Set(prev)
+      for (const id of idSet) next.add(id)
+      return next
+    })
+    onDialogsMutated?.(accId, (list) => list.filter((d) => !idSet.has(d.id)))
+    handleExitMultiSelect()
+
+    undoActionQueue.enqueue({
+      kind: 'delete_chat',
+      accountId: accId,
+      label: isFa
+        ? `${formatNumber(targetDialogs.length)} گفتگو حذف شد`
+        : `Deleted ${targetDialogs.length} chats`,
+      onCommit: async () => {
+        await Promise.allSettled(
+          targetDialogs.map(async (d) => {
+            if (d.isChannel || d.isGroup) {
+              await window.guidegram?.leaveChat?.(accId, d.id)
+            } else if (window.guidegram?.deleteChatHistory) {
+              await window.guidegram.deleteChatHistory(accId, d.id, true)
+            } else {
+              await window.guidegram?.leaveChat?.(accId, d.id)
+            }
+          })
+        )
+      },
+      onRollback: () => {
+        setLocalHiddenChatIds((prev) => {
+          const next = new Set(prev)
+          for (const id of idSet) next.delete(id)
+          return next
+        })
+        onDialogsMutated?.(accId, (list) => {
+          const existing = new Set(list.map((d) => d.id))
+          const restored = targetDialogs.filter((d) => !existing.has(d.id))
+          return [...restored, ...list]
+        })
+      },
+    })
+  }, [account?.id, selectedDialogs, onDialogsMutated, handleExitMultiSelect, isFa, formatNumber])
+
   const renderVirtualDialogItem = useCallback(
     (dialog: DialogItem) => (
       <DialogListItem
@@ -901,29 +1219,52 @@ export const ChatList = React.memo<ChatListProps>(({
             </div>
           </div>
 
-          <motion.button
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.95 }}
-            type="button"
-            onClick={onOpenProxyModal}
-            title={
-              account.proxyConfig?.enabled
-                ? (isFa ? `پروکسی ${(account.proxyConfig.type || 'SOCKS5').toUpperCase()} فعال است (${account.proxyConfig.host}:${account.proxyConfig.port}) — کلیک برای تنظیمات` : `Proxy ${(account.proxyConfig.type || 'SOCKS5').toUpperCase()} is active (${account.proxyConfig.host}:${account.proxyConfig.port}) — click to configure`)
-                : (isFa ? 'اتصال مستقیم (بدون پروکسی) — کلیک برای فعال‌سازی پروکسی' : 'Direct connection (no proxy) — click to enable proxy')
-            }
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-semibold border shrink-0 transition-all cursor-pointer shadow-sm ${
-              account.proxyConfig?.enabled
-                ? 'bg-accent-cyan/15 text-accent-cyan border-accent-cyan/30 hover:bg-accent-cyan/25 shadow-accent-cyan/10'
-                : 'bg-white/5 text-gray-400 border-white/10 hover:bg-white/10 hover:text-gray-200'
-            }`}
-          >
-            {account.proxyConfig?.enabled ? (
-              <ShieldCheck className="w-3.5 h-3.5 text-accent-cyan" />
-            ) : (
-              <ShieldOff className="w-3.5 h-3.5 text-gray-400" />
-            )}
-            <span>{account.proxyConfig?.enabled ? 'Proxy' : 'Direct'}</span>
-          </motion.button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (isMultiSelectMode) {
+                  handleExitMultiSelect()
+                } else {
+                  setIsMultiSelectMode(true)
+                }
+              }}
+              title={isFa ? 'انتخاب چندتایی گفتگوها' : 'Multi-select chats'}
+              aria-label={isFa ? 'انتخاب چندتایی گفتگوها' : 'Multi-select chats'}
+              aria-pressed={isMultiSelectMode}
+              className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                isMultiSelectMode
+                  ? 'bg-primary-500/20 text-primary-300 border-primary-400/40'
+                  : 'bg-white/5 text-gray-400 border-white/10 hover:bg-white/10 hover:text-gray-200'
+              }`}
+            >
+              <CheckSquare className="w-3.5 h-3.5" />
+            </button>
+
+            <motion.button
+              whileHover={{ scale: 1.05 }}
+              whileTap={{ scale: 0.95 }}
+              type="button"
+              onClick={onOpenProxyModal}
+              title={
+                account.proxyConfig?.enabled
+                  ? (isFa ? `پروکسی ${(account.proxyConfig.type || 'SOCKS5').toUpperCase()} فعال است (${account.proxyConfig.host}:${account.proxyConfig.port}) — کلیک برای تنظیمات` : `Proxy ${(account.proxyConfig.type || 'SOCKS5').toUpperCase()} is active (${account.proxyConfig.host}:${account.proxyConfig.port}) — click to configure`)
+                  : (isFa ? 'اتصال مستقیم (بدون پروکسی) — کلیک برای فعال‌سازی پروکسی' : 'Direct connection (no proxy) — click to enable proxy')
+              }
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-semibold border shrink-0 transition-all cursor-pointer shadow-sm ${
+                account.proxyConfig?.enabled
+                  ? 'bg-accent-cyan/15 text-accent-cyan border-accent-cyan/30 hover:bg-accent-cyan/25 shadow-accent-cyan/10'
+                  : 'bg-white/5 text-gray-400 border-white/10 hover:bg-white/10 hover:text-gray-200'
+              }`}
+            >
+              {account.proxyConfig?.enabled ? (
+                <ShieldCheck className="w-3.5 h-3.5 text-accent-cyan" />
+              ) : (
+                <ShieldOff className="w-3.5 h-3.5 text-gray-400" />
+              )}
+              <span>{account.proxyConfig?.enabled ? 'Proxy' : 'Direct'}</span>
+            </motion.button>
+          </div>
         </div>
       )}
 
@@ -1478,6 +1819,9 @@ export const ChatList = React.memo<ChatListProps>(({
           ariaLabel={t('app.all_chats') || 'Chat Conversations'}
           itemHeight={DIALOG_ROW_HEIGHT}
           overscan={4}
+          isSelectionMode={isMultiSelectMode}
+          selectedChatIds={selectedChatIds}
+          onToggleChatSelection={handleToggleChatSelection}
           onSelectChat={handleSelectDialog}
           onScroll={handleDialogListScroll}
           renderItem={renderVirtualDialogItem}
@@ -1491,6 +1835,100 @@ export const ChatList = React.memo<ChatListProps>(({
           }
         />
       )}
+
+      {/* CAP-032: Floating Multi-Select Bulk Action Bar */}
+      <AnimatePresence>
+        {(isMultiSelectMode || selectedChatIds.size > 0) && (
+          <motion.div
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 16 }}
+            transition={{ type: 'spring', damping: 26, stiffness: 360 }}
+            className="shrink-0 mx-2 mb-2 p-2 rounded-2xl bg-dark-900/95 border border-primary-500/30 shadow-2xl space-y-2"
+            role="toolbar"
+            aria-label={isFa ? 'عملیات گروهی گفتگوها' : 'Bulk chat actions'}
+          >
+            <div className="flex items-center justify-between gap-2 px-1">
+              <span className="text-[11px] font-bold text-primary-300">
+                {isFa
+                  ? `${formatNumber(selectedChatIds.size)} گفتگو انتخاب شده`
+                  : `${formatNumber(selectedChatIds.size)} selected`}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleSelectAllVisible}
+                  className="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-white/5 hover:bg-white/10 text-gray-300 cursor-pointer"
+                >
+                  {isFa ? 'همه' : 'All'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExitMultiSelect}
+                  className="px-2 py-0.5 rounded-lg text-[10px] font-semibold bg-white/5 hover:bg-white/10 text-gray-400 hover:text-white cursor-pointer"
+                >
+                  {t('app.cancel') || 'Cancel'}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-4 gap-1.5">
+              <button
+                type="button"
+                disabled={selectedChatIds.size === 0}
+                onClick={handleBulkArchive}
+                title={activeTab === 'archived' ? 'Unarchive selected' : 'Archive selected'}
+                className="py-1.5 px-1 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-40 text-amber-300 text-[10px] font-semibold flex flex-col items-center gap-1 transition-colors cursor-pointer"
+              >
+                <Archive className="w-3.5 h-3.5" />
+                <span className="truncate">{activeTab === 'archived' ? 'Unarchive' : 'Archive'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={selectedChatIds.size === 0}
+                onClick={() => void handleBulkToggleMute()}
+                title="Mute or unmute selected"
+                className="py-1.5 px-1 rounded-xl bg-white/5 hover:bg-white/10 disabled:opacity-40 text-gray-200 text-[10px] font-semibold flex flex-col items-center gap-1 transition-colors cursor-pointer"
+              >
+                {selectedDialogs.some((d) => !isDialogMuted(d)) ? (
+                  <>
+                    <VolumeX className="w-3.5 h-3.5" />
+                    <span className="truncate">Mute</span>
+                  </>
+                ) : (
+                  <>
+                    <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
+                    <span className="truncate">Unmute</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                disabled={selectedChatIds.size === 0}
+                onClick={() => void handleBulkMarkRead()}
+                title="Mark selected as read"
+                className="py-1.5 px-1 rounded-xl bg-accent-cyan/15 hover:bg-accent-cyan/25 disabled:opacity-40 text-accent-cyan text-[10px] font-semibold flex flex-col items-center gap-1 transition-colors cursor-pointer"
+              >
+                <CheckCheck className="w-3.5 h-3.5" />
+                <span className="truncate">Read</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={selectedChatIds.size === 0}
+                onClick={handleBulkDelete}
+                title="Delete or leave selected"
+                className="py-1.5 px-1 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 disabled:opacity-40 text-rose-300 text-[10px] font-semibold flex flex-col items-center gap-1 transition-colors cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span className="truncate">Delete</span>
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {viewingStoryPeer && account && (
         <React.Suspense fallback={null}>
@@ -1585,6 +2023,37 @@ export const ChatList = React.memo<ChatListProps>(({
           </button>
 
           <div className="h-px bg-white/5 my-1" />
+
+          <button
+            type="button"
+            onClick={() => {
+              const targetId = contextMenu.dialog.id
+              setContextMenu(null)
+              setIsMultiSelectMode(true)
+              setSelectedChatIds((prev) => {
+                const next = new Set(prev)
+                next.add(targetId)
+                return next
+              })
+            }}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-gray-200 hover:bg-white/10 transition-colors text-start"
+          >
+            <CheckSquare className="w-4 h-4 text-primary-400 shrink-0" />
+            <span>{isFa ? 'انتخاب چندتایی' : 'Select chats'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleToggleArchiveSingle(contextMenu.dialog)}
+            className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-gray-200 hover:bg-white/10 transition-colors text-start"
+          >
+            <Archive className="w-4 h-4 text-amber-300 shrink-0" />
+            <span>
+              {contextMenu.dialog.folderId === 1 || (contextMenu.dialog as any).archived
+                ? (isFa ? 'خروج از آرشیو' : 'Unarchive')
+                : (isFa ? 'آرشیو گفتگو' : 'Archive')}
+            </span>
+          </button>
 
           <button
             type="button"
